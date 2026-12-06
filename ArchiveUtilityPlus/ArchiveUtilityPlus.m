@@ -14,19 +14,12 @@
 //  (-[BAHCodec _updateProgressBar:], a percentage). Its output is read as it
 //  comes, so a long listing can't fill the pipe and stall it.
 //
-//  Icons: the types are declared, with their icons, by
-//  ArchiveUtilityPlusIcons.app in Resources (an app only so that
-//  LaunchServices reads its declarations). LaunchServices finds apps by
-//  itself only in some places, and of several copies of a declaration only
-//  one is active - the first one it saw. A copy that came first (a download,
-//  a disk image, a build folder, an old install) keeps the types even once it
-//  is gone, and the installed one stays inactive. So the installed copy is
-//  registered, and any other copy of it (same name or identifier) that holds
-//  one of its types is unregistered, which makes the installed one active.
-//  Other apps declaring these types are left alone. This is done whenever
-//  Archive Utility launches. (Nothing finds the installed copy otherwise:
-//  Spotlight doesn't index /usr/share/mip. So after installing, the icons
-//  appear once Archive Utility has run.)
+//  Icons: the plugin extends Archive Utility's own LaunchServices document
+//  claims in the mutable metadata copy used during registration. Its existing
+//  formats are preserved, and the additional icons point to ordinary resources
+//  in this plugin. Neither Archive Utility's files nor another app are needed.
+//  The type definitions live in Resources/ArchiveTypes.plist. Registration is
+//  refreshed whenever Archive Utility launches, after its initial check-in.
 //
 //  MIP loads this while the app is checking in with LaunchServices, so
 //  everything that calls LaunchServices waits until the app has finished
@@ -37,14 +30,10 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <CoreServices/CoreServices.h>
+#import <dlfcn.h>
 #import "ZKSwizzle.h"
 
-extern OSStatus _LSUnregisterURL(CFURLRef url);    // LaunchServices (private; what lsregister -u does)
-
-static NSString *const kIconsAppName = @"ArchiveUtilityPlusIcons.app";
-static NSString *const kIconsAppIdentifier = @"Wowfunhappy.ArchiveUtilityPlusIcons";
-
-// Extension -> the type declared for it (by ArchiveUtilityPlusIcons.app).
+// Extension -> the type declared for it (in Resources/ArchiveTypes.plist).
 static NSDictionary *ArchiveUtilityPlusTypes(void)
 {
     static NSDictionary *types;
@@ -308,44 +297,113 @@ static void ArchiveUtilityPlusSetDefaultHandler(void)
     }
 }
 
-// Whether `url` is a copy of the icons app other than `ours` (by name: copies
-// from before it had an identifier; or by identifier). It may no longer exist.
-static BOOL ArchiveUtilityPlusIsOtherIconsApp(NSURL *url, NSURL *ours)
+// Mavericks rereads the app's plist through this private function during
+// registration. Hook the mutable copy, rather than changing the main bundle's
+// cached dictionary (which that reader does not use) or any files on disk.
+static CFMutableDictionaryRef (*ArchiveUtilityPlusOriginalCopyInfo)(CFBundleRef);
+
+static NSArray *ArchiveUtilityPlusTypeDeclarations(void)
 {
-    if (!url || [[[url path] stringByStandardizingPath] isEqualToString:[[ours path] stringByStandardizingPath]]) return NO;
-    if ([[url lastPathComponent] isEqualToString:kIconsAppName]) return YES;
-    return [[[NSBundle bundleWithURL:url] bundleIdentifier] isEqualToString:kIconsAppIdentifier];
+    static NSArray *declarations;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *path = [[NSBundle bundleForClass:[ArchiveUtilityPlus class]] pathForResource:@"ArchiveTypes" ofType:@"plist"];
+        declarations = path ? [[NSArray arrayWithContentsOfFile:path] retain] : nil;
+        if (![declarations count]) NSLog(@"ArchiveUtilityPlus: archive type declarations are missing");
+    });
+    return declarations;
+}
+
+// _LSIconPath is relative to the registered app, even when the resource lives
+// in the plugin. Compute the path from the actual bundle locations so moving
+// the plugin does not require changing its metadata.
+static NSString *ArchiveUtilityPlusRelativeIconPath(NSString *icon, NSString *app)
+{
+    NSArray *from = [[app stringByStandardizingPath] pathComponents];
+    NSArray *to = [[icon stringByStandardizingPath] pathComponents];
+    NSUInteger common = 0;
+    while (common < [from count] && common < [to count] && [from[common] isEqualToString:to[common]]) common++;
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSUInteger i = common; i < [from count]; i++) [parts addObject:@".."];
+    for (NSUInteger i = common; i < [to count]; i++) [parts addObject:to[i]];
+    return [NSString pathWithComponents:parts];
+}
+
+static CFMutableDictionaryRef ArchiveUtilityPlusCopyRegistrationInfo(CFBundleRef bundle)
+{
+    CFMutableDictionaryRef result = ArchiveUtilityPlusOriginalCopyInfo(bundle);
+    if (!result || ![(NSString *)CFBundleGetIdentifier(bundle) isEqualToString:@"com.apple.archiveutility"]) return result;
+
+    NSMutableDictionary *info = (NSMutableDictionary *)result;
+    NSMutableArray *documents = [NSMutableArray arrayWithArray:info[@"CFBundleDocumentTypes"] ?: @[]];
+    NSMutableArray *exports = [NSMutableArray arrayWithArray:info[@"UTExportedTypeDeclarations"] ?: @[]];
+    NSMutableSet *nativeExtensions = [NSMutableSet set], *nativeTypes = [NSMutableSet set];
+    for (NSDictionary *document in documents) {
+        [nativeExtensions addObjectsFromArray:document[@"CFBundleTypeExtensions"] ?: @[]];
+        [nativeTypes addObjectsFromArray:document[@"LSItemContentTypes"] ?: @[]];
+    }
+    for (NSDictionary *type in exports) if (type[@"UTTypeIdentifier"]) [nativeTypes addObject:type[@"UTTypeIdentifier"]];
+
+    NSBundle *plugin = [NSBundle bundleForClass:[ArchiveUtilityPlus class]];
+    NSURL *appURL = (NSURL *)CFBridgingRelease(CFBundleCopyBundleURL(bundle));
+    for (NSDictionary *type in ArchiveUtilityPlusTypeDeclarations()) {
+        NSArray *extensions = type[@"UTTypeTagSpecification"][@"public.filename-extension"];
+        NSString *uti = type[@"UTTypeIdentifier"];
+        if ([nativeTypes containsObject:uti] || [nativeExtensions intersectsSet:[NSSet setWithArray:extensions]]) continue;
+        NSString *icon = [plugin pathForResource:type[@"UTTypeIconFile"] ofType:@"icns"];
+        if (!icon) {
+            NSLog(@"ArchiveUtilityPlus: icon for %@ is missing", uti);
+            continue;
+        }
+        // Follow Archive Utility's existing extension-based document claims.
+        // _LSIconPath is the resolved icon field consumed by LS registration;
+        // CFBundleTypeIconFile would be searched inside Apple's app instead.
+        [documents addObject:@{
+            @"CFBundleTypeName": type[@"UTTypeDescription"],
+            @"CFBundleTypeRole": @"Viewer",
+            @"CFBundleTypeExtensions": extensions,
+            @"LSIsAppleDefaultForType": @YES,
+            @"_LSIconPath": ArchiveUtilityPlusRelativeIconPath(icon, [appURL path]),
+        }];
+        NSMutableDictionary *export = [[type mutableCopy] autorelease];
+        // The document claims supply icons; the exported types supply the
+        // identifiers, extension mappings, and conformance used by Quick Look.
+        [export removeObjectForKey:@"UTTypeIconFile"];
+        [exports addObject:export];
+    }
+    info[@"CFBundleDocumentTypes"] = documents;
+    info[@"UTExportedTypeDeclarations"] = exports;
+    return result;
+}
+
+static void ArchiveUtilityPlusInstallRegistrationHook(void)
+{
+    typedef const void *(*ImageFn)(const char *);
+    typedef void *(*SymbolFn)(const void *, const char *);
+    typedef void (*HookFn)(void *, void *, void **);
+    ImageFn imageNamed = (ImageFn)dlsym(RTLD_DEFAULT, "MSGetImageByName");
+    SymbolFn findSymbol = (SymbolFn)dlsym(RTLD_DEFAULT, "MSFindSymbol");
+    HookFn hookFunction = (HookFn)dlsym(RTLD_DEFAULT, "MSHookFunction");
+    Dl_info imageInfo;
+    if (!imageNamed || !findSymbol || !hookFunction || !dladdr((void *)LSRegisterURL, &imageInfo)) {
+        NSLog(@"ArchiveUtilityPlus: MIP registration hooks are unavailable; archive icons cannot be registered");
+        return;
+    }
+    const void *image = imageNamed(imageInfo.dli_fname);
+    void *target = image ? findSymbol(image, "__ZL34_LSCopyMutableBundleInfoDictionaryP10__CFBundle") : NULL;
+    if (!target) {
+        NSLog(@"ArchiveUtilityPlus: this LaunchServices version has no supported registration reader");
+        return;
+    }
+    hookFunction(target, (void *)ArchiveUtilityPlusCopyRegistrationInfo, (void **)&ArchiveUtilityPlusOriginalCopyInfo);
+    if (!ArchiveUtilityPlusOriginalCopyInfo) NSLog(@"ArchiveUtilityPlus: installing the registration hook failed");
 }
 
 static void ArchiveUtilityPlusRegisterIcons(void)
 {
-    NSURL *ours = [[NSBundle bundleForClass:[ArchiveUtilityPlus class]] URLForResource:@"ArchiveUtilityPlusIcons" withExtension:@"app"];
-    if (!ours) return;
-    OSStatus status = LSRegisterURL((CFURLRef)ours, true);
-    if (status != noErr) {
-        NSLog(@"ArchiveUtilityPlus: registering %@ failed: %d", [ours path], (int)status);
-        return;
-    }
-
-    // What decides each type: its declaration, and what its extension maps to
-    // (an old copy may declare an extension under another identifier).
-    NSDictionary *types = ArchiveUtilityPlusTypes();
-    for (int round = 0; round < 32; round++) {
-        NSMutableSet *utis = [NSMutableSet setWithArray:[types allValues]];
-        for (NSString *extension in types) {
-            NSString *uti = CFBridgingRelease(UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, (CFStringRef)extension, NULL));
-            if (uti) [utis addObject:uti];
-        }
-        BOOL changed = NO;
-        for (NSString *uti in utis) {
-            NSURL *declarer = CFBridgingRelease(UTTypeCopyDeclaringBundleURL((CFStringRef)uti));
-            if (!ArchiveUtilityPlusIsOtherIconsApp(declarer, ours)) continue;
-            NSLog(@"ArchiveUtilityPlus: %@ was declared by another copy of the icons app, %@; unregistering it", uti, [declarer path]);
-            _LSUnregisterURL((CFURLRef)declarer);
-            changed = YES;
-        }
-        if (!changed) break;
-    }
+    if (!ArchiveUtilityPlusOriginalCopyInfo) return;
+    OSStatus status = LSRegisterURL((CFURLRef)[[NSBundle mainBundle] bundleURL], true);
+    if (status != noErr) NSLog(@"ArchiveUtilityPlus: registering Archive Utility's document icons failed: %d", (int)status);
 }
 
 @implementation ArchiveUtilityPlus
@@ -360,6 +418,7 @@ static void ArchiveUtilityPlusRegisterIcons(void)
 
 + (void)load
 {
+    ArchiveUtilityPlusInstallRegistrationHook();
     ZKSwizzle(ArchiveUtilityPlus_BAHController, BAHController);
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appDidFinishLaunching:)
                                                  name:NSApplicationDidFinishLaunchingNotification object:nil];
