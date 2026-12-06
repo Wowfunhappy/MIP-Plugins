@@ -29,7 +29,6 @@
 
 #import "SLScrollBars.h"
 #import <QuartzCore/QuartzCore.h>
-#import <dlfcn.h>
 
 // ---- private AppKit API we rely on ---------------------------------------
 
@@ -163,7 +162,7 @@ static SLState SLStateForScroller(NSScroller *scroller)
     memset(&st, 0, sizeof(st));
     st.bounds = [scroller bounds];
     st.horizontal = (SL_SFLAGS(scroller) & kSFlagHorizontal) != 0;
-    st.small = ([scroller controlSize] == NSSmallControlSize);
+    st.small = ([scroller controlSize] != NSRegularControlSize);     // mini ones are as wide as small ones
     st.enabled = [scroller isEnabled];
     st.flipped = [scroller isFlipped];
     st.config = ([scroller arrowsPosition] == NSScrollerArrowsNone) ? 0 : gArrowConfig;
@@ -456,8 +455,10 @@ static void sl_mouseDown(NSScroller *self, SEL _cmd, NSEvent *event)
    [NSDate distantFuture], so holding the button still never reaches the
    scroller and an arrow can't be held down to keep scrolling.
 
-   For a press on a scroll arrow (an NSScroller's, or a WebKit2 page's, which
-   Safari draws in another process), the wait gets an expiration: held
+   For a press on a scroll arrow (an NSScroller's, or a web page's: any of
+   WebCore's scroll bars, in a WebView or in Safari, whose pages are drawn in
+   another process; see SLWebKitViewHasMouseOnScrollArrow), the wait gets an
+   expiration: held
    still for kSLArrowHoldDelay, the check returns "expired", which AppKit
    treats like a click, but now with the button still down, so the scroller
    tracks it (-trackScrollButtons:, or WebKit's own tracking) and repeats.
@@ -473,8 +474,8 @@ static void sl_mouseDown(NSScroller *self, SEL _cmd, NSEvent *event)
    AppKit waits it may still become a resize, so nothing is shown then; once
    the button comes up without moving, the arrow is shown pressed for as
    long as it was held (at least briefly), as it would have been while held
-   on 10.6. (A WebKit2 page's arrow is drawn pressed over the page from this
-   process: SLShowWebArrowPressed.)
+   on 10.6. (A web page's arrow is shown pressed by WebCore's side, which can
+   tell such a click from the time it took to arrive: SLWebKit.m.)
 
    The resize cursor goes too: AppKit shows it as an override cursor
    (+[NSCursor _setOverrideCursor:], from -[NSWindow _edgeResizingCursorUpdate:
@@ -484,9 +485,6 @@ static void sl_mouseDown(NSScroller *self, SEL _cmd, NSEvent *event)
 // As long as an arrow's own wait before repeating (gButtonDelay, 0.5 s), so a
 // short pause before dragging still resizes, and repeating still starts on time.
 static const NSTimeInterval kSLArrowHoldDelay = 0.5;
-// The shortest a corner click's arrow is shown pressed for (one held for
-// less, as clicks are, still shows for this long).
-static const NSTimeInterval kSLCornerFlashMinimum = 0.1;
 static NSTimeInterval gHeldPressDuration;      // how long a press handed to a scroller had been held
 static NSTimeInterval gHeldPressHandedOver;    // when (system uptime)
 static BOOL gHeldPressActive;                  // a handed-over press may still be down
@@ -532,137 +530,6 @@ static inline BOOL SLIsArrowPart(NSScrollerPart part)
     return part == NSScrollerDecrementLine || part == NSScrollerIncrementLine;
 }
 
-// A WebKit2 view (Safari's page; WKView or WKWebView): its scroll bars are
-// drawn in the web process, but the page proxy here knows whether the page
-// has them (the C API's WKPageHas...Scrollbar, on the view's WKPageRef), and
-// their layout follows from their frame alone (SLStateForWebCoreScrollbar in
-// SLWebKit.m): the vertical one runs down the view's right edge, 15 points
-// wide, stopping short of the bottom-right corner when there is a horizontal
-// one too, with the arrows where the arrow setting puts them.
-// If so, *web gets what's needed to show that arrow pressed: the view, the
-// scroll bar's state with the arrow pressed, and its frame in the view.
-typedef struct {
-    NSView *view;
-    SLState st;
-    NSRect frame;               // the scroll bar, in the view
-    NSScrollerPart part;        // the arrow pressed
-} SLWebArrowPress;
-
-static BOOL SLPointIsOnWebKitScrollArrow(NSView *view, NSPoint pointInWindow, SLWebArrowPress *web)
-{
-    static BOOL (*hasVertical)(const void *), (*hasHorizontal)(const void *);
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        hasVertical = dlsym(RTLD_DEFAULT, "WKPageHasVerticalScrollbar");
-        hasHorizontal = dlsym(RTLD_DEFAULT, "WKPageHasHorizontalScrollbar");
-    });
-    if (!hasVertical || !hasHorizontal) return NO;
-    // The nearest view that can give its page: -[WKView pageRef], or
-    // -[WKWebView _pageRefForTransitionToWKWebView].
-    SEL pageSelector = NULL;
-    for (; view; view = [view superview]) {
-        if ([view respondsToSelector:@selector(pageRef)]) { pageSelector = @selector(pageRef); break; }
-        if ([view respondsToSelector:@selector(_pageRefForTransitionToWKWebView)]) { pageSelector = @selector(_pageRefForTransitionToWKWebView); break; }
-    }
-    if (!pageSelector) return NO;
-    const void *page = ((const void *(*)(id, SEL))objc_msgSend)(view, pageSelector);
-    if (!page || !hasVertical(page)) return NO;
-
-    const CGFloat width = 15;
-    NSRect b = [view bounds];
-    NSPoint p = [view convertPoint:pointInWindow fromView:nil];
-    CGFloat fromTop = [view isFlipped] ? p.y - NSMinY(b) : NSMaxY(b) - p.y;
-
-    SLState st;
-    memset(&st, 0, sizeof(st));
-    st.bounds = NSMakeRect(0, 0, width, b.size.height - (hasHorizontal(page) ? width : 0));
-    st.thickness = width;
-    st.enabled = YES;
-    st.flipped = YES;
-    st.config = SLArrowConfig();
-    st.webKitMetrics = YES;
-    st.value = 0.5;             // (the knob is never on an arrow; keep it in the middle)
-    st.pressedArrow = -1;
-    NSScrollerPart part = SLHitTest(&st, NSMakePoint(p.x - (NSMaxX(b) - width), fromTop));
-    if (!SLIsArrowPart(part)) return NO;
-
-    // Pressed, as the page would draw it (SLStateForImp in SLWebKit.m).
-    NSWindow *window = [view window];
-    st.active = st.arrowsActive = [window isKeyWindow] || [window isMainWindow];
-    st.tint = st.active ? [NSColor currentControlTint] : NSClearControlTint;
-    st.pressedArrow = (part == NSScrollerDecrementLine) ? NSScrollerDecrementArrow : NSScrollerIncrementArrow;
-    st.pressedInMaxEnd = fromTop > st.bounds.size.height * 0.5;
-    web->view = view;
-    web->st = st;
-    web->part = part;
-    web->frame = NSMakeRect(NSMaxX(b) - width, [view isFlipped] ? NSMinY(b) : NSMaxY(b) - st.bounds.size.height,
-                            width, st.bounds.size.height);
-    return YES;
-}
-
-// A WebKit2 page's arrow, shown pressed in this process while AppKit waits:
-// the page draws its scroll bars in its own process, and only learns of the
-// press once the wait is over. A borderless window over the arrow, drawn with
-// the same art and clipped to the pressed button (so it never covers the
-// thumb).
-@interface SLWebArrowPressView : NSView {
-@public
-    SLWebArrowPress press;
-}
-@end
-@implementation SLWebArrowPressView
-- (BOOL)isFlipped { return YES; }
-- (void)drawRect:(NSRect)dirty
-{
-    SLState *st = &press.st;
-    NSRect hit = SLHitRect(st, press.part);
-    [NSBezierPath clipRect:[self bounds]];
-    // This view covers the pressed button's rectangle; draw the scroll bar's
-    // arrows (only) as if it were the whole scroll bar.
-    NSAffineTransform *t = [NSAffineTransform transform];
-    [t translateXBy:-hit.origin.x yBy:-hit.origin.y];
-    [t concat];
-    SLPaintArrow(st, NSScrollerDecrementArrow, SLHighlightPartForEnd(st, YES));
-    SLPaintArrow(st, NSScrollerIncrementArrow, SLHighlightPartForEnd(st, NO));
-}
-@end
-
-static NSWindow *SLShowWebArrowPressed(const SLWebArrowPress *press)
-{
-    NSView *view = press->view;
-    NSWindow *parent = [view window];
-    NSRect hit = SLHitRect(&press->st, press->part);       // in the scroll bar (flipped)
-    if (NSIsEmptyRect(hit)) return nil;
-    NSRect frame = press->frame;
-    NSRect inView = [view isFlipped]
-        ? NSMakeRect(NSMinX(frame) + hit.origin.x, NSMinY(frame) + hit.origin.y, hit.size.width, hit.size.height)
-        : NSMakeRect(NSMinX(frame) + hit.origin.x, NSMaxY(frame) - NSMaxY(hit), hit.size.width, hit.size.height);
-    NSRect onScreen = [parent convertRectToScreen:[view convertRect:inView toView:nil]];
-
-    NSWindow *overlay = [[NSWindow alloc] initWithContentRect:onScreen styleMask:NSBorderlessWindowMask
-                                                      backing:NSBackingStoreBuffered defer:NO];
-    [overlay setReleasedWhenClosed:NO];
-    [overlay setOpaque:NO];
-    [overlay setBackgroundColor:[NSColor clearColor]];
-    [overlay setHasShadow:NO];
-    [overlay setIgnoresMouseEvents:YES];
-    SLWebArrowPressView *content = [[[SLWebArrowPressView alloc] initWithFrame:NSMakeRect(0, 0, onScreen.size.width, onScreen.size.height)] autorelease];
-    content->press = *press;
-    [overlay setContentView:content];
-    [parent addChildWindow:overlay ordered:NSWindowAbove];
-    [overlay display];
-    return overlay;
-}
-
-static void SLHideWebArrowPressed(NSWindow *overlay)
-{
-    if (!overlay) return;
-    [[overlay parentWindow] removeChildWindow:overlay];
-    [overlay orderOut:nil];
-    [overlay release];
-}
-
-static NSWindow *gCornerFlashOverlay;       // a WebKit2 page's, while shown
 static NSTimer *gCornerFlashTimer;
 
 static void SLEndCornerFlash(void)
@@ -676,8 +543,6 @@ static void SLEndCornerFlash(void)
         [scroller setNeedsDisplay:YES];
         [scroller release];
     }
-    SLHideWebArrowPressed(gCornerFlashOverlay);
-    gCornerFlashOverlay = nil;
 }
 
 @interface SLCornerFlashTimer : NSObject
@@ -686,22 +551,17 @@ static void SLEndCornerFlash(void)
 + (void)fire:(NSTimer *)timer { SLEndCornerFlash(); }
 @end
 
-// Shows a corner click's arrow pressed for `duration`: an NSScroller's (in its
-// own drawing: SLStateForScroller), or a WebKit2 page's (over it).
-static void SLStartCornerFlash(NSScroller *scroller, NSPoint pointInWindow, NSTimeInterval timestamp,
-                               const SLWebArrowPress *web, NSTimeInterval duration)
+// Shows a corner click's arrow pressed for `duration`, in the scroller's own
+// drawing (SLStateForScroller).
+static void SLStartCornerFlash(NSScroller *scroller, NSPoint pointInWindow, NSTimeInterval timestamp, NSTimeInterval duration)
 {
     SLEndCornerFlash();
-    if (scroller) {
-        NSScrollerPart part = [scroller testPart:pointInWindow];
-        gCornerFlash.scroller = [scroller retain];
-        gCornerFlash.arrow = (part == NSScrollerDecrementLine) ? NSScrollerDecrementArrow : NSScrollerIncrementArrow;
-        gCornerFlash.maxEnd = SLPressIsInMaxEnd(scroller, pointInWindow);
-        gCornerFlash.timestamp = timestamp;
-        [scroller setNeedsDisplay:YES];
-    } else if (web && web->view) {
-        gCornerFlashOverlay = SLShowWebArrowPressed(web);
-    }
+    NSScrollerPart part = [scroller testPart:pointInWindow];
+    gCornerFlash.scroller = [scroller retain];
+    gCornerFlash.arrow = (part == NSScrollerDecrementLine) ? NSScrollerDecrementArrow : NSScrollerIncrementArrow;
+    gCornerFlash.maxEnd = SLPressIsInMaxEnd(scroller, pointInWindow);
+    gCornerFlash.timestamp = timestamp;
+    [scroller setNeedsDisplay:YES];
     gCornerFlashTimer = [[NSTimer timerWithTimeInterval:duration target:[SLCornerFlashTimer class] selector:@selector(fire:)
                                                userInfo:nil repeats:NO] retain];
     [[NSRunLoop currentRunLoop] addTimer:gCornerFlashTimer forMode:NSRunLoopCommonModes];
@@ -709,11 +569,10 @@ static void SLStartCornerFlash(NSScroller *scroller, NSPoint pointInWindow, NSTi
 }
 
 // Is the mouse-down on a scroll arrow? If it is an NSScroller's, *scroller is
-// set to it; if a WebKit2 page's, *web is filled in.
-static BOOL SLEventIsOnScrollArrow(NSEvent *event, NSScroller **scroller, SLWebArrowPress *web)
+// set to it (a web page's leaves it nil).
+static BOOL SLEventIsOnScrollArrow(NSEvent *event, NSScroller **scroller)
 {
     *scroller = nil;
-    memset(web, 0, sizeof(*web));
     NSWindow *window = [event window];
     NSView *frame = [[window contentView] superview];
     if (!frame) return NO;
@@ -726,23 +585,22 @@ static BOOL SLEventIsOnScrollArrow(NSEvent *event, NSScroller **scroller, SLWebA
         *scroller = (NSScroller *)hit;
         return YES;
     }
-    return SLPointIsOnWebKitScrollArrow(hit, p, web);
+    return SLWebKitViewHasMouseOnScrollArrow(hit);
 }
 
 static NSInteger sl_hysteresisCheck(id self, SEL _cmd, NSEvent *event, NSDate *expiration, NSSize distance, NSPoint *location)
 {
     NSScroller *scroller = nil;
-    SLWebArrowPress web;
-    if ([expiration timeIntervalSinceNow] > 3600 && [event type] == NSLeftMouseDown && SLEventIsOnScrollArrow(event, &scroller, &web)) {
+    if ([expiration timeIntervalSinceNow] > 3600 && [event type] == NSLeftMouseDown && SLEventIsOnScrollArrow(event, &scroller)) {
         NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
         NSTimeInterval wait = MAX(0, kSLArrowHoldDelay - (now - [event timestamp]));
 
         [scroller retain];
         NSInteger result = SL_ORIG(hysteresisCheck)(self, _cmd, event, [NSDate dateWithTimeIntervalSinceNow:wait], distance, location);
 
-        if (result == 0) {          // the button came up without moving: a click
+        if (result == 0 && scroller) {      // the button came up without moving: a click
             NSTimeInterval held = [[NSProcessInfo processInfo] systemUptime] - [event timestamp];
-            SLStartCornerFlash(scroller, [event locationInWindow], [event timestamp], &web, MAX(held, kSLCornerFlashMinimum));
+            SLStartCornerFlash(scroller, [event locationInWindow], [event timestamp], MAX(held, kSLCornerFlashMinimum));
         }
         [scroller release];
         if (result == 1) {          // expired: held still, so it goes to the scroller as a press

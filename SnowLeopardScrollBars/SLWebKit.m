@@ -191,8 +191,11 @@ static int sl_wk_buttonsPlacement(void *theme)
     return SLArrowConfig();
 }
 
+static void *gWKTheme;                  // the ScrollbarThemeMac (a singleton), once seen
+
 static bool sl_wk_hasButtons(void *theme, void *scrollbar)
 {
+    gWKTheme = theme;
     if (!SLWebKitUsesLegacyScrollbars()) return orig_hasButtons(theme, scrollbar);
     if (!orig_hasButtons(theme, scrollbar)) return false;   // also checks the scrollbar is enabled
     SLIntRect frame;
@@ -356,6 +359,49 @@ static void (*orig_setActiveInternal)(void *focusController, bool active);
 
 static void SLRepaintWebScrollbar(void *scrollbar);
 
+static inline BOOL SLIsWebArrowPart(int part)
+{
+    return part == kWKBackButtonStartPart || part == kWKForwardButtonStartPart ||
+           part == kWKBackButtonEndPart || part == kWKForwardButtonEndPart;
+}
+
+/* A click on a scroll arrow in a window's resize corner reaches WebCore only
+   once the button is already up (AppKit waits to see whether it becomes a
+   resize; see SLScrollBars.m), so its mouse-down and mouse-up come together
+   and the arrow would never be seen pressed. Such a press is told apart by
+   its time: it was held for longer before WebCore got it (its event's time,
+   sl_wk_scrollbarMouseDown) than WebCore then has it for. The arrow is then
+   shown pressed for as long as it was held (at least kSLCornerFlashMinimum),
+   as it would have been while held on 10.6. */
+static struct {
+    void *scrollbar;            // the scrollbar a press was just given to
+    double held;                // how long it had been held then
+    double delivered;           // when (system uptime)
+} gWKPress;
+static void *gFlashScrollbar = NULL;    // a corner click's arrow, shown pressed afterwards
+static int gFlashPart = 0;
+static unsigned gFlashGeneration = 0;
+
+static void SLEndArrowFlash(void)
+{
+    void *scrollbar = gFlashScrollbar;
+    gFlashScrollbar = NULL;
+    gFlashPart = 0;
+    gFlashGeneration++;
+    if (scrollbar) SLRepaintWebScrollbar(scrollbar);
+}
+
+static void SLStartArrowFlash(void *scrollbar, int part, double duration)
+{
+    SLEndArrowFlash();
+    gFlashScrollbar = scrollbar;
+    gFlashPart = part;
+    unsigned generation = gFlashGeneration;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (generation == gFlashGeneration) SLEndArrowFlash();
+    });
+}
+
 // Both run before WebCore invalidates the affected parts, so the repaint that
 // follows sees the new state. WebCore only repaints the arrow's hit rectangle,
 // but the pressed artwork also tints the line next to it, so repaint the whole
@@ -363,21 +409,101 @@ static void SLRepaintWebScrollbar(void *scrollbar);
 static void sl_wk_setPressedPart(void *scrollbar, int part)
 {
     if (part) {
+        if (gFlashScrollbar) SLEndArrowFlash();
         gPressedScrollbar = scrollbar;
         gPressedPart = gHoveredPart = part;
     } else if (scrollbar == gPressedScrollbar) {
+        if (scrollbar == gWKPress.scrollbar && SLIsWebArrowPart(gPressedPart)) {
+            double since = [[NSProcessInfo processInfo] systemUptime] - gWKPress.delivered;
+            if (since < gWKPress.held) SLStartArrowFlash(scrollbar, gPressedPart, MAX(gWKPress.held + since, kSLCornerFlashMinimum));
+        }
         gPressedScrollbar = NULL;
         gPressedPart = gHoveredPart = 0;
     }
+    if (!part) gWKPress.scrollbar = NULL;
     orig_setPressedPart(scrollbar, part);
     SLRepaintWebScrollbar(scrollbar);
 }
 
+/* Whether the mouse is on a scroll arrow, for a press in a window's resize
+   corner (SLScrollBars.m), is what WebCore itself found as the mouse moved
+   (its hovered part), so it holds for any scroll bar on a page (the page's,
+   a frame's, an overflow area's, a list box's), at either size.
+   A WebView's WebCore is in the window's process. Safari's pages are in web
+   content processes of their own, so each announces the change with a
+   distributed notification naming its process; Safari keeps the set of those
+   with the mouse on an arrow and finds a page's process from its view. */
+static void *gArrowHoverScrollbar = NULL;   // a scrollbar with the mouse on one of its arrows
+static BOOL gIsWebContentProcess = NO;
+static NSMutableSet *gWebProcessesOnArrow = nil;    // (Safari) web content processes' IDs
+static NSString *const kSLWebArrowHoverNotification = @"SLWebScrollArrowHover";   // object: "<pid> on" or "<pid> off"
+
+static void SLNoteArrowHover(void *scrollbar, int part)
+{
+    BOOL was = (gArrowHoverScrollbar != NULL);
+    if (SLIsWebArrowPart(part)) gArrowHoverScrollbar = scrollbar;
+    else if (scrollbar == gArrowHoverScrollbar) gArrowHoverScrollbar = NULL;
+    BOOL now = (gArrowHoverScrollbar != NULL);
+    if (now == was || !gIsWebContentProcess) return;
+    NSString *state = [NSString stringWithFormat:@"%d %@", (int)getpid(), now ? @"on" : @"off"];
+    CFNotificationCenterPostNotificationWithOptions(CFNotificationCenterGetDistributedCenter(), (CFStringRef)kSLWebArrowHoverNotification,
+                                                    (CFStringRef)state, NULL, kCFNotificationDeliverImmediately);
+}
+
+static void SLWebArrowHoverChanged(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef userInfo)
+{
+    NSArray *words = [(NSString *)object componentsSeparatedByString:@" "];
+    if ([words count] != 2) return;
+    NSNumber *pid = [NSNumber numberWithInt:[[words objectAtIndex:0] intValue]];
+    if ([[words objectAtIndex:1] isEqualToString:@"on"]) [gWebProcessesOnArrow addObject:pid];
+    else [gWebProcessesOnArrow removeObject:pid];
+}
+
+BOOL SLWebKitViewHasMouseOnScrollArrow(NSView *view)
+{
+    if (!SLWebKitUsesLegacyScrollbars()) return NO;
+    static pid_t (*processIdentifier)(const void *);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ processIdentifier = dlsym(RTLD_DEFAULT, "WKPageGetProcessIdentifier"); });
+    Class webView = NSClassFromString(@"WebView");
+    for (; view; view = [view superview]) {
+        if (webView && [view isKindOfClass:webView]) return gArrowHoverScrollbar != NULL;
+        // Safari's page: -[WKView pageRef], or -[WKWebView _pageRefForTransitionToWKWebView].
+        SEL pageSelector = NULL;
+        if ([view respondsToSelector:@selector(pageRef)]) pageSelector = @selector(pageRef);
+        else if ([view respondsToSelector:@selector(_pageRefForTransitionToWKWebView)]) pageSelector = @selector(_pageRefForTransitionToWKWebView);
+        if (pageSelector) {
+            const void *page = ((const void *(*)(id, SEL))objc_msgSend)(view, pageSelector);
+            return page && processIdentifier && [gWebProcessesOnArrow containsObject:[NSNumber numberWithInt:processIdentifier(page)]];
+        }
+    }
+    return NO;
+}
+
+/* Pressing one arrow and moving onto another scrolls the other way, as with
+   NSScroller (-trackScrollButtons: follows the arrow under the mouse).
+   WebCore keeps the arrow first pressed: Scrollbar::mouseMoved stops its
+   autoscroll timer when the mouse leaves that arrow and only restarts it on
+   coming back. So when the mouse comes onto another arrow (mouseMoved then
+   calls setHoveredPart with it), that arrow becomes the pressed part and the
+   timer is restarted with the delay between repeats. startTimerIfNeeded takes
+   a double, or (2017 on) a WTF::Seconds, which holds just a double and is
+   passed the same way; autoscrollTimerDelay returns one likewise. */
+static void (*gScrollbarStartTimer)(void *scrollbar, double delay);
+static double (*gThemeAutoscrollDelay)(void *theme);
+
 static void sl_wk_setHoveredPart(void *scrollbar, int part)
 {
+    SLNoteArrowHover(scrollbar, part);
     BOOL relevant = (scrollbar == gPressedScrollbar);
     if (relevant) gHoveredPart = part;
     orig_setHoveredPart(scrollbar, part);
+    if (relevant && part != gPressedPart && SLIsWebArrowPart(part) && SLIsWebArrowPart(gPressedPart) &&
+        gScrollbarStartTimer && gThemeAutoscrollDelay && gWKTheme && SLWebKitUsesLegacyScrollbars()) {
+        sl_wk_setPressedPart(scrollbar, part);      // (repaints)
+        gScrollbarStartTimer(scrollbar, gThemeAutoscrollDelay(gWKTheme));
+        return;
+    }
     if (relevant) SLRepaintWebScrollbar(scrollbar);
 }
 
@@ -464,6 +590,9 @@ static bool sl_wk_scrollbarMouseDown(void *scrollbar, const void *event)
         if (t > uptime - 60 && t <= uptime + 1) gWKPressHeld = MAX(0, uptime - t);
         else if (t > wall - 60 && t <= wall + 1) gWKPressHeld = MAX(0, wall - t);
     }
+    gWKPress.scrollbar = scrollbar;
+    gWKPress.held = MAX(gWKPressHeld, 0);
+    gWKPress.delivered = uptime;
     bool result = orig_scrollbarMouseDown(scrollbar, event);
     gWKPressHeld = -1;
     return result;
@@ -491,6 +620,11 @@ static void SLInstallEventLayers(const SLMachHeader *header, intptr_t slide, con
     if (setPressed && setHovered && !SLLayerDisabled(@"pressed")) {
         hook(setPressed, (void *)sl_wk_setPressedPart, (void **)&orig_setPressedPart);
         hook(setHovered, (void *)sl_wk_setHoveredPart, (void **)&orig_setHoveredPart);
+        gScrollbarStartTimer = SLFindSymbolInImage(header, slide, "__ZN7WebCore9Scrollbar18startTimerIfNeededEN3WTF7SecondsE");
+        if (!gScrollbarStartTimer) gScrollbarStartTimer = SLFindSymbolInImage(header, slide, "__ZN7WebCore9Scrollbar18startTimerIfNeededEd");
+        gThemeAutoscrollDelay = SLFindSymbolInImage(header, slide, "__ZN7WebCore17ScrollbarThemeMac20autoscrollTimerDelayEv");
+        if (!gScrollbarStartTimer || !gThemeAutoscrollDelay)
+            NSLog(@"SnowLeopardScrollBars: WebCore::Scrollbar::startTimerIfNeeded or ScrollbarThemeMac::autoscrollTimerDelay not found; moving from one web scroll arrow to another won't switch direction.");
     } else if (!setPressed || !setHovered) {
         NSLog(@"SnowLeopardScrollBars: WebCore::Scrollbar::setPressedPart/setHoveredPart not found; web scroll arrows will not highlight.");
     }
@@ -570,6 +704,9 @@ static void SLHookScrollbarDelegates(const char *imagePath)
         }));
         void (*origInvalidate)(id, SEL) = (void *)method_getImplementation(invalidate);
         method_setImplementation(invalidate, imp_implementationWithBlock(^(id delegate) {
+            // A scrollbar going away with the mouse on its arrow.
+            void *gone = [objc_getAssociatedObject(delegate, &kSLScrollbarKey) pointerValue];
+            if (gone) SLNoteArrowHover(gone, 0);
             objc_setAssociatedObject(delegate, &kSLScrollbarKey, nil, OBJC_ASSOCIATION_RETAIN);
             origInvalidate(delegate, invalidateSel);
         }));
@@ -634,9 +771,16 @@ static SLState SLStateForImp(id imp)
     st.tint = st.active ? [NSColor currentControlTint] : NSClearControlTint;
     st.pressedArrow = -1;
 
-    // Layer 3: like AppKit, the pressed arrow is lit while the mouse is on it.
-    if (gPressedScrollbar && gArrowsLayer && gHoveredPart == gPressedPart && SLWebCoreScrollbarForImp(imp) == gPressedScrollbar) {
-        switch (gPressedPart) {
+    // Layer 3: like AppKit, the pressed arrow is lit while the mouse is on it
+    // (and a corner click's for a moment after).
+    int lit = 0;
+    if (gArrowsLayer && (gPressedScrollbar || gFlashScrollbar)) {
+        void *scrollbar = SLWebCoreScrollbarForImp(imp);
+        if (gPressedScrollbar && gHoveredPart == gPressedPart && scrollbar == gPressedScrollbar) lit = gPressedPart;
+        else if (gFlashScrollbar && scrollbar == gFlashScrollbar) lit = gFlashPart;
+    }
+    if (lit) {
+        switch (lit) {
             case kWKBackButtonStartPart:    st.pressedArrow = NSScrollerDecrementArrow; st.pressedInMaxEnd = NO;  break;
             case kWKForwardButtonStartPart: st.pressedArrow = NSScrollerIncrementArrow; st.pressedInMaxEnd = NO;  break;
             case kWKBackButtonEndPart:      st.pressedArrow = NSScrollerDecrementArrow; st.pressedInMaxEnd = YES; break;
@@ -727,6 +871,15 @@ static void SLAttachToWebCore(const struct mach_header *header, intptr_t slide, 
     if (!SLLayerDisabled(@"arrows")) SLInstallArrowsLayer((const SLMachHeader *)header, slide);
     SLInstallEventLayers((const SLMachHeader *)header, slide, path);
     if (!SLLayerDisabled(@"pressed")) SLHookScrollbarDelegates(path);
+
+    // Scroll arrows under the mouse: announced by Safari's web content
+    // processes, followed by every other process with WebKit (Safari's own).
+    gIsWebContentProcess = [[[NSBundle mainBundle] bundleIdentifier] hasPrefix:@"com.apple.WebKit.WebContent"];
+    if (!gIsWebContentProcess) {
+        gWebProcessesOnArrow = [[NSMutableSet alloc] init];
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), &gWebProcessesOnArrow, SLWebArrowHoverChanged,
+                                        (CFStringRef)kSLWebArrowHoverNotification, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+    }
 }
 
 static void SLImageAdded(const struct mach_header *header, intptr_t slide)

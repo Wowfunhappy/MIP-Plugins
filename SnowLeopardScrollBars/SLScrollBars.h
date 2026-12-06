@@ -80,10 +80,16 @@ void SLPaintAll(const SLState *st);
 int SLArrowConfig(void);            // from AppleScrollBarVariant
 BOOL SLIsEnabled(void);             // the plugin is active in this process
 BOOL SLHook(Class cls, SEL sel, IMP replacement, IMP *original);
+// The shortest a click on a scroll arrow in a window's resize corner is shown
+// pressed for (one held for less, as clicks are, still shows for this long).
+static const NSTimeInterval kSLCornerFlashMinimum = 0.1;
 
 // ---- SLWebKit.m ------------------------------------------------------------
 
 void SLWebKitInstall(void);
+// Whether the mouse is on a web page's scroll arrow in this view (a WebView,
+// Safari's page, or a view inside one), as WebCore last found it.
+BOOL SLWebKitViewHasMouseOnScrollArrow(NSView *view);
 
 // ---- SLCalendar.m ----------------------------------------------------------
 
