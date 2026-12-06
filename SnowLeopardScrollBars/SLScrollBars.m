@@ -1,6 +1,6 @@
 //
 //  SLScrollBars.m
-//  Snow Leopard scroll bars for Mavericks (SIMBL plugin).
+//  Snow Leopard scroll bars for Mavericks (MIP plugin; also loads under SIMBL).
 //
 //  Mavericks' NSScroller is still, structurally, Snow Leopard's: -drawRect:
 //  walks the same part list, -mouseDown: still dispatches to
