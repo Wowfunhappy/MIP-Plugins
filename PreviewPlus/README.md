@@ -1,5 +1,7 @@
 # PreviewPlus
-Two additions to Preview on OS X 10.9:
+Three additions to Preview on OS X 10.9:
+
+- **The Move tool is back, as in Snow Leopard.** Drag the page or image around with the hand. Turn it on with **Tools › Move Tool** or with the **Move** button in the toolbar, which comes after Zoom. If you have customized your toolbar, add the button from View › Customize Toolbar. It stays on until you pick another tool or click the button again. Mavericks still had this tool, but only while you held Option-Space. Snow Leopard's ⌘1 shortcut isn't included, because Mavericks uses ⌘1 for Continuous Scroll.
 
 - **Markdown and SVG files open in Preview** when QuickLook can show them. Preview shows them the way it shows Office and iWork files, through their QuickLook generator. SVG's generator is built in. Markdown needs one installed, such as QLMarkdown. A type is only added when a generator is registered for that type itself, so Markdown isn't shown as plain text. Preview becomes the default app for each type it opens.
 - **Hold Shift while resizing a pasted image to stretch it.** Without Shift, images keep their proportions as usual. The stretch stays when you let go, and it is what gets saved.

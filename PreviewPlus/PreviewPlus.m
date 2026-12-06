@@ -34,6 +34,23 @@
 //  makes the image fill its bounds, so a stretched image stays stretched
 //  (on screen, and in the PDF Preview saves, which is drawn the same way).
 //
+//  Move tool: Snow Leopard's Preview had a Move tool, for dragging the page
+//  or image around, as a toolbar button (with Text and Select) and in the
+//  Tools menu. Mavericks' Preview still has it underneath, as tool mode 0 of
+//  its PDF and image views, but only while Option-Space is held. Here it
+//  becomes a tool again: "Move Tool" in the Tools menu above Text Selection,
+//  and a Move button (Preview's own hand image, TB_grab) in the toolbar,
+//  after Zoom by default. Choosing it sets the view's tool mode to 0; it
+//  stays on, through other pages and images in the window, until another
+//  tool is chosen (or the button is clicked again).
+//
+//  Every tool choice goes through -[PVToolController _selectRealToolWithTag:],
+//  which leaves the Move tool first. It returns early when the tag is
+//  already current, which is why the view's previous mode is restored
+//  before it runs, not by it. While the Move tool is on, a view that Preview
+//  gives another mode (a new page or image) is put back in mode 0, and the
+//  tool it would have had is kept for when the Move tool is left.
+//
 
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
@@ -178,6 +195,259 @@ static BOOL PreviewPlusFreeResize;
 
 @end
 
+#pragma mark - Move tool
+
+static NSString *const kMoveToolbarIdentifier = @"move";
+static const NSInteger kMoveToolMode = 0;        // the views' scroll mode
+static const NSInteger kTextSelectionTag = 800;  // Tools > Text Selection
+static char kMoveActiveKey, kSavedModeKey;
+
+@interface NSObject (PreviewPlusTools)
+- (id)contentView;
+- (NSInteger)toolMode;
+- (void)setToolMode:(NSInteger)mode;
+- (NSInteger)defaultToolMode;
+- (void)_selectRealToolWithTag:(NSInteger)tag;
+- (void)updateCursorForContentView:(NSEvent *)event;
+- (id)initWithIdentifier:(NSString *)identifier tag:(NSInteger)tag itemProperties:(NSDictionary *)properties;
+- (void)setSelected:(BOOL)selected forSegment:(NSInteger)segment;
+@end
+
+// The PDF and image views, the ones with the Move tool.
+static BOOL PreviewPlusViewHasMoveTool(id view)
+{
+    static Class pdfView, imageView;
+    if (!pdfView) {
+        pdfView = NSClassFromString(@"PVPDFView");
+        imageView = NSClassFromString(@"PVIKImageView2");
+    }
+    return view && ([view isKindOfClass:pdfView] || [view isKindOfClass:imageView]);
+}
+
+static BOOL PreviewPlusMoveFlag(id windowController)
+{
+    return [objc_getAssociatedObject(windowController, &kMoveActiveKey) boolValue];
+}
+
+static void PreviewPlusSetMoveFlag(id windowController, BOOL on)
+{
+    objc_setAssociatedObject(windowController, &kMoveActiveKey, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// Whether the window's Move tool is on: chosen, and its view in mode 0.
+static BOOL PreviewPlusMoveActive(id windowController)
+{
+    if (!PreviewPlusMoveFlag(windowController)) return NO;
+    id view = [windowController contentView];
+    return PreviewPlusViewHasMoveTool(view) && [view toolMode] == kMoveToolMode;
+}
+
+static void PreviewPlusUpdateCursor(id view)
+{
+    if ([view respondsToSelector:@selector(updateCursorForContentView:)])
+        [view updateCursorForContentView:[NSApp currentEvent]];
+}
+
+// Updates the toolbars and the edit toolbar as Preview does after a tool
+// change (the edit toolbar listens for PVUpdateToolUINotification).
+static void PreviewPlusToolChanged(id windowController)
+{
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"PVUpdateToolUINotification" object:[windowController valueForKey:@"toolController"]];
+    [[[windowController window] toolbar] validateVisibleItems];
+}
+
+// Set while the view's own mode is being put back.
+static BOOL PreviewPlusRestoringMode;
+
+// Leaves the Move tool: the view gets back the mode it had (or would have
+// had) before.
+static void PreviewPlusLeaveMoveTool(id windowController)
+{
+    if (!PreviewPlusMoveFlag(windowController)) return;
+    PreviewPlusSetMoveFlag(windowController, NO);
+    id view = [windowController contentView];
+    NSNumber *saved = objc_getAssociatedObject(view, &kSavedModeKey);
+    objc_setAssociatedObject(view, &kSavedModeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!PreviewPlusViewHasMoveTool(view) || [view toolMode] != kMoveToolMode) return;
+    PreviewPlusRestoringMode = YES;
+    [view setToolMode:saved ? [saved integerValue] : [view defaultToolMode]];
+    PreviewPlusRestoringMode = NO;
+    PreviewPlusUpdateCursor(view);
+    PreviewPlusToolChanged(windowController);
+}
+
+static void PreviewPlusEnterMoveTool(id windowController)
+{
+    id view = [windowController contentView];
+    if (!PreviewPlusViewHasMoveTool(view)) return;
+    if ([view toolMode] != kMoveToolMode)
+        objc_setAssociatedObject(view, &kSavedModeKey, @([view toolMode]), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    PreviewPlusSetMoveFlag(windowController, YES);
+    [view setToolMode:kMoveToolMode];
+    PreviewPlusUpdateCursor(view);
+    PreviewPlusToolChanged(windowController);
+}
+
+@interface PreviewPlus_PVWindowController : NSWindowController
+@end
+
+@implementation PreviewPlus_PVWindowController
+
+- (void)previewPlusMoveTool:(id)sender
+{
+    if (PreviewPlusMoveActive(self)) PreviewPlusLeaveMoveTool(self);
+    else PreviewPlusEnterMoveTool(self);
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item
+{
+    if ([item action] == @selector(previewPlusMoveTool:)) {
+        [item setState:PreviewPlusMoveActive(self) ? NSOnState : NSOffState];
+        return PreviewPlusViewHasMoveTool([self contentView]);
+    }
+    BOOL result = ZKOrig(BOOL, item);
+    if ([item action] == @selector(pickToolFromSenderTag:) && PreviewPlusMoveActive(self) && [item state] == NSOnState)
+        [item setState:NSOffState];
+    return result;
+}
+
+// Toolbar items are validated a segment at a time, each through a stand-in
+// item, so the Move button's own item is found to show whether it is on.
+- (BOOL)validateToolbarItem:(NSToolbarItem *)item
+{
+    if ([item action] != @selector(previewPlusMoveTool:)) return ZKOrig(BOOL, item);
+    BOOL active = PreviewPlusMoveActive(self);
+    for (NSToolbarItem *button in [[[self window] toolbar] items])
+        if ([[button itemIdentifier] isEqualToString:kMoveToolbarIdentifier] && [button respondsToSelector:@selector(setSelected:forSegment:)])
+            [(id)button setSelected:active forSegment:0];
+    return PreviewPlusViewHasMoveTool([self contentView]);
+}
+
+- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar
+{
+    NSArray *items = ZKOrig(NSArray *, toolbar);
+    if ([items containsObject:kMoveToolbarIdentifier]) return items;
+    NSMutableArray *result = [[items mutableCopy] autorelease];
+    NSUInteger zoom = [result indexOfObject:@"zoom_to_fit"];
+    [result insertObject:kMoveToolbarIdentifier atIndex:zoom == NSNotFound ? 0 : zoom + 1];
+    return result;
+}
+
+- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar
+{
+    NSArray *items = ZKOrig(NSArray *, toolbar);
+    if ([items containsObject:kMoveToolbarIdentifier]) return items;
+    NSMutableArray *result = [[items mutableCopy] autorelease];
+    NSUInteger zoom = [result indexOfObject:@"zoom"];
+    [result insertObject:kMoveToolbarIdentifier atIndex:zoom == NSNotFound ? 0 : zoom + 1];
+    return result;
+}
+
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSString *)identifier willBeInsertedIntoToolbar:(BOOL)flag
+{
+    if (![identifier isEqualToString:kMoveToolbarIdentifier])
+        return ZKOrig(NSToolbarItem *, toolbar, identifier, flag);
+
+    // Made like Preview's own selection tool button, from the same kind of
+    // description CommonToolbar.proplist holds.
+    NSDictionary *properties = @{
+        @"AXDescription": @"Move",
+        @"action": @"previewPlusMoveTool:",
+        @"class": @"PVSegmentedToolbarItem",
+        @"identifier": kMoveToolbarIdentifier,
+        @"label": @"Move",
+        @"menuFormRep": @{ @"action": @"previewPlusMoveTool:", @"title": @"Move" },
+        @"segments": @[ @{
+            @"AXDescription": @"Move",
+            @"action": @"previewPlusMoveTool:",
+            @"identifier": @"move_segment",
+            @"image": @"TB_grab",
+            @"tag": @"0",
+            @"toolTip": @"Move",
+        } ],
+        @"tag": @"0",
+        @"toolTip": @"Move",
+        @"trackingMode": @"1",
+    };
+    return [[[NSClassFromString(@"PVSegmentedToolbarItem") alloc] initWithIdentifier:identifier tag:0 itemProperties:properties] autorelease];
+}
+
+@end
+
+@interface PreviewPlus_PVToolController : NSObject
+@end
+
+@implementation PreviewPlus_PVToolController
+
+- (void)_selectRealToolWithTag:(NSInteger)tag
+{
+    PreviewPlusLeaveMoveTool([self valueForKey:@"windowController"]);
+    ZKOrig(void, tag);
+}
+
+// Shows the current tool's button (the selection tool's, or one in the edit
+// toolbar) as chosen; while the Move tool is on, none is.
+- (BOOL)validateSender:(id)sender
+{
+    BOOL result = ZKOrig(BOOL, sender);
+    if ([sender isKindOfClass:[NSSegmentedControl class]] && PreviewPlusMoveActive([self valueForKey:@"windowController"]))
+        for (NSInteger i = 0; i < [sender segmentCount]; i++) [sender setSelected:NO forSegment:i];
+    return result;
+}
+
+@end
+
+// While the Move tool is on, a mode Preview gives the view is kept for later
+// and the view stays in mode 0.
+static NSInteger PreviewPlusModeForView(id view, NSInteger mode)
+{
+    if (PreviewPlusRestoringMode || mode == kMoveToolMode) return mode;
+    id windowController = [[view window] windowController];
+    if (!windowController || !PreviewPlusMoveFlag(windowController) || [windowController contentView] != view) return mode;
+    objc_setAssociatedObject(view, &kSavedModeKey, @(mode), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return kMoveToolMode;
+}
+
+@interface PreviewPlus_PVPDFView : NSView
+@end
+
+@implementation PreviewPlus_PVPDFView
+
+- (void)setToolMode:(NSInteger)mode
+{
+    ZKOrig(void, PreviewPlusModeForView(self, mode));
+}
+
+@end
+
+@interface PreviewPlus_PVIKImageView2 : NSView
+@end
+
+@implementation PreviewPlus_PVIKImageView2
+
+- (void)setToolMode:(NSInteger)mode
+{
+    ZKOrig(void, PreviewPlusModeForView(self, mode));
+}
+
+@end
+
+// "Move Tool" in the Tools menu, above Text Selection (the menu's own tool
+// items are found by their tool tags, whatever their titles' language).
+static void PreviewPlusAddMoveToolMenuItem(void)
+{
+    for (NSMenuItem *top in [[NSApp mainMenu] itemArray]) {
+        NSMenu *menu = [top submenu];
+        for (NSMenuItem *item in [menu itemArray]) {
+            if ([item action] != @selector(pickToolFromSenderTag:) || [item tag] != kTextSelectionTag) continue;
+            NSMenuItem *move = [[[NSMenuItem alloc] initWithTitle:@"Move Tool" action:@selector(previewPlusMoveTool:) keyEquivalent:@""] autorelease];
+            [menu insertItem:move atIndex:[menu indexOfItem:item]];
+            return;
+        }
+    }
+    NSLog(@"PreviewPlus: Tools > Text Selection not found; no Move Tool menu item");
+}
+
 #pragma mark -
 
 @interface PreviewPlus : NSObject
@@ -187,6 +457,7 @@ static BOOL PreviewPlusFreeResize;
 
 + (void)appDidFinishLaunching:(NSNotification *)note
 {
+    PreviewPlusAddMoveToolMenuItem();
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0), ^{
         PreviewPlusSetDefaultHandlers();
     });
@@ -197,6 +468,10 @@ static BOOL PreviewPlusFreeResize;
     ZKSwizzle(PreviewPlus_PVDocumentController, PVDocumentController);
     ZKSwizzle(PreviewPlus_PVAnnotation, PVAnnotation);
     ZKSwizzle(PreviewPlus_PVPDFAnnotationImageStamp, PVPDFAnnotationImageStamp);
+    ZKSwizzle(PreviewPlus_PVWindowController, PVWindowController);
+    ZKSwizzle(PreviewPlus_PVToolController, PVToolController);
+    ZKSwizzle(PreviewPlus_PVPDFView, PVPDFView);
+    ZKSwizzle(PreviewPlus_PVIKImageView2, PVIKImageView2);
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appDidFinishLaunching:)
                                                  name:NSApplicationDidFinishLaunchingNotification object:nil];
 }
