@@ -1,0 +1,5 @@
+/* Any Word: Preview's existing word-search mode. */
+"Any Word" = "أي كلمة";
+
+/* Exact Match: phrase-search mode. */
+"Exact Match" = "مطابقة تامة";

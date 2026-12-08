@@ -12,6 +12,7 @@ BUNDLE="build/$NAME.bundle"
 rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/Contents/MacOS"
 cp Info.plist "$BUNDLE/Contents/Info.plist"
+cp -R Resources "$BUNDLE/Contents/Resources"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(date +%Y.%m.%d)" "$BUNDLE/Contents/Info.plist" > /dev/null
 chmod 644 "$BUNDLE/Contents/Info.plist"
 
