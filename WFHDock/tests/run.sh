@@ -1,0 +1,9 @@
+#!/bin/bash
+set -e
+cd "$(dirname "$0")/.."
+mkdir -p build
+xcrun clang++ -arch x86_64 -mmacosx-version-min=10.9 -stdlib=libc++ \
+    -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations \
+    -fno-objc-arc -framework Cocoa -framework QuartzCore \
+    -o build/RuntimeTests tests/RuntimeTests.mm
+./build/RuntimeTests
