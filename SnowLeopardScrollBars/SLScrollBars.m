@@ -246,43 +246,55 @@ static NSScrollerPart sl_testPart(NSScroller *self, SEL _cmd, NSPoint point)
     return SLHitTest(&st, [self convertPoint:point fromView:nil]);
 }
 
-// Notes' note list has no divider above it: its scroll bar starts at the
-// top of the list, under the search field on the same white, and 10.6's top
-// end (the cap, or the top arrow) stops there with a hard edge. That end is
-// feathered into the list behind it: the scroll bar's top kSLTopFeather
-// points fade from transparent at the top, whatever is drawn there.
-static const CGFloat kSLTopFeather = 12;
+// These lists fade into the surrounding content rather than meeting a divider.
+// Keep the treatment on their vertical scrollers, including the thumb/arrows.
+// Safari reparents the scroller into its FadingClipView, so inspect both clip
+// and scroll views for the document instead of relying on enclosingScrollView.
+typedef struct { CGFloat top, bottom; } SLFeather;
 
-static CGFloat SLTopFeather(NSScroller *scroller)
+static SLFeather SLFeatherForScroller(NSScroller *scroller)
 {
-    static Class noteList;
-    static BOOL notes;
+    if (SL_SFLAGS(scroller) & kSFlagHorizontal) return (SLFeather){ 0, 0 };
+    static BOOL notes, safari, contacts;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        notes = [[[NSBundle mainBundle] bundleIdentifier] isEqualToString:@"com.apple.Notes"];
-        noteList = NSClassFromString(@"NoteListView");
+        NSString *app = [[NSBundle mainBundle] bundleIdentifier];
+        notes = [app isEqualToString:@"com.apple.Notes"];
+        safari = [app isEqualToString:@"com.apple.Safari"];
+        contacts = [app isEqualToString:@"com.apple.AddressBook"];
     });
-    if (!notes || !noteList || (SL_SFLAGS(scroller) & kSFlagHorizontal)) return 0;
-    for (NSView *v = [scroller superview]; v; v = [v superview])
-        if ([v isKindOfClass:noteList]) return kSLTopFeather;
-    return 0;
+    if (!notes && !safari && !contacts) return (SLFeather){ 0, 0 };
+    Class noteList = notes ? NSClassFromString(@"NoteListView") : Nil;
+    Class downloads = safari ? NSClassFromString(@"DownloadTableView") : Nil;
+    Class people = contacts ? NSClassFromString(@"ABBookPersonListView") : Nil;
+    for (NSView *v = [scroller superview]; v; v = [v superview]) {
+        if (noteList && [v isKindOfClass:noteList]) return (SLFeather){ 12, 0 };
+        NSView *document = nil;
+        if ([v isKindOfClass:[NSScrollView class]]) document = [(NSScrollView *)v documentView];
+        else if ([v isKindOfClass:[NSClipView class]]) document = [(NSClipView *)v documentView];
+        if (downloads && [document isKindOfClass:downloads]) return (SLFeather){ 8, 8 };
+        if (people && [document isKindOfClass:people]) return (SLFeather){ 7, 0 };
+    }
+    return (SLFeather){ 0, 0 };
 }
 
-static void SLFeatherTop(NSScroller *self, CGFloat length)
+static void SLFeatherEnd(NSScroller *self, CGFloat length, BOOL atTop)
 {
     NSRect bounds = [self bounds];
-    BOOL flipped = [self isFlipped];
-    CGFloat top = flipped ? NSMinY(bounds) : NSMaxY(bounds);
-    CGFloat end = flipped ? top + length : top - length;
-    NSRect band = NSMakeRect(NSMinX(bounds), MIN(top, end), NSWidth(bounds), length);
+    length = MIN(length, NSHeight(bounds) * 0.5);
+    if (length <= 0) return;
+    BOOL fromMin = [self isFlipped] == atTop;
+    CGFloat edge = fromMin ? NSMinY(bounds) : NSMaxY(bounds);
+    CGFloat end = fromMin ? edge + length : edge - length;
+    NSRect band = NSMakeRect(NSMinX(bounds), MIN(edge, end), NSWidth(bounds), length);
     CGContextRef ctx = (CGContextRef)[[NSGraphicsContext currentContext] graphicsPort];
     CGContextSaveGState(ctx);
     CGContextClipToRect(ctx, NSRectToCGRect(band));
     CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(gray, (CGFloat[]){ 0, 0, 0, 1 }, NULL, 2);   // alpha 0 -> 1
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(gray, (CGFloat[]){ 0, 0, 0, 1 }, NULL, 2);
     CGColorSpaceRelease(gray);
     CGContextSetBlendMode(ctx, kCGBlendModeDestinationIn);
-    CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, top), CGPointMake(0, end), 0);
+    CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, edge), CGPointMake(0, end), 0);
     CGGradientRelease(gradient);
     CGContextRestoreGState(ctx);
 }
@@ -291,15 +303,20 @@ static void sl_drawRect(NSScroller *self, SEL _cmd, NSRect dirty)
 {
     if (!SLIsLegacy(self)) { SL_ORIG(drawRect)(self, _cmd, dirty); return; }
 
-    if (![self isEnabled]) {
-        [self drawKnobSlotInRect:[self _drawingRectForPart:NSScrollerKnobSlot] highlight:NO];
-        return;
+    SLFeather feather = SLFeatherForScroller(self);
+    BOOL feathered = feather.top > 0 || feather.bottom > 0;
+    CGContextRef ctx = (CGContextRef)[[NSGraphicsContext currentContext] graphicsPort];
+    if (feathered) {
+        // Mask only our drawing; DestinationIn must not erase the background
+        // when AppKit draws a scroller directly into its window's context.
+        CGContextSaveGState(ctx);
+        CGContextBeginTransparencyLayerWithRect(ctx, NSRectToCGRect([self bounds]), NULL);
     }
 
     static const NSScrollerPart order[4] = { NSScrollerKnobSlot, NSScrollerDecrementLine, NSScrollerIncrementLine, NSScrollerKnob };
     SLState st = SLStateForScroller(self);
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < ([self isEnabled] ? 4 : 1); i++) {
         NSRect rect = [self _drawingRectForPart:order[i]];
         // Reminders' ends fade into the track next to them (SLSkinned.m).
         if (SLSkinHandled(self) && (order[i] == NSScrollerDecrementLine || order[i] == NSScrollerIncrementLine))
@@ -322,8 +339,12 @@ static void sl_drawRect(NSScroller *self, SEL _cmd, NSRect dirty)
         }
     }
 
-    CGFloat feather = SLTopFeather(self);
-    if (feather > 0) SLFeatherTop(self, feather);
+    if (feathered) {
+        SLFeatherEnd(self, feather.top, YES);
+        SLFeatherEnd(self, feather.bottom, NO);
+        CGContextEndTransparencyLayer(ctx);
+        CGContextRestoreGState(ctx);
+    }
 }
 
 static void sl_drawKnob(NSScroller *self, SEL _cmd)
@@ -414,7 +435,8 @@ static BOOL sl_isOpaque(NSScroller *self, SEL _cmd)
 {
     // An app's own skin may have a translucent track.
     if (!SLIsLegacy(self) || SLSkinHandled(self)) return SL_ORIG(isOpaque)(self, _cmd);
-    return SLTopFeather(self) == 0;     // a feathered top shows what is behind it
+    SLFeather feather = SLFeatherForScroller(self);
+    return feather.top == 0 && feather.bottom == 0;
 }
 
 // With arrows at both ends, which pair a press (at a point in the window)

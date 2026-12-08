@@ -63,6 +63,12 @@ one variant per pattern phase. On Retina displays the art is drawn scaled up, as
 did, except that the arrow triangles are drawn sharp from the 2x images `extract.sh`
 makes.
 
+A few app-specific details follow the surrounding design: Reminders keeps its narrow
+pill thumb inset from both rounded track ends; Notes' note list and Contacts' person
+list feather the top of their scroll bars; Safari's Downloads popover feathers both
+ends over the same eight points as its content. Contacts' detail-pane scroll bar keeps
+its standard ends.
+
 Each file starts with a comment describing what it does in more detail.
 
 ### Web content

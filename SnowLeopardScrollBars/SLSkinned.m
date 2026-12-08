@@ -24,9 +24,9 @@
 //  arrow buttons, and the cap at an end without arrows - are Snow Leopard's,
 //  with Reminders' track fading into Snow Leopard's over a short stretch
 //  before them, so it runs into the rounded end of the Aqua track instead of
-//  stopping at it. The thumb is Reminders' pill, pulled in 3 points from each
-//  end of its travel so it rests inside the rounded ends of the track, as
-//  10.6's own thumb does (SLSkinnedDrawKnob).
+//  stopping at it. The thumb is Reminders' pill, pulled clear of the cap's
+//  overlap with the knob rectangle, then inset by half the difference in
+//  width so its margin follows the track's radius (SLSkinnedDrawKnob).
 //
 //    On paper: the Snow Leopard art as it is.
 //    On leather: the art, fade included, turned gray and darkened into the
@@ -327,7 +327,13 @@ void SLSkinnedDrawKnob(NSScroller *scroller, const SLState *st)
     // As -drawKnob: centred, then a point right in the light scroll bar.
     rect.origin.x += floor((rect.size.width - width) * 0.5) + (SLSkinOf(scroller) == kSLSkinRemindersLeather ? 0 : 1);
     rect.size.width = width;
-    rect = NSInsetRect(rect, 0, 3);       // its tip rests inside the rounded end, clear of the rim
+    // The Aqua thumb's rectangle extends into the rounded cap by 3 points
+    // (2 for small scrollers). Clear that overlap before adding the margin
+    // beside the narrower pill; an inset of just that margin still puts its
+    // tip against the cap. Keep enough length for both image caps.
+    CGFloat inset = (st->small ? 2 : 3) + ceil(MAX(0, (st->thickness - width) * 0.5));
+    inset = MIN(inset, MAX(0, (NSHeight(rect) - [top size].height - [bot size].height) * 0.5));
+    rect = NSInsetRect(rect, 0, inset);
     NSDrawThreePartImage(rect, top, mid, bot, YES, NSCompositeSourceOver, 1, NO);
 }
 
