@@ -1,0 +1,31 @@
+{
+  "snapshot_time": "2026-12-07T11:54:48.336262",
+  "upstream_package": "/Users/Jonathan/Developer/nemo/MavericksSupport/dist",
+  "sdk": "Precompiled packaged ASR C SDK; no relinking or source compilation.",
+  "files": [
+    {
+      "path": "bin/nemo-speech",
+      "sha256": "b26a6285f8efb2204456048703b0afd4eb2aaaf3179a1b1969628760860c98b5",
+      "size": 11351968,
+      "mtime": 1796662460.0
+    },
+    {
+      "path": "lib/libnemo_speech_asr_c.dylib",
+      "sha256": "99507d77c2dff9f0761382854e77e7d3e53e51d493d546562dbe903b1f6ff6f9",
+      "size": 9588880,
+      "mtime": 1796662463.0
+    },
+    {
+      "path": "include/nemo_speech/asr.h",
+      "sha256": "bd0b853aadd2b6256ce9e0ce92e37fd65cc4ec55464f9be529a4cf4776f1f111",
+      "size": 15285,
+      "mtime": 1796661871.0
+    },
+    {
+      "path": "SDK-NOTICES.txt",
+      "sha256": "b29de044696246c127e3b315f4592f380fe273c220cc5563702752d616040e7e",
+      "size": 75894,
+      "mtime": 1796662464.0
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+Model: NVIDIA Nemotron 3.5 ASR Streaming 0.6B
+Provider: NVIDIA Corporation
+License: OpenMDW License Agreement, version 1.1
+Source: https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b
+Revision: 1c8deaecc64b91f034d73e08dd8b64625eb3395d
+The original Q8_0 GGUF is distributed unchanged.

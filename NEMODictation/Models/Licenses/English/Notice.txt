@@ -1,0 +1,6 @@
+Licensed by NVIDIA Corporation under the NVIDIA Open Model License
+
+Model: NVIDIA Nemotron Speech Streaming English 0.6B
+Source: https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b
+Revision: ebe59e5a817142986528bbbee5dba8db7b38ed50
+The original Q8_0 GGUF is distributed unchanged.
