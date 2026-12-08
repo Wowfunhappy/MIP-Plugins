@@ -34,6 +34,8 @@
 //  draws the buttons itself (SnowLeopardWindows), whose art it then gets.
 //  Only zoom buttons GreenFullscreen set up are changed: AppKit's cell marks
 //  them while it draws (Carbon windows, which keep zooming, keep their +).
+//  QuickTime's cinematic windows supply images instead of using CoreUI. Their
+//  custom-image provider gets the same glyph replacement, at 1x and 2x.
 //
 
 #import <AppKit/AppKit.h>
@@ -47,6 +49,7 @@ static __thread BOOL gDrawingZoom;              // set while a full-screen zoom 
 
 static CGImageRef gArrows[2];                   // [0 = 1x, 1 = 2x]: coverage masks (Gray)
 static NSMutableDictionary *gArtCache;          // options + scale -> CGImage
+static NSMutableDictionary *gCustomArtCache;    // QuickTime's source images -> NSImage
 
 #pragma mark - Zoom menu items
 
@@ -109,18 +112,9 @@ static NSMutableData *GreenFullscreenGlyphMask(CGImageRef glyph, size_t w, size_
     return mask;
 }
 
-static CGImageRef GreenFullscreenCopyArt(CFTypeRef renderer, NSDictionary *options, CGSize size, CGFloat scale)
+static CGImageRef GreenFullscreenCopyReplacingGlyph(NSMutableData *shownData, NSMutableData *normalData,
+                                                    NSMutableData *rolloverData, size_t w, size_t h, BOOL pressed)
 {
-    size_t w = (size_t)ceil(size.width * scale), h = (size_t)ceil(size.height * scale);
-    if (w == 0 || h == 0 || w > 256 || h > 256) return nil;
-    BOOL pressed = [options[@"state"] isEqualToString:@"pressed"];
-
-    NSMutableDictionary *o = [[options mutableCopy] autorelease];
-    NSMutableData *shownData = GreenFullscreenRender(renderer, options, w, h, scale);
-    o[@"state"] = @"normal";
-    NSMutableData *normalData = GreenFullscreenRender(renderer, o, w, h, scale);
-    o[@"state"] = @"rollover";
-    NSMutableData *rolloverData = pressed ? GreenFullscreenRender(renderer, o, w, h, scale) : shownData;
     if (!shownData || !normalData || !rolloverData) return nil;
     uint8_t *shown = [shownData mutableBytes];
     const uint8_t *normal = [normalData bytes], *rollover = [rolloverData bytes];
@@ -195,6 +189,20 @@ static CGImageRef GreenFullscreenCopyArt(CFTypeRef renderer, NSDictionary *optio
     return image;
 }
 
+static CGImageRef GreenFullscreenCopyArt(CFTypeRef renderer, NSDictionary *options, CGSize size, CGFloat scale)
+{
+    size_t w = (size_t)ceil(size.width * scale), h = (size_t)ceil(size.height * scale);
+    if (w == 0 || h == 0 || w > 256 || h > 256) return nil;
+    BOOL pressed = [options[@"state"] isEqualToString:@"pressed"];
+    NSMutableDictionary *o = [[options mutableCopy] autorelease];
+    NSMutableData *shown = GreenFullscreenRender(renderer, options, w, h, scale);
+    o[@"state"] = @"normal";
+    NSMutableData *normal = GreenFullscreenRender(renderer, o, w, h, scale);
+    o[@"state"] = @"rollover";
+    NSMutableData *rollover = pressed ? GreenFullscreenRender(renderer, o, w, h, scale) : shown;
+    return GreenFullscreenCopyReplacingGlyph(shown, normal, rollover, w, h, pressed);
+}
+
 static OSStatus GreenFullscreen_CUIDraw(CFTypeRef renderer, CGRect rect, CGContextRef ctx, CFDictionaryRef options, CFDictionaryRef *result)
 {
     NSDictionary *o = (NSDictionary *)options;
@@ -258,6 +266,70 @@ static OSStatus GreenFullscreen_CUIDraw(CFTypeRef renderer, CGRect rect, CGConte
 
 @end
 
+// QuickTime's state bits: active = 1, disabled = 2, active without key = 4,
+// pressed = 8, rollover = 16. Rollover takes precedence over pressed.
+static NSMutableData *GreenFullscreenRenderImage(NSImage *image, size_t w, size_t h, CGFloat scale)
+{
+    NSMutableData *pixels = [NSMutableData dataWithLength:w * h * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate([pixels mutableBytes], w, h, 8, w * 4, space,
+                                             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+    CGColorSpaceRelease(space);
+    if (!ctx) return nil;
+    CGContextScaleCTM(ctx, scale, scale);
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithGraphicsPort:ctx flipped:NO]];
+    [image drawInRect:NSMakeRect(0, 0, w / scale, h / scale) fromRect:NSZeroRect operation:NSCompositeCopy fraction:1];
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRelease(ctx);
+    return pixels;
+}
+
+@interface GreenFullscreen_MGCinematicWindow : NSWindow
+@end
+
+@implementation GreenFullscreen_MGCinematicWindow
+
+- (NSImage *)_customImageForStandardWindowButton:(NSWindowButton)button state:(NSUInteger)state dirty:(BOOL)dirty controlTint:(NSControlTint)tint
+{
+    NSImage *shown = ZKOrig(NSImage *, button, state, dirty, tint);
+    if (!shown || button != NSWindowZoomButton || !(state & (8 | 16)) || (state & 2)
+        || [[self standardWindowButton:NSWindowZoomButton] action] != @selector(toggleFullScreen:)) return shown;
+
+    // Hover and pressed art is coloured even when the window is not key.
+    // Compare it with the coloured active art, rather than the grey no-key art.
+    NSUInteger normalState = 1;
+    NSUInteger rolloverState = 1 | 16;
+    NSImage *normal = ZKOrig(NSImage *, button, normalState, dirty, tint);
+    NSImage *rollover = ZKOrig(NSImage *, button, rolloverState, dirty, tint);
+    if (!normal || !rollover) return shown;
+    NSArray *key = @[shown, normal, rollover, @(state), @(tint)];
+    @synchronized (gCustomArtCache) {
+        NSImage *image = gCustomArtCache[key];
+        if (image) return image;
+        NSSize size = [shown size];
+        if (size.width <= 0 || size.height <= 0 || size.width > 128 || size.height > 128) return shown;
+        image = [[[NSImage alloc] initWithSize:size] autorelease];
+        for (int scale = 1; scale <= 2; scale++) {
+            size_t w = (size_t)ceil(size.width * scale), h = (size_t)ceil(size.height * scale);
+            NSMutableData *rolloverPixels = GreenFullscreenRenderImage(rollover, w, h, scale);
+            NSMutableData *normalPixels = GreenFullscreenRenderImage(normal, w, h, scale);
+            CGImageRef art = GreenFullscreenCopyReplacingGlyph(GreenFullscreenRenderImage(shown, w, h, scale),
+                normalPixels, rolloverPixels, w, h, !(state & 16) && (state & 8));
+            if (!art) return shown;
+            NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithCGImage:art] autorelease];
+            CGImageRelease(art);
+            [rep setSize:size];
+            [image addRepresentation:rep];
+        }
+        if ([gCustomArtCache count] > 64) [gCustomArtCache removeAllObjects];
+        gCustomArtCache[key] = image;
+        return image;
+    }
+}
+
+@end
+
 // AppKit's title bar button cell (_NSThemeWidgetCell): marks the drawing of a
 // zoom button that toggles full screen - drawn, or (a layer-backed button)
 // its layer updated.
@@ -311,8 +383,14 @@ static BOOL GreenFullscreenIsOurZoomButton(NSView *view)
         gArrows[x2] = CGImageSourceCreateImageAtIndex(source, 0, NULL);
         CFRelease(source);
     }
-    if (!hookFunction || !cuiDraw || !gArrows[0] || !gArrows[1]) {
-        NSLog(@"GreenFullscreen: the zoom button keeps its + (%@).", (!hookFunction || !cuiDraw) ? @"no MSHookFunction or CUIDraw" : @"the bundle's arrows are missing");
+    if (!gArrows[0] || !gArrows[1]) {
+        NSLog(@"GreenFullscreen: the zoom button keeps its + (the bundle's arrows are missing).");
+        return;
+    }
+    gCustomArtCache = [[NSMutableDictionary alloc] init];
+    ZKSwizzle(GreenFullscreen_MGCinematicWindow, MGCinematicWindow);
+    if (!hookFunction || !cuiDraw) {
+        NSLog(@"GreenFullscreen: CoreUI zoom buttons keep their + (no MSHookFunction or CUIDraw).");
         return;
     }
     gArtCache = [[NSMutableDictionary alloc] init];
