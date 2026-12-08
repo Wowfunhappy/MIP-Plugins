@@ -5,13 +5,13 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>NoLowBatteryWarnings</string>
+	<string>NoBluetoothLowBatteryWarnings</string>
 	<key>CFBundleIdentifier</key>
-	<string>Wowfunhappy.NoLowBatteryWarnings</string>
+	<string>Wowfunhappy.NoBluetoothLowBatteryWarnings</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>NoLowBatteryWarnings</string>
+	<string>NoBluetoothLowBatteryWarnings</string>
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleVersion</key>

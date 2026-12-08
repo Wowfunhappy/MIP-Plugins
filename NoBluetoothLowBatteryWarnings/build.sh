@@ -1,11 +1,11 @@
 #!/bin/bash
-# Builds build/NoLowBatteryWarnings.bundle (x86_64: both Mavericks hosts are
-# 64-bit and do not use garbage collection).
+# Builds build/NoBluetoothLowBatteryWarnings.bundle (x86_64: both Mavericks
+# hosts are 64-bit and do not use garbage collection).
 # To install, copy the bundle into /usr/share/mip/Bundles/ and log out/in.
 set -e
 cd "$(dirname "$0")"
 
-NAME=NoLowBatteryWarnings
+NAME=NoBluetoothLowBatteryWarnings
 BUNDLE="build/$NAME.bundle"
 
 rm -rf "$BUNDLE"
@@ -16,6 +16,6 @@ chmod 644 "$BUNDLE/Contents/Info.plist"
 
 clang -bundle -arch x86_64 -mmacosx-version-min=10.9 \
     -Os -Wall -Wextra -fno-objc-arc -framework Foundation \
-    -o "$BUNDLE/Contents/MacOS/$NAME" NoLowBatteryWarnings.m
+    -o "$BUNDLE/Contents/MacOS/$NAME" NoBluetoothLowBatteryWarnings.m
 
 echo "Built $BUNDLE"

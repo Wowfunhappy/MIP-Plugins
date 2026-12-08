@@ -9,9 +9,9 @@ static IMP gOriginalIsActionCanceled;
 static IMP gOriginalBatteryLow;
 static IMP gOriginalBatteryDangerouslyLow;
 
-static BOOL NoLowBatteryWarningsIsActionCanceled(id self, SEL selector,
-                                                id action, id message,
-                                                id name, io_service_t service)
+static BOOL NoBluetoothLowBatteryWarningsIsActionCanceled(id self, SEL selector,
+                                                         id action, id message,
+                                                         id name, io_service_t service)
 {
     @try {
         // DriverServices uses this message flag to identify battery alerts
@@ -31,7 +31,7 @@ static BOOL NoLowBatteryWarningsIsActionCanceled(id self, SEL selector,
         (self, selector, action, message, name, service);
 }
 
-static BOOL NoLowBatteryWarningsBatteryFlag(id self, SEL selector)
+static BOOL NoBluetoothLowBatteryWarningsBatteryFlag(id self, SEL selector)
 {
     (void)self;
     (void)selector;
@@ -40,9 +40,9 @@ static BOOL NoLowBatteryWarningsBatteryFlag(id self, SEL selector)
 
 // Do not replace a private method if its calling convention has changed.
 // Adding a local override also avoids changing a superclass's implementation.
-static BOOL NoLowBatteryWarningsInstall(Class target, SEL selector,
-                                       IMP replacement, IMP *original,
-                                       BOOL hasActionArguments)
+static BOOL NoBluetoothLowBatteryWarningsInstall(Class target, SEL selector,
+                                                IMP replacement, IMP *original,
+                                                BOOL hasActionArguments)
 {
     if (*original) return YES;
     Method method = class_getInstanceMethod(target, selector);
@@ -57,7 +57,7 @@ static BOOL NoLowBatteryWarningsInstall(Class target, SEL selector,
         matches = matches && strcmp([signature getArgumentTypeAtIndex:5], @encode(io_service_t)) == 0;
     }
     if (!matches) {
-        NSLog(@"[NoLowBatteryWarnings] Incompatible method -[%@ %@]; left unchanged",
+        NSLog(@"[NoBluetoothLowBatteryWarnings] Incompatible method -[%@ %@]; left unchanged",
               NSStringFromClass(target), NSStringFromSelector(selector));
         return NO;
     }
@@ -65,15 +65,15 @@ static BOOL NoLowBatteryWarningsInstall(Class target, SEL selector,
     *original = method_getImplementation(method);
     if (!class_addMethod(target, selector, replacement, method_getTypeEncoding(method)))
         method_setImplementation(method, replacement);
-    NSLog(@"[NoLowBatteryWarnings] Installed -[%@ %@]",
+    NSLog(@"[NoBluetoothLowBatteryWarnings] Installed -[%@ %@]",
           NSStringFromClass(target), NSStringFromSelector(selector));
     return YES;
 }
 
-@interface NoLowBatteryWarnings : NSObject
+@interface NoBluetoothLowBatteryWarnings : NSObject
 @end
 
-@implementation NoLowBatteryWarnings
+@implementation NoBluetoothLowBatteryWarnings
 
 + (void)installHooks:(NSNotification *)notification
 {
@@ -88,17 +88,17 @@ static BOOL NoLowBatteryWarningsInstall(Class target, SEL selector,
     if ([bundleID isEqualToString:@"com.apple.loginwindow"]) {
         Class target = objc_getClass("DriverServices");
         if (target)
-            installed = NoLowBatteryWarningsInstall(target,
+            installed = NoBluetoothLowBatteryWarningsInstall(target,
                 @selector(isActionCanceled:forMessage:withName:andService:),
-                (IMP)NoLowBatteryWarningsIsActionCanceled, &gOriginalIsActionCanceled, YES);
+                (IMP)NoBluetoothLowBatteryWarningsIsActionCanceled, &gOriginalIsActionCanceled, YES);
     }
     else if ([bundleID isEqualToString:@"com.apple.systemuiserver"]) {
         Class target = objc_getClass("AppleBluetoothHIDDevice");
         if (target) {
-            BOOL low = NoLowBatteryWarningsInstall(target, @selector(batteryLow),
-                (IMP)NoLowBatteryWarningsBatteryFlag, &gOriginalBatteryLow, NO);
-            BOOL critical = NoLowBatteryWarningsInstall(target, @selector(batteryDangerouslyLow),
-                (IMP)NoLowBatteryWarningsBatteryFlag, &gOriginalBatteryDangerouslyLow, NO);
+            BOOL low = NoBluetoothLowBatteryWarningsInstall(target, @selector(batteryLow),
+                (IMP)NoBluetoothLowBatteryWarningsBatteryFlag, &gOriginalBatteryLow, NO);
+            BOOL critical = NoBluetoothLowBatteryWarningsInstall(target, @selector(batteryDangerouslyLow),
+                (IMP)NoBluetoothLowBatteryWarningsBatteryFlag, &gOriginalBatteryDangerouslyLow, NO);
             installed = low && critical;
         }
     }
