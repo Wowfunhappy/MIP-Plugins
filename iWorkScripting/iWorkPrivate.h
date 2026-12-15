@@ -479,11 +479,17 @@ typedef struct {
 - (id)initWithDrawables:(NSArray *)drawables subcommandProvider:(id)provider objectContext:(id)context;
 - (id)initWithGroup:(id)group subcommandProvider:(id)provider objectContext:(id)context;
 - (id)group;
+// TSDCanvas, TSDLayoutController
+- (id)initForTemporaryLayout;
+- (void)setInfosToDisplay:(NSArray *)infos;
+- (id)layoutController;
+- (void)teardown;
 // TSDInteractiveCanvasController
 - (id)canvasEditor;
 - (void)layoutIfNeeded;
 - (id)layoutForInfo:(id)info;
 // TSDCanvasEditor
+- (id)canvasSelectionWithInfos:(NSSet *)infos;
 - (BOOL)canGroupDrawable:(id)info;
 - (void)setSelection:(id)selection;
 - (id)arrangeInspectorDelegate;
@@ -493,6 +499,24 @@ typedef struct {
 - (id)commandToSetZOrderOfInfos:(NSArray *)infos toIndexes:(NSIndexSet *)indexes coalesceable:(BOOL)coalesceable;
 // TSDCanvasSelection
 + (id)emptySelection;
+- (NSSet *)infos;
+// TSDImageFill
+- (id)initWithImageData:(id)data technique:(int)technique tintColor:(id)color size:(CGSize)size originalImageData:(id)original;
+- (id)tintColor;
+// TSDDrawableInfo's link, TSDDrawableHyperlinkCommand
+- (BOOL)supportsHyperlinks;
+- (NSURL *)hyperlinkURL;
+- (id)initWithInfo:(id)info newHyperlinkURL:(NSURL *)url;
+// TSDInfoImporter, TSDMovieInfo
+- (id)initWithContext:(id)context URL:(NSURL *)url theme:(id)theme;
+- (void)importInfoWithCompletionHandler:(void (^)(void))handler;
+- (void)cancel;
+- (NSError *)error;
+- (BOOL)isAudioOnly;
+// TSWPCommentInfo, TSDCommentStorage
++ (id)commentInfoWithContext:(id)context size:(CGSize)size storage:(id)storage;
+- (id)commentStorage;
+- (NSDate *)creationDate;
 // TSDInsertionContext
 + (id)nonInteractiveFloatingInsertionContext;
 // TSADrawableFactory
@@ -500,6 +524,7 @@ typedef struct {
 - (id)chartInfoWithType:(id)type stylePresetIndex:(NSUInteger)index drawable:(id)drawable selection:(id)selection;
 - (id)tableInfoWithPrototypeIndex:(NSInteger)index stylePreset:(id)preset;
 // TSPData
++ (id)dataFromURL:(NSURL *)url context:(id)context;
 - (NSString *)filename;
 - (BOOL)writeToURL:(NSURL *)url error:(NSError **)error;
 @end
@@ -689,6 +714,7 @@ typedef struct {
 // TSTTableStyle
 - (unsigned int)maskForStrokePreset:(NSUInteger)preset;
 // TSTTableSelection
+- (int)selectionType;
 - (id)initWithTableModel:(id)model andCellRange:(IWSCellRange)range;
 - (id)initWithTableModel:(id)model cellRegion:(id)region;
 // TSTFormula
@@ -901,9 +927,79 @@ typedef struct {
 - (id)initWithStorage:(id)storage selection:(id)selection;
 @end
 
+@interface NSObject (TKeynote)
+// KNDocumentRoot, KNShow, KNSlideTree, KNTheme
+- (id)show;
+- (id)slideTree;
+- (NSArray *)slideNodes;
+- (id)slideNodeWithUniqueIdentifier:(NSString *)identifier;
+- (BOOL)containsMasterWithName:(NSString *)name;
+// KNSlideNode
+- (id)slide;
+- (NSString *)uniqueIdentifier;
+// KNAbstractSlide (KNSlide, KNMasterSlide)
+- (id)master;
+- (BOOL)isSlideNumberVisible;
+- (id)commandToChangePlaceholderProperty:(NSString *)property oldValue:(id)oldValue newValue:(id)newValue;
+- (id)backgroundFill;
+- (id)commandToChangeBackgroundFillTo:(id)fill;
+- (NSArray *)infosToDisplay;
+- (NSArray *)builds;
+- (NSArray *)buildsOrderedByFirstChunk;
+- (id)commandToAddBuildWithEffect:(NSString *)effect buildType:(int)type drawable:(id)info isExpandedActionSequence:(BOOL)expanded;
+- (id)commandToRemoveBuild:(id)build;
+- (NSIndexSet *)indexesOfBuildChunks:(NSArray *)chunks;
+- (long long)validateMoveBuildChunks:(NSArray *)chunks toIndex:(NSUInteger)index;
+- (id)commandToMoveBuildChunksFromIndexes:(NSIndexSet *)indexes toBuildChunkIndex:(NSUInteger)index reverseEnumerate:(BOOL)reverse;
+// KNBuild, KNBuildChunk, KNAnimationInfo
++ (id)menuAnimationInfosForDrawableInfo:(id)info animationType:(int)type;
++ (id)buildWithEffect:(NSString *)effect animationType:(int)type drawable:(id)info;
+- (id)drawable;
+- (int)animationType;
+- (NSString *)localizedEffect;
+- (BOOL)supportsDuration;
+- (NSUInteger)eventTrigger;
+- (NSString *)delivery;
+- (NSArray *)deliveriesLocalized:(BOOL)localized;
+- (id)firstChunk;
+- (NSArray *)chunks;
+- (NSUInteger)chunkCount;
+- (id)commandToSetEffect:(NSString *)effect;
+- (id)commandToSetDuration:(double)seconds;
+- (id)commandToSetDelivery:(NSString *)delivery;
+- (id)commandToSetDelay:(double)seconds;
+- (NSArray *)availableEventTriggers;
+- (id)commandToSetReferentAndAutomaticFromEventTrigger:(NSUInteger)trigger;
+- (NSString *)localizedNameForType:(int)type;
+- (NSString *)effectIdentifier;
+// KNSlideTreeEditor, KNSlideCollectionSelection
++ (NSUInteger)defaultMaxSlideDepth;
+- (id)slideNodeToEdit;
+- (void)setSelection:(id)selection withFlags:(NSUInteger)flags;
+- (id)commandToMoveSlideNodesAtIndexes:(NSIndexSet *)indexes primaryIndex:(NSUInteger)primary toIndex:(NSUInteger)index targetDepth:(NSUInteger)depth ignoreCollapsedState:(BOOL)ignore separateChildrenFromExpandedParents:(BOOL)separate commandSelectionBehavior:(id *)behavior;
+- (id)initWithSlideNodes:(NSSet *)nodes slideNodeToEdit:(id)node;
+// KNMacDocumentWindowController, KNMacUILayout, TSDEditorController
+- (id)slideTreeEditor;
+- (id)editorController;
+- (NSArray *)currentEditors;
+- (id)uiLayout;
+- (BOOL)isShowingMasterSlides;
+- (void)p_setMasterSlidesVisible:(BOOL)visible;
+- (void)setSelection:(id)selection onModel:(id)model withFlags:(NSUInteger)flags;
+// KNMacAbstractScriptingSlide, KNMacScriptingSlide
++ (id)scriptingSlideWithNode:(id)node container:(id)document;
+- (id)presenterNotes;
+// The commands
+- (id)initWithMasterSlide:(id)master masterName:(NSString *)name;
+- (id)initWithSlideNode:(id)node drawable:(id)info;
+- (id)initWithDrawables:(NSArray *)infos onSlideNode:(id)node;
+@end
+
 @interface NSObject (TMAScriptingTables)
 // TMAScriptTableInfoProxy
 - (id)tableInfo;
+- (id)scriptSelection;
+- (void)setScriptSelection:(id)range;
 - (NSUInteger)countOfScriptRows;
 - (NSUInteger)countOfScriptColumns;
 - (id)objectInScriptRowsAtIndex:(NSUInteger)index;
@@ -941,6 +1037,8 @@ typedef struct {
 - (NSUInteger)index;
 // TMAScriptInfoProxy
 - (id)info;
+- (id)containerIdentifier;
+- (id)scriptObjectText;
 - (BOOL)isLocked;
 - (BOOL)canExecuteCommand:(NSScriptCommand *)command;
 - (void)becomeSelected;
@@ -951,7 +1049,10 @@ typedef struct {
 - (NSArray *)scriptAllCharts;
 - (NSArray *)scriptAllTables;
 - (NSArray *)scriptAllGroups;
+// TMAFillInspectorUtilities
++ (long long)fillTypeForFill:(id)fill;
 // TMAScriptUtilities
++ (id)scriptingDocumentWindowControllerForDocumentRoot:(id)documentRoot;
 + (BOOL)getPoint:(CGPoint *)point forScriptValue:(id)value;
 + (id)scriptValueForPoint:(CGPoint)point;
 @end
@@ -1005,6 +1106,23 @@ typedef struct {
 @protocol TSWPChange
 - (id)session;
 - (NSDate *)date;
+@end
+
+@protocol TSWPSelection
+- (NSRange)range;
+@end
+
+@protocol KNSlideNode
+- (NSUInteger)depth;
+@end
+
+@protocol KNSlideCollectionSelection
+- (NSSet *)slideNodes;
+@end
+
+@protocol KNBuild
+- (double)duration;
+- (double)delay;
 @end
 
 @protocol TSWPLineSpacing

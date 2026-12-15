@@ -9,7 +9,7 @@ The 2013 versions of the iWork apps came with a small scripting dictionary: you 
 - **Tables**: formulas (`formula` can be set); a whole range read or written in one go (`value of range "A1:D50"` is a list of rows); bold and italic; borders; decimal places, currency, date and duration formats and the other details of a cell's format; hidden rows and columns; merged ranges; rows and columns made with `make`; comments on cells.
 - **Charts**: the type of a chart, its data, titles, legend, axes and series; charts made from data, or in Numbers from the cells of a table.
 - **Pages**: page size and margins; sections with their headers, footers and page numbering; page, column and section breaks; footnotes; comments; change tracking, with `accept` and `reject`; whether an item stays on its page, moves with the text or is inline, and how text wraps around it.
-- **Keynote**: slide backgrounds, builds, links on items, comments.
+- **Keynote**: `move` for slides, their indent in the navigator and their backgrounds; a settable current slide and the selection; builds; comments on slides; links on items and to slides; movies and audio clips made from files; renaming master slides and making items on them.
 - **Numbers**: `make`, `move` and `duplicate` for sheets; print settings of a sheet.
 
 Colors go in and come out as the same numbers (`{65535, 0, 0}` read back was `{64633, 466, 1797}`).

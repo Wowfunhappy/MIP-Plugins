@@ -183,11 +183,8 @@ static void IWSSetGeometry(IWSItemGeometry *geometry, id layoutGeometry)
     geometry->angle = [[layoutGeometry infoGeometry] angle];
 }
 
-static BOOL IWSGetLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
+static BOOL IWSGetGeometryOfLayout(id layout, BOOL forRotation, IWSItemGeometry *geometry)
 {
-    id canvas = [[proxy container] interactiveCanvasControllerForInfoProxy:proxy];
-    [canvas layoutIfNeeded];
-    id layout = [canvas layoutForInfo:[proxy info]];
     // The inspector has nothing to show for some items (those in a line of text).
     if (!(forRotation ? [layout supportsRotation] : [layout supportsInspectorPositioning])) return NO;
     id parent = [layout parent];
@@ -201,6 +198,38 @@ static BOOL IWSGetLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *ge
     id layoutGeometry = [layout inspectorGeometry];
     if (layoutGeometry) IWSSetGeometry(geometry, layoutGeometry);
     return layoutGeometry != nil;
+}
+
+static BOOL IWSGetLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
+{
+    id canvas = [[proxy container] interactiveCanvasControllerForInfoProxy:proxy];
+    [canvas layoutIfNeeded];
+    return IWSGetGeometryOfLayout([canvas layoutForInfo:[proxy info]], forRotation, geometry);
+}
+
+// In Keynote the window lays out one slide. An item of another slide, or of
+// a master slide, whose geometry the model doesn't have is laid out with its
+// slide on a canvas made for the purpose, which shows nothing.
+static BOOL IWSGetTemporaryLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
+{
+    id info = [proxy info], slide = [info parentInfo];
+    while ([slide isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]) slide = [slide parentInfo];
+    if (![slide isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) return NO;
+    id canvas = [[NSClassFromString(@"TSDCanvas") alloc] initForTemporaryLayout];
+    BOOL found = NO;
+    // A canvas has to be torn down before it goes, whatever happens.
+    @try {
+        [canvas setInfosToDisplay:[slide infosToDisplay]];
+        [canvas layoutIfNeeded];
+        found = IWSGetGeometryOfLayout([[canvas layoutController] layoutForInfo:info], forRotation, geometry);
+    }
+    @catch (NSException *exception) {
+        found = NO;
+    }
+    @finally {
+        [canvas teardown];
+    }
+    return found;
 }
 
 // A table is as large as its rows and columns that aren't hidden.
@@ -275,7 +304,7 @@ static BOOL IWSGetModelGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geo
 
 static BOOL IWSGetItemGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
 {
-    return IWSGetLayoutGeometry(proxy, forRotation, geometry) || IWSGetModelGeometry(proxy, forRotation, geometry);
+    return IWSGetLayoutGeometry(proxy, forRotation, geometry) || IWSGetModelGeometry(proxy, forRotation, geometry) || IWSGetTemporaryLayoutGeometry(proxy, forRotation, geometry);
 }
 
 static long long IWSRotationForAngle(CGFloat angle)

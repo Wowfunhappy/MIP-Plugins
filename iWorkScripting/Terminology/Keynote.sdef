@@ -5,4 +5,136 @@
 ]>
 <dictionary title="Keynote Scripting Terminology" xmlns:xi="http://www.w3.org/2003/XInclude">
     <xi:include href="Common.sdef" xpointer="xpointer(/dictionary/suite)"/>
+    <suite name="Keynote Additions" code="KnAd" description="More about Keynote presentations.">
+
+        <enumeration name="build kind" code="tBKn">
+            <enumerator name="build in" code="bKin" description="The item appears on the slide."/>
+            <enumerator name="build out" code="bKou" description="The item leaves the slide."/>
+            <enumerator name="action" code="bKac" description="The item does something while it is on the slide: moves, turns, fades, bounces."/>
+        </enumeration>
+        <enumeration name="build trigger" code="tBTr">
+            <enumerator name="on click" code="bTcl" description="The build waits for a click."/>
+            <enumerator name="with previous build" code="bTwp" description="The build starts together with the build before it."/>
+            <enumerator name="after previous build" code="bTap" description="The build starts when the build before it has finished; the first build of a slide, when the slide's transition has."/>
+        </enumeration>
+
+        <class name="build" code="KnBd" description="An animation of an item of a slide. The builds of a slide are in its build order, the order in which they play; move changes it. Make one at a slide: make new build at slide 1 with properties {target:image 1 of slide 1, kind:build in, effect:&quot;Dissolve&quot;}.">
+            <cocoa class="IWSBuild"/>
+            <property name="target" code="bTgt" type="iWork item" access="r" description="The item that is animated. It is given when the build is made.">
+                <cocoa key="scriptTarget"/>
+            </property>
+            <property name="kind" code="pKnd" type="build kind" access="r" description="Whether the build brings the item onto the slide, takes it off, or is an action. It is given when the build is made; build in if it isn't.">
+                <cocoa key="scriptKind"/>
+            </property>
+            <property name="effect" code="bEff" type="text" description="The name of the effect, as the Animate inspector lists it for builds of this kind: &quot;Dissolve&quot;, &quot;Move In&quot;, &quot;Pop&quot;. Which effects there are depends on the item.">
+                <cocoa key="scriptEffect"/>
+            </property>
+            <property name="build duration" code="bDur" type="real" description="How long the build takes, in seconds.">
+                <cocoa key="scriptBuildDuration"/>
+            </property>
+            <property name="build delay" code="bDly" type="real" description="How long the build waits before it starts, in seconds.">
+                <cocoa key="scriptBuildDelay"/>
+            </property>
+            <property name="trigger" code="bTrg" type="build trigger" description="What starts the build.">
+                <cocoa key="scriptTrigger"/>
+            </property>
+            <property name="delivery" code="bDlv" type="text" description="How much of the item is built at a time, as the Animate inspector lists it: &quot;All at Once&quot; and, depending on the item, &quot;By Bullet&quot;, &quot;By Row&quot;, &quot;By Series&quot; and others. The steps of a build that isn't delivered all at once share its other properties.">
+                <cocoa key="scriptDelivery"/>
+            </property>
+            <property name="index" code="pidx" type="integer" access="r" description="The place of the build in the build order of its slide.">
+                <cocoa key="scriptIndex"/>
+            </property>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the build's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+        </class>
+
+        <class-extension extends="comment" description="A comment on a slide is a note stuck on it. Make one at the slide: make new comment at slide 1 with properties {text:&quot;…&quot;}.">
+            <property name="position" code="sipo" description="Where the top left corner of a comment on a slide is, in points; missing value for a comment on text.">
+                <type type="point"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPosition"/>
+            </property>
+            <property name="width" code="sitw" description="The width of a comment on a slide, in points; missing value for a comment on text.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptWidth"/>
+            </property>
+            <property name="height" code="sith" description="The height of a comment on a slide, in points; missing value for a comment on text.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptHeight"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="iWork item" description="What the item does when it is clicked in a slideshow.">
+            <property name="link" code="pLnk" description="The URL the item links to (a web page, or mailto: and an address), or missing value if it isn't a link. A link to a slide is &quot;?slide=next&quot;, &quot;?slide=previous&quot;, &quot;?slide=first&quot;, &quot;?slide=last&quot; or &quot;?slide=&quot; and the number of a slide; &quot;?action=retreat&quot; goes back to the last slide viewed, and &quot;?action=exitpresentation&quot; ends the slideshow. The link of text is written the same way.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLink"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="slide" description="The slide's place in the outline of the navigator, its background, its builds and the comments on it.">
+            <element type="build">
+                <cocoa key="scriptBuilds"/>
+            </element>
+            <element type="comment">
+                <cocoa key="scriptSlideComments"/>
+            </element>
+            <property name="indent level" code="pILv" type="integer" description="How far the slide is indented in the navigator, from 1. A slide can be one level deeper than the slide before it; the slides indented under a slide form a group with it, and go in or out with it.">
+                <cocoa key="scriptIndentLevel"/>
+            </property>
+            <property name="slide number showing" code="KSnS" type="boolean" description="Does the slide show its number?">
+                <cocoa key="scriptSlideNumberShowing"/>
+            </property>
+            <property name="background fill type" code="bkft" type="item fill options" access="r" description="The kind of background the slide has.">
+                <cocoa key="scriptBackgroundFillType"/>
+            </property>
+            <property name="fill color" code="pFlC" description="The color of the slide's background, or missing value if it is a gradient, an image or nothing. Set it to missing value to give the slide the background of its master slide.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillColor"/>
+            </property>
+            <property name="start color" code="pSSC" description="The first color of the gradient of the slide's background, or missing value if it has none. Setting it makes the background a gradient.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStartColor"/>
+            </property>
+            <property name="end color" code="pSEC" description="The last color of the gradient of the slide's background, or missing value if it has none. Setting it makes the background a gradient.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientEndColor"/>
+            </property>
+            <property name="color angle" code="pSCA" description="The angle of the gradient of the slide's background, in degrees from 0 to 360, or missing value if it has none. Setting it makes the background a gradient.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientAngle"/>
+            </property>
+            <property name="fill image" code="pFlI" description="The image of the slide's background, as a file, or missing value if the background isn't an image. Set it to an image file, which is scaled to fill the slide.">
+                <type type="file"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillImage"/>
+            </property>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the slide's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="master slide" description="A master slide can be renamed.">
+            <property name="name" code="pnam" type="text" description="The name of the master slide.">
+                <cocoa key="name"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="document" description="The slide that the window shows, and what is selected in it.">
+            <property name="current slide" code="crsl" type="slide" description="The slide that the document's window shows. Setting it shows another slide.">
+                <cocoa key="scriptingCurrentSlide"/>
+            </property>
+            <property name="selection" code="sele" description="What is selected in the document's window: a list of slides, or of the iWork items selected on the current slide; the text that is selected, if text is being edited; the range of cells selected in a table. Set it to any of those to select them.">
+                <type type="any"/>
+                <cocoa key="scriptSelection"/>
+            </property>
+        </class-extension>
+    </suite>
 </dictionary>

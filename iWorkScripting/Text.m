@@ -311,9 +311,10 @@ static NSUInteger IWSAttributeEnd(NSUInteger location, NSUInteger end, id (^attr
     NSRange range = [self storageRange];
     NSURL *url = nil;
     if ([link isKindOfClass:[NSString class]] && [link length]) {
-        // A whole URL, scheme and all ("http://…", "mailto:…").
+        // A whole URL, scheme and all ("http://…", "mailto:…"). Keynote's
+        // links to slides are the exception: "?slide=next" and the like.
         url = [NSURL URLWithString:link];
-        if (![[url scheme] length]) {
+        if (![[url scheme] length] && !(IWSIsKeynote() && [link hasPrefix:@"?"])) {
             IWSFail(errAECoercionFail, @"“%@” is not a URL.", link);
             return;
         }
