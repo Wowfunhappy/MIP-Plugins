@@ -8,4 +8,5 @@
     <xi:include href="Text.sdef" xpointer="xpointer(/dictionary/suite)"/>
     <xi:include href="Drawables.sdef" xpointer="xpointer(/dictionary/suite)"/>
     <xi:include href="Tables.sdef" xpointer="xpointer(/dictionary/suite)"/>
+    <xi:include href="Charts.sdef" xpointer="xpointer(/dictionary/suite)"/>
 </dictionary>

@@ -14,6 +14,11 @@
 //  item's model object (a TSDShapeInfo or TSDMediaInfo) makes for a style
 //  property. Nothing here selects the item, except where it is said.
 //
+//  iWork's own position, width, height and rotation of an item are read
+//  here without selecting it, and its position and rotation set with one
+//  command each; several of them given together (to "make", say) are set in
+//  an order that makes the item end up where the position says.
+//
 
 #import "iWorkScripting.h"
 
@@ -114,6 +119,14 @@ static NSArray *IWSItemsOfStandardCommand(id command)
     return items;
 }
 
+// The properties of an item that iWork's own setters set on the item as it
+// is laid out in the window, in the order to set several in: the position is
+// that of the box around the item, which a new size or rotation changes.
+static NSArray *IWSLayoutKeys(void)
+{
+    return @[@"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptStartPoint", @"scriptEndPoint", @"scriptPosition", @"scriptLocked"];
+}
+
 // The canvas editor that edits the container of an item, after making the
 // item the selection: an editor works on what its window shows (in Keynote,
 // the current slide), and iWork's own scripting of position, size and delete
@@ -123,6 +136,192 @@ static id IWSCanvasEditorBySelecting(id proxy)
     [proxy becomeSelected];
     return [[[proxy container] interactiveCanvasControllerForInfoProxy:proxy] canvasEditor];
 }
+
+#pragma mark - Position, size and rotation
+
+// iWork's getters of position, width, height and rotation make the item the
+// selection and read what the Arrange inspector then shows, which is the
+// geometry of the item's layout in the window. The getters here go to that
+// layout themselves, and select nothing. An item that has no layout in the
+// window (it is on a sheet or slide that the window isn't showing) has the
+// same geometry in the model, unless its size is for the layout to work out:
+// only then is it left to iWork's getter, which brings it into the window.
+
+typedef struct {
+    CGRect frame;
+    CGSize size;
+    CGFloat angle;
+    // What turns the coordinates of the item's container into the sheet's,
+    // slide's or page's: the identity, but for an item of a group.
+    CGAffineTransform containerTransform;
+} IWSItemGeometry;
+
+// The frame of a table is that of its cells, without its name. The layout
+// keeps it in its coordinate space, which has no method for it.
+static BOOL IWSGetTableFrame(id layout, CGRect *frame)
+{
+    id space = [[layout spaceBundle] space];
+    Ivar ivar = class_getInstanceVariable([space class], "mCachedFrame");
+    if (!ivar) return NO;
+    CGRect cached = *(CGRect *)((char *)(__bridge void *)space + ivar_getOffset(ivar));
+    if (CGRectIsEmpty(cached)) return NO;
+    *frame = CGRectApplyAffineTransform(cached, [space transformToCanvas]);
+    return YES;
+}
+
+static void IWSSetGeometry(IWSItemGeometry *geometry, id layoutGeometry)
+{
+    geometry->frame = [layoutGeometry frame];
+    geometry->size = [layoutGeometry size];
+    geometry->angle = [[layoutGeometry infoGeometry] angle];
+}
+
+static BOOL IWSGetLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
+{
+    id canvas = [[proxy container] interactiveCanvasControllerForInfoProxy:proxy];
+    [canvas layoutIfNeeded];
+    id layout = [canvas layoutForInfo:[proxy info]];
+    // The inspector has nothing to show for some items (those in a line of text).
+    if (!(forRotation ? [layout supportsRotation] : [layout supportsInspectorPositioning])) return NO;
+    id parent = [layout parent];
+    geometry->containerTransform = parent ? [parent transformInRoot] : CGAffineTransformIdentity;
+    if ([layout isKindOfClass:NSClassFromString(@"TSTLayout")]) {
+        if (!IWSGetTableFrame(layout, &geometry->frame)) return NO;
+        geometry->size = geometry->frame.size;
+        geometry->angle = 0;
+        return YES;
+    }
+    id layoutGeometry = [layout inspectorGeometry];
+    if (layoutGeometry) IWSSetGeometry(geometry, layoutGeometry);
+    return layoutGeometry != nil;
+}
+
+// A table is as large as its rows and columns that aren't hidden.
+static CGSize IWSTableSize(id tableProxy)
+{
+    id model = [[tableProxy tableInfo] tableModel];
+    CGSize size = CGSizeZero;
+    // The table's own layout hears of changes at the end of the event; make it catch up.
+    [[[tableProxy tableInfo] masterLayout] validate];
+    NSUInteger rows = [tableProxy countOfScriptRows], columns = [tableProxy countOfScriptColumns];
+    for (NSUInteger row = 0; row < rows; row++) {
+        if (![model hidingStateForRow:row]) size.height += [[[tableProxy objectInScriptRowsAtIndex:row] valueForKey:@"scriptHeight"] doubleValue];
+    }
+    for (NSUInteger column = 0; column < columns; column++) {
+        if (![model hidingStateForColumn:column]) size.width += [[[tableProxy objectInScriptColumnsAtIndex:column] valueForKey:@"scriptWidth"] doubleValue];
+    }
+    return size;
+}
+
+static BOOL IWSHasGeometryInModel(id info)
+{
+    BOOL isShape = [info isKindOfClass:NSClassFromString(@"TSDShapeInfo")] && ![info isKindOfClass:NSClassFromString(@"TSDConnectionLineInfo")];
+    if (!isShape && ![info isKindOfClass:NSClassFromString(@"TSDImageInfo")] && ![info isKindOfClass:NSClassFromString(@"TSDGroupInfo")]) return NO;
+    return [[info geometry] widthValid] && [[info geometry] heightValid];
+}
+
+// A group's layout is the box around its items. The geometry of the group in
+// the model is the same box until an item of the group is moved or resized,
+// and then it is out of date.
+static BOOL IWSGroupFitsChildren(id group)
+{
+    CGRect box = CGRectNull;
+    for (id child in [group childInfos]) {
+        if (!IWSHasGeometryInModel(child)) return NO;
+        if ([child isKindOfClass:NSClassFromString(@"TSDGroupInfo")] && !IWSGroupFitsChildren(child)) return NO;
+        box = CGRectUnion(box, [[[NSClassFromString(@"TSDLayoutGeometry") alloc] initWithInfoGeometry:[child geometry]] frame]);
+    }
+    CGSize size = [[group geometry] size];
+    return !CGRectIsNull(box) && fabs(box.origin.x) < 0.01 && fabs(box.origin.y) < 0.01 && fabs(box.size.width - size.width) < 0.01 && fabs(box.size.height - size.height) < 0.01;
+}
+
+// The same from the model, for the shapes, images, groups and tables of a
+// sheet or slide and of the groups there. (In Pages the layout alone knows
+// where on its page an item is.) The size of a text item that grows with
+// its text and that of a chart with its legend are not in the model.
+static BOOL IWSGetModelGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
+{
+    id info = [proxy info];
+    CGAffineTransform transform = CGAffineTransformIdentity;
+    id parent = [info parentInfo];
+    for (; [parent isKindOfClass:NSClassFromString(@"TSDGroupInfo")]; parent = [parent parentInfo]) {
+        id <TSDLayoutGeometry> group = [[NSClassFromString(@"TSDLayoutGeometry") alloc] initWithInfoGeometry:[parent geometry]];
+        transform = CGAffineTransformConcat(transform, [group transform]);
+    }
+    if (![parent isKindOfClass:NSClassFromString(@"TNSheet")] && ![parent isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) return NO;
+    geometry->containerTransform = transform;
+    id infoGeometry = [info geometry];
+    if ([info isKindOfClass:NSClassFromString(@"TSTTableInfo")]) {
+        CGPoint origin = [(id <TSDInfoGeometry>)infoGeometry position];
+        if ([[info tableModel] tableNameEnabled]) origin.y += [[info masterLayout] tableNameHeight];
+        CGSize size = IWSTableSize(proxy);
+        geometry->frame = CGRectApplyAffineTransform(CGRectMake(origin.x, origin.y, size.width, size.height), transform);
+        geometry->size = geometry->frame.size;
+        geometry->angle = 0;
+        return !forRotation;
+    }
+    if (!IWSHasGeometryInModel(info)) return NO;
+    if ([info isKindOfClass:NSClassFromString(@"TSDGroupInfo")] && !IWSGroupFitsChildren(info)) return NO;
+    IWSSetGeometry(geometry, [[[NSClassFromString(@"TSDLayoutGeometry") alloc] initWithInfoGeometry:infoGeometry] geometryByTransformingBy:transform]);
+    return YES;
+}
+
+static BOOL IWSGetItemGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
+{
+    return IWSGetLayoutGeometry(proxy, forRotation, geometry) || IWSGetModelGeometry(proxy, forRotation, geometry);
+}
+
+static long long IWSRotationForAngle(CGFloat angle)
+{
+    return (long long)fmod(round(angle), 360);
+}
+
+static void IWSSetItemGeometry(id info, id geometry)
+{
+    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:info newGeometry:geometry context:[info context]]);
+}
+
+// iWork's setter of rotation selects the item and turns it as the Arrange
+// inspector does, which takes the item's view in the window: an item that
+// was just made may not have one yet, and then nothing happens. An item is
+// turned about its middle, which changes the angle in its geometry and
+// nothing else. NO if that isn't so and the setter is iWork's to do: for text
+// that grows (the layout knows where its middle is), an item of a group (its
+// rotation is counted with the group's), an item anchored in text.
+static BOOL IWSRotateItem(id proxy, long long degrees)
+{
+    id info = [proxy info];
+    if (!IWSHasGeometryInModel(info) || [[info parentInfo] isKindOfClass:NSClassFromString(@"TSDGroupInfo")] || [info owningAttachmentNoRecurse]) return NO;
+    if ([info isKindOfClass:NSClassFromString(@"TSDGroupInfo")] && !IWSGroupFitsChildren(info)) return NO;
+    id geometry = [[info geometry] mutableCopy];
+    [geometry setAngle:((degrees % 360) + 360) % 360];
+    IWSSetItemGeometry(info, geometry);
+    return YES;
+}
+
+@interface IWSGroupItem : NSObject
+@end
+
+@implementation IWSGroupItem
+
+- (long long)scriptRotation
+{
+    IWSItemGeometry geometry;
+    if (!IWSGetItemGeometry(self, YES, &geometry)) return ZKOrig(long long);
+    return IWSRotationForAngle(geometry.angle);
+}
+
+- (void)setScriptRotation:(long long)degrees
+{
+    if (!IWSRotateItem(self, degrees)) ZKOrig(void, degrees);
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSGroupItem", "TMAScriptGroupInfoProxy");
+}
+
+@end
 
 #pragma mark - Fill, stroke and shadow
 
@@ -331,6 +530,19 @@ static id <TSDShadow> IWSMutableShadow(id proxy)
     [(id)shadow setTSUColor:IWSOpaqueModelColor(color)];
     [shadow setOpacity:opacity];
     IWSSetStyleValue(self, shadow, TSDShadow);
+}
+
+// See "Position, size and rotation".
+- (long long)scriptRotation
+{
+    IWSItemGeometry geometry;
+    if (!IWSGetItemGeometry(self, YES, &geometry)) return ZKOrig(long long);
+    return IWSRotationForAngle(geometry.angle);
+}
+
+- (void)setScriptRotation:(long long)degrees
+{
+    if (!IWSRotateItem(self, degrees)) ZKOrig(void, degrees);
 }
 
 + (void)load
@@ -727,6 +939,74 @@ static NSDictionary *IWSLineEndIdentifiers(void)
 
 @implementation IWSItem
 
+- (id)scriptPosition
+{
+    IWSItemGeometry geometry;
+    if (!IWSGetItemGeometry(self, NO, &geometry)) return ZKOrig(id);
+    return [NSClassFromString(@"TMAScriptUtilities") scriptValueForPoint:geometry.frame.origin];
+}
+
+// iWork's setter selects the item and then drags it, as the Arrange inspector
+// does, first across and then down. Inside a group of commands, where every
+// set is performed (Commands.m), the second drag starts from where the item
+// was before the first, and the item ends up somewhere else. A drag ends in
+// the command that is made here. Items that are anchored in text are placed
+// by other means, and stay with iWork's setter.
+- (void)setScriptPosition:(id)value
+{
+    CGPoint position;
+    id info = [self info];
+    if (![NSClassFromString(@"TMAScriptUtilities") getPoint:&position forScriptValue:value] || [info owningAttachmentNoRecurse]) {
+        ZKOrig(void, value);
+        return;
+    }
+    IWSItemGeometry geometry;
+    if (!IWSGetItemGeometry(self, NO, &geometry)) {
+        // Not in the window: show it, as iWork's setter does.
+        [self becomeSelected];
+        if (!IWSGetItemGeometry(self, NO, &geometry)) {
+            ZKOrig(void, value);
+            return;
+        }
+    }
+    CGAffineTransform transform = geometry.containerTransform;
+    transform.tx = transform.ty = 0;
+    CGPoint offset = CGPointMake(position.x - geometry.frame.origin.x, position.y - geometry.frame.origin.y);
+    offset = CGPointApplyAffineTransform(offset, CGAffineTransformInvert(transform));
+    if (CGPointEqualToPoint(offset, CGPointZero)) return;
+    id <TSDInfoGeometry> moved = [[info geometry] mutableCopy];
+    CGPoint origin = [moved position];
+    [moved setPosition:CGPointMake(origin.x + offset.x, origin.y + offset.y)];
+    IWSSetItemGeometry(info, moved);
+}
+
+- (long long)scriptWidth
+{
+    IWSItemGeometry geometry;
+    if (!IWSGetItemGeometry(self, NO, &geometry)) return ZKOrig(long long);
+    return (long long)round(geometry.size.width);
+}
+
+- (long long)scriptHeight
+{
+    IWSItemGeometry geometry;
+    if (!IWSGetItemGeometry(self, NO, &geometry)) return ZKOrig(long long);
+    return (long long)round(geometry.size.height);
+}
+
+// "make" and "set properties" give several properties at once, in no order;
+// those of the layout are set in theirs.
+- (void)setScriptingProperties:(NSDictionary *)properties
+{
+    NSMutableDictionary *others = [properties mutableCopy];
+    [others removeObjectsForKeys:IWSLayoutKeys()];
+    if ([others count]) ZKOrig(void, others);
+    for (NSString *key in IWSLayoutKeys()) {
+        if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) break;
+        if (properties[key]) ZKOrig(void, @{key: properties[key]});
+    }
+}
+
 - (BOOL)scriptAspectRatioLocked
 {
     return [[self info] aspectRatioLocked];
@@ -931,16 +1211,10 @@ static void IWSUngroup(id groupProxy)
 
 #pragma mark - Making and duplicating
 
-// The properties given to "make" or "duplicate" for a new item. iWork's own
-// setters of position, size, rotation and lock work on the item as it is
-// laid out in the window, which it isn't while the command group it was
-// inserted in is open: the others are set inside the group, and so undo
-// with the insertion, and those after it.
-static NSArray *IWSLayoutKeys(void)
-{
-    return @[@"scriptPosition", @"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptStartPoint", @"scriptEndPoint", @"scriptLocked"];
-}
-
+// The properties given to "make" or "duplicate" for a new item. An item
+// isn't laid out while the command group it was inserted in is open: the
+// properties that need that are set after the group, the others inside it,
+// so that they undo with the insertion.
 static void IWSSetProperties(id proxy, NSDictionary *properties, BOOL layout)
 {
     if (![properties isKindOfClass:[NSDictionary class]]) return;
@@ -1106,11 +1380,20 @@ static void IWSInsertInfos(id container, NSArray *infos)
     NSMutableDictionary *properties = [arguments[@"WithProperties"] isKindOfClass:[NSDictionary class]] ? [arguments[@"WithProperties"] mutableCopy] : nil;
     CGPoint position;
     if ([NSClassFromString(@"TMAScriptUtilities") getPoint:&position forScriptValue:properties[@"scriptPosition"]]) {
-        for (id copy in copies) {
-            id geometry = [[copy geometry] mutableCopy];
-            [geometry setTransformedBoundsOrigin:position];
+        [copies enumerateObjectsUsingBlock:^(id copy, NSUInteger index, BOOL *stop) {
+            // A position is that of the item as it is laid out (of a table
+            // without its name, of a chart with its legend): the copy goes as
+            // far from the original as the position asked for is from the original's.
+            id <TSDInfoGeometry> geometry = [[copy geometry] mutableCopy];
+            IWSItemGeometry original;
+            if (IWSGetItemGeometry(items[index], NO, &original)) {
+                CGPoint origin = [geometry position];
+                [geometry setPosition:CGPointMake(origin.x + position.x - original.frame.origin.x, origin.y + position.y - original.frame.origin.y)];
+            } else {
+                [(id)geometry setTransformedBoundsOrigin:position];
+            }
             [copy setGeometry:geometry];
-        }
+        }];
         [properties removeObjectForKey:@"scriptPosition"];
     }
     id root = IWSDocumentRoot([items[0] info]);

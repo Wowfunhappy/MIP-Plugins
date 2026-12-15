@@ -11,6 +11,42 @@
             <enumerator name="landscape orientation" code="NsLa" description="Pages are wider than tall."/>
         </enumeration>
 
+        <enumeration name="filter mode kind" code="NFMk">
+            <enumerator name="all rules" code="NFal" description="A row is shown if it passes the rules of every column that has rules."/>
+            <enumerator name="any rule" code="NFan" description="A row is shown if it passes a rule of any column."/>
+        </enumeration>
+
+        <class name="filter rule" code="NFRu" plural="filter rules" description="A rule of a table's filter: a test of the values in one column. A row passes the rules of a column if it passes any one of them. A script can read the rules, turn them on and off, delete them, and make the kind of rule that the Quick Filter makes: make new filter rule at end of filter rules of a table with data one of its cells, for a rule that shows the rows with that cell's value in its column. Other rules are made in the Sort &amp; Filter pane.">
+            <cocoa class="IWSFilterRule"/>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the rule's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="name" code="pnam" type="text" access="r" description="The rule in words, as the Sort &amp; Filter pane shows it.">
+                <cocoa key="scriptName"/>
+            </property>
+            <property name="column" code="NMCo" type="column" access="r" description="The column whose values the rule tests.">
+                <cocoa key="scriptColumn"/>
+            </property>
+            <property name="enabled" code="enaB" type="boolean" description="Is the rule in use?">
+                <cocoa key="scriptEnabled"/>
+            </property>
+        </class>
+
+        <class-extension extends="table">
+            <element type="filter rule">
+                <cocoa key="scriptFilterRules"/>
+            </element>
+            <property name="filter mode" code="NFMo" type="filter mode kind" description="Does a row have to pass the filter rules of every column that has rules, or of any one of them, to be shown? (The filtered property turns the whole filter on and off.)">
+                <cocoa key="scriptFilterMode"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="row">
+            <property name="filtered out" code="NFfo" type="boolean" access="r" description="Is the row hidden by the table's filter? (A row's hidden property is true for these rows too, and for rows hidden with Hide Row.)">
+                <cocoa key="scriptFilteredOut"/>
+            </property>
+        </class-extension>
+
         <class-extension extends="sheet" description="A sheet can be duplicated, and moved to another place among the sheets of its document.">
             <property name="content scale" code="NsCS" description="The size at which the sheet's content is printed, as a percentage, or missing value while auto fit chooses it. Setting it turns auto fit off.">
                 <type type="real"/>

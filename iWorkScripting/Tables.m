@@ -1392,6 +1392,56 @@ static void IWSResize(id rowOrColumn, int direction, double size)
     IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandStyleTable") alloc] initWithTableInfo:tableInfo properties:map]);
 }
 
+#pragma mark Size
+
+// A table is as wide as its columns and as high as its rows. iWork's setters
+// of a table's width and height do resize the columns or the rows, but from
+// sizes they remember: setting the height puts the columns back as they were
+// before the width was set. Here every column or row that isn't hidden is
+// resized in proportion, with the command for resizing one. (Dragging the
+// handles of a table scales its name with it, which a script that asks for
+// a height would not expect.) Numbers keeps a row as high as its content
+// needs, so a table can end up higher than was asked for.
+- (void)iwsResize:(int)direction toSize:(double)size
+{
+    id tableInfo = [self tableInfo];
+    NSString *key = direction == IWSRows ? @"scriptHeight" : @"scriptWidth";
+    NSUInteger count = direction == IWSRows ? [self countOfScriptRows] : [self countOfScriptColumns];
+    NSMutableDictionary *sizes = [NSMutableDictionary dictionary];
+    double sum = 0;
+    for (NSUInteger index = 0; index < count; index++) {
+        id rowOrColumn = direction == IWSRows ? [self objectInScriptRowsAtIndex:index] : [self objectInScriptColumnsAtIndex:index];
+        if (IWSIsHidden(rowOrColumn, direction)) continue;
+        sizes[@(index)] = [rowOrColumn valueForKey:key];
+        sum += [sizes[@(index)] doubleValue];
+    }
+    // The table is a little larger than its rows or columns together, by the lines at its edges.
+    CGSize raw = CGSizeZero, strokes = CGSizeZero;
+    [[tableInfo masterLayout] calculateRawTableSize:&raw andStrokeDelta:&strokes];
+    double edges = (direction == IWSRows ? raw.height + strokes.height : raw.width + strokes.width) - sum;
+    double scale = sum > 0 ? (size - edges) / sum : 0;
+    if (!(scale > 0) || size - edges < [sizes count]) {
+        IWSFail(errAECoercionFail, direction == IWSRows ? @"The table can't be made that short." : @"The table can't be made that narrow.");
+        return;
+    }
+    IWSPerformGrouped(IWSDocumentRoot(tableInfo), ^{
+        for (NSNumber *index in [[sizes allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+            double scaled = MAX([sizes[index] doubleValue] * scale, 1);
+            IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandResizeColumnOrRow") alloc] initWithTableInfo:tableInfo rowOrColumn:direction atIndex:[index unsignedIntegerValue] count:1 toSize:scaled]);
+        }
+    });
+}
+
+- (void)setScriptWidth:(long long)width
+{
+    [self iwsResize:IWSColumns toSize:width];
+}
+
+- (void)setScriptHeight:(long long)height
+{
+    [self iwsResize:IWSRows toSize:height];
+}
+
 // make new row/column: iWork's own handler adds the row. It takes no notice
 // of "with properties" and "with data" (a list of values for the cells).
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command

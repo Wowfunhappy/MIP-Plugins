@@ -1,4 +1,4 @@
--- Numbers: sheets.
+-- Numbers: sheets, and the filters of tables.
 -- Makes a document, checks everything Numbers.m adds, closes the document without saving.
 -- Returns "OK", or fails with an error that names the check.
 
@@ -83,6 +83,57 @@ tell application "Numbers"
 			end try
 			set p to properties of S
 			my check("properties", {name of p, auto fit of p, page orientation of p}, {"One", false, portrait orientation})
+			
+			-- The rules of a table's filter.
+			set T to table 1 of S
+			set row count of T to 6
+			set column count of T to 3
+			set value of cell range of T to {{"Name", "Qty", "City"}, {"a", 1, "Rome"}, {"b", 2, "Oslo"}, {"c", 3, "Rome"}, {"d", 4, "Bern"}, {"e", 5, "Rome"}}
+			my check("no filter", {count of filter rules of T, filter mode of T, filtered of T, filtered out of rows of T}, {0, all rules, false, {false, false, false, false, false, false}})
+			set R to make new filter rule at end of filter rules of T with data cell "C2" of T
+			my check("make filter rule", {class of R, name of column of R, enabled of R, name of R contains "Rome"}, {filter rule, "City", true, true})
+			my check("a rule turns the filter on", filtered of T, true)
+			my check("filtered out", filtered out of rows of T, {false, false, true, false, true, false})
+			my check("filtered out rows are hidden", hidden of rows of T, {false, false, true, false, true, false})
+			tell T to make new filter rule with data cell "B5"
+			my check("rules of two columns", {count of filter rules of T, name of column of filter rule 2 of T}, {2, "Qty"})
+			my check("all rules", filtered out of rows of T, {false, true, true, true, true, true})
+			set filter mode of T to any rule
+			my check("any rule", {filter mode of T, filtered out of rows of T}, {any rule, {false, false, true, false, false, false}})
+			-- A second rule for a column goes with the first.
+			make new filter rule at end of filter rules of T with data cell "C3" of T
+			my check("rules of a column are together", name of column of filter rules of T, {"City", "City", "Qty"})
+			my check("rules of a column are alternatives", filtered out of rows of T, {false, false, false, false, false, false})
+			set filter mode of T to all rules
+			my check("all rules again", filtered out of rows of T, {false, true, true, true, true, true})
+			set enabled of filter rule 3 of T to false
+			my check("rule not enabled", {enabled of filter rules of T, filtered out of rows of T}, {{true, true, false}, {false, false, false, false, true, false}})
+			set p to properties of filter rule 3 of T
+			my check("properties of a rule", {class of p, enabled of p, name of column of p}, {filter rule, false, "Qty"})
+			set hidden of row 2 of T to true
+			my check("hidden by hand is not filtered out", {filtered out of row 2 of T, hidden of row 2 of T}, {false, true})
+			set hidden of row 2 of T to false
+			set enabled of filter rule 3 of T to true
+			delete filter rule 1 of T
+			my check("delete filter rule", {count of filter rules of T, filtered out of rows of T}, {2, {false, true, true, true, true, true}})
+			set filtered of T to false
+			my check("filter off", {filtered of T, filtered out of rows of T, count of filter rules of T}, {false, {false, false, false, false, false, false}, 2})
+			delete every filter rule of T
+			my check("delete every filter rule", count of filter rules of T, 0)
+			try
+				make new filter rule at end of filter rules of T with data "Rome"
+				error "Numbers test, filter rule without a cell: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set locked of T to true
+			try
+				make new filter rule at end of filter rules of T with data cell "C2" of T
+				error "Numbers test, filter rule of a locked table: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set locked of T to false
 		on error message number n
 			close D saving no
 			error message number n

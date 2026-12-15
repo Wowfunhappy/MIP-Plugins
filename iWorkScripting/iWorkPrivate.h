@@ -44,6 +44,25 @@ enum {
     // Cells (TSTCellStyle)
     TSTCellTextWrap = 896, TSTCellFill = 898, TSTCellTopStroke, TSTCellBottomStroke,
     TSTCellLeftStroke, TSTCellRightStroke, TSTCellVerticalAlignment, TSTCellPadding,
+    // Charts (the "generic" properties: every chart type has its own)
+    TSCHChartSeriesShowSymbol = 1030, TSCHChartInfoShowLegend = 1031,
+    TSCHChartAxisShowLabels = 1033, TSCHChartInfoInterBarGap = 1034,
+    TSCHChartAxisNumberFormat = 1038,
+    TSCHChartAxisNumberOfMinorGridlines = 1044, TSCHChartSeriesNumberFormat = 1051,
+    TSCHChartSeriesStroke = 1052, TSCHChartAxisTitle = 1055,
+    TSCHChartAxisUserMax = 1057, TSCHChartSeriesYAxisOrdinal = 1064,
+    TSCHChartSeriesValueLabelPosition = 1073, TSCHChartSeriesSymbolType = 1076,
+    TSCHChartSeriesWedgeExplosion = 1079, TSCHChartAxisNumberFormatType = 1086,
+    TSCHChartAxisShowMajorGridlines = 1090, TSCHChartAxisUserMin = 1093,
+    TSCHChartInfoTitle = 1104, TSCHChartSeriesFill = 1106,
+    TSCHChartAxisNumberOfMajorGridlines = 1107, TSCHChartInfoBorderStroke = 1109,
+    TSCHChartAxisScale = 1110, TSCHChartSeriesLineType = 1112,
+    TSCHChartInfoBackgroundFill = 1122, TSCHChartInfoShowBorder = 1126,
+    TSCHChartAxisShowTitle = 1132, TSCHChartInfoShowTitle = 1133,
+    TSCHChartAxisShowMinorGridlines = 1138, TSCHChartSeriesNumberFormatType = 1141,
+    TSCHChartSeriesShowLine = 1145, TSCHChartSeriesShowValueLabels = 1148,
+    TSCHChartSeriesSymbolSize = 1153, TSCHChartInfoInterSetGap = 1167,
+    TSCHChartSeriesSeriesType = 1168,
 };
 
 // The kind of TSWPStorage attribute that holds smart fields (links among them).
@@ -316,6 +335,7 @@ typedef struct {
 - (BOOL)aspectRatioLocked;
 - (id)copyWithContext:(id)context;
 - (id)commandToFlipWithOrientation:(int)orientation;
+- (id)owningAttachmentNoRecurse;
 // TSDStyledInfo (TSDShapeInfo, TSDMediaInfo)
 - (id)commandForSettingBoxedValue:(id)value forProperty:(int)property;
 // TSDShapeInfo
@@ -333,7 +353,24 @@ typedef struct {
 - (CGPoint)position;
 - (id)initWithPosition:(CGPoint)position size:(CGSize)size angle:(CGFloat)angle;
 - (BOOL)horizontalFlip;
+- (CGFloat)angle;
+- (BOOL)widthValid;
+- (BOOL)heightValid;
+- (void)setSize:(CGSize)size;
+- (void)setAngle:(CGFloat)angle;
 - (void)setTransformedBoundsOrigin:(CGPoint)origin;
+// TSDLayout and subclasses
+- (id)inspectorGeometry;
+- (BOOL)supportsInspectorPositioning;
+- (BOOL)supportsRotation;
+- (CGAffineTransform)transformInRoot;
+// TSDLayoutGeometry
+- (id)initWithInfoGeometry:(id)geometry;
+- (id)geometryByTransformingBy:(CGAffineTransform)transform;
+- (CGRect)frame;
+- (id)infoGeometry;
+// TSDInfoGeometryCommand
+- (id)initWithInfo:(id)info newGeometry:(id)geometry context:(id)context;
 // TSDColorFill
 + (id)colorWithColor:(id)color;
 - (id)color;
@@ -408,6 +445,8 @@ typedef struct {
 - (id)initWithInfo:(id)info newPathSource:(id)pathSource;
 // TSDShapeSetLineEndCommand
 - (id)initWithShape:(id)shape lineEnd:(id)lineEnd isHeadLineEnd:(BOOL)head;
+// TSDInfoGeometryCommand
+- (id)initWithInfo:(id)info newGeometry:(id)geometry context:(id)context;
 // TSDDrawableAspectRatioLockedCommand
 - (id)initWithDrawableInfo:(id)info aspectRatioLocked:(BOOL)locked;
 // TSDContainerReorderChildrenCommand
@@ -418,11 +457,14 @@ typedef struct {
 - (id)group;
 // TSDInteractiveCanvasController
 - (id)canvasEditor;
+- (void)layoutIfNeeded;
+- (id)layoutForInfo:(id)info;
 // TSDCanvasEditor
 - (BOOL)canGroupDrawable:(id)info;
 - (void)setSelection:(id)selection;
 - (id)arrangeInspectorDelegate;
 - (void)insertDrawables:(NSArray *)drawables withInsertionContext:(id)context;
+- (void)prepareGeometryForInsertingDrawables:(NSArray *)drawables withInsertionContext:(id)context;
 // TSDDrawableZOrderArranger
 - (id)commandToSetZOrderOfInfos:(NSArray *)infos toIndexes:(NSIndexSet *)indexes coalesceable:(BOOL)coalesceable;
 // TSDCanvasSelection
@@ -431,9 +473,110 @@ typedef struct {
 + (id)nonInteractiveFloatingInsertionContext;
 // TSADrawableFactory
 - (id)shapeInfoWithType:(int)type preset:(id)preset targetInteractiveCanvasController:(id)controller;
+- (id)chartInfoWithType:(id)type stylePresetIndex:(NSUInteger)index drawable:(id)drawable selection:(id)selection;
 // TSPData
 - (NSString *)filename;
 - (BOOL)writeToURL:(NSURL *)url error:(NSError **)error;
+@end
+
+@interface NSObject (TSCharts)
+// TSCHChartDrawableInfo
+- (id)chart;
+- (CGRect)visibleBoundsForPositioning;
+// TSCHChartInfo
+- (id)model;
+- (id)chartType;
+- (id)legend;
+- (id)mediator;
+// TSCHChartInfo, TSCHLegendModel, TSCHChartAxis, TSCHChartSeries (the "style owners")
+- (int)intValueForProperty:(int)property defaultValue:(int)defaultValue;
+- (float)floatValueForProperty:(int)property defaultValue:(float)defaultValue;
+- (id)commandSetSeriesName:(NSString *)name forSeriesIndex:(NSUInteger)index;
+- (id)infoGeometryForDesiredLayoutGeometry:(id)geometry;
+- (id)preset;
+- (NSString *)masterFontNameForInspectors;
+- (id)commandToChangeAllChartFontsToFamilyName:(NSString *)name;
+- (CGRect)resizedLegendFrame:(CGRect)frame oldChartSize:(CGSize)oldSize newChartSize:(CGSize)newSize;
+// TSCHChartLayout
++ (CGSize)legendSizeForChartInfo:(id)chart initialWidth:(CGFloat)width;
+// TSCHChartType
++ (id)columnChart;
+- (BOOL)isPie;
+- (BOOL)isScatter;
+- (BOOL)isBubble;
+- (BOOL)isMultiData;
+- (BOOL)supportsMultipleSeriesTypes;
+- (BOOL)supportsSharedAndSeparateX;
+- (BOOL)requiresYAxisOrdinal;
+- (NSArray *)valueAxisIDs;
+- (NSArray *)supportedAxisScales;
+- (NSArray *)supportedSeriesTypes;
+// TSCHChartSeriesTypeValueTransformer
++ (id)sharedTransformer;
+// TSCHChartModel
+- (id)grid;
+- (int)scatterFormat;
+- (NSUInteger)multiDataSetIndex;
+- (NSUInteger)numberOfMultiDataSets;
+- (NSArray *)valueAxisList;
+- (NSArray *)categoryAxisList;
+- (NSUInteger)numberOfSeries;
+- (id)seriesAtIndex:(NSUInteger)index;
+// TSCHChartAxis
+- (id)axisID;
+- (BOOL)isCategory;
+// TSCHChartAxisID
+- (NSUInteger)ordinal;
+// TSCHChartSeries
+- (id)seriesType;
+- (id)axisIDForAxisType:(int)type;
+- (NSUInteger)numberOfValues;
+- (id)valueForAxisID:(id)axisID index:(NSUInteger)index;
+// TSCHNumberFormat, TSCHMutableNumberFormat
++ (id)defaultDecimalNumberFormat;
+- (unsigned int)decimalPlaces;
+- (NSString *)prefixString;
+- (NSString *)suffixString;
+- (BOOL)showThousandsSeparator;
+- (void)setDecimalPlaces:(unsigned int)places;
+- (void)setPrefixString:(NSString *)prefix;
+- (void)setSuffixString:(NSString *)suffix;
+- (void)setShowThousandsSeparator:(BOOL)flag;
+// TSCHLegendModel
+- (CGPoint)legendOffset;
+- (CGSize)legendSize;
+// TSCHChartGrid
+- (int)direction;
+- (NSUInteger)numberOfRows;
+- (NSUInteger)numberOfColumns;
+- (NSString *)nameForRow:(NSUInteger)row;
+- (NSString *)nameForColumn:(NSUInteger)column;
+- (id)valueForRow:(NSUInteger)row column:(NSUInteger)column;
+- (NSString *)getNewRowName;
+- (NSString *)getNewColumnName;
+// TSCHChartMediator (TNChartMediator in Numbers)
+- (id)commandToSetChartGridDirection:(int)direction documentRoot:(id)root;
+- (id)seriesDataFormulaForSeriesDimension:(id)dimension;
+- (id)seriesNameFormulaForSeriesIndex:(NSUInteger)index;
+- (NSArray *)categoryLabelFormulas;
+// TSCHSeriesDimension
++ (id)seriesDimensionWithSeriesIndex:(NSUInteger)index axisType:(int)type;
+// TSCHCommandSetChartType, TSCHCommandSetGridDirection
+- (id)initWithChartInfo:(id)info chartType:(id)type interactiveCanvasController:(id)controller;
+- (id)initWithChartInfo:(id)info gridDirection:(int)direction;
+// TSCHCommandReplaceGridValues, TSCHCommandDeleteRows, TSCHCommandDeleteColumns
+- (id)initWithChartInfo:(id)info row:(NSUInteger)row column:(NSUInteger)column dataRows:(NSArray *)rows rowNames:(NSArray *)rowNames columnNames:(NSArray *)columnNames;
+- (id)initWithChartInfo:(id)info rowRange:(NSRange)range;
+- (id)initWithChartInfo:(id)info columnRange:(NSRange)range;
+// TSCHCommandSetScatterFormat, TSCHCommandSetMultiDataSetIndex, TSCHCommandChartApplyPreset
+- (id)initWithChartInfo:(id)info scatterFormat:(int)format;
+- (id)initWithChartInfo:(id)info multiDataSetIndex:(NSUInteger)index;
+- (id)initWithChartInfo:(id)info preset:(id)preset;
+// TSCHCommandSetLegendFrame, TSCHCommandSetPieWedgeExplosion
+- (id)initWithChartInfo:(id)info legendOffset:(CGPoint)offset legendSize:(CGSize)size;
+- (id)initWithChartInfo:(id)info seriesIndexedPieWedgeExplosions:(NSDictionary *)explosions interactiveCanvasController:(id)controller;
+// TSCHCommandMutateProperties
++ (id)commandToSetBoxedValue:(id)value forProperty:(int)property onStyleOwner:(id)owner;
 @end
 
 @interface NSObject (TSApplication)
@@ -461,13 +604,34 @@ typedef struct {
 - (int)hidingStateForColumn:(unsigned char)column;
 - (BOOL)tableNameEnabled;
 - (BOOL)hasAlternatingRows;
+- (id)calcEngine;
+// TSCECalculationEngine
+- (void)blockUntilRecalcIsCompleteWithTimeout:(NSTimeInterval)timeout;
+// TSTTableFilterSet, TSTTableFilterRule
+- (id)filterSet;
+- (NSUInteger)ruleCount;
+- (NSUInteger)filterCount;
+- (NSUInteger)numberOfRulesInFilter:(NSUInteger)filter;
+- (id)ruleAtAbsoluteIndex:(NSUInteger)index;
+- (int)filterSetType;
+- (NSUInteger)firstFilterIndexForColumn:(unsigned char)column inTable:(id)tableModel;
+- (NSUInteger)newFilterIndex;
++ (id)ruleWhereValuesInTable:(id)tableModel inColumn:(unsigned char)column matchCell:(id)cell;
+- (NSString *)localizedTextRepresentation;
+- (unsigned char)columnIndexForFilterRuleInTableModel:(id)tableModel;
 // TSTMergeRegionMap, TSTMergeRegionMapIterator
 - (IWSCellRange)mergedRangeForCellID:(IWSCellID)cellID;
 - (id)iterator;
 - (BOOL)hasNextMergeRegion;
 - (IWSCellRange)nextMergeRegion;
+// TSTLayout, TSTLayoutSpaceBundle, TSTLayoutSpace
+- (id)spaceBundle;
+- (id)space;
+- (CGAffineTransform)transformToCanvas;
 // TSTMasterLayout
 - (void)validate;
+- (void)calculateRawTableSize:(CGSize *)size andStrokeDelta:(CGSize *)strokeDelta;
+- (double)tableNameHeight;
 - (void)strokesForCellID:(IWSCellID)cellID top:(id *)top left:(id *)left bottom:(id *)bottom right:(id *)right;
 // TSTTableStyle
 - (unsigned int)maskForStrokePreset:(NSUInteger)preset;
@@ -508,6 +672,11 @@ typedef struct {
 - (id)initWithTableInfo:(id)tableInfo columnOrRow:(int)direction hideOrShow:(int)action forAction:(int)reason hidingIndex:(unsigned short)index count:(unsigned short)count;
 - (id)initWithTableInfo:(id)tableInfo cellID:(IWSCellID)cellID commentStorage:(id)storage;
 - (id)initWithTableInfo:(id)tableInfo tableNameEnabled:(BOOL)flag;
+- (id)initWithTableInfo:(id)tableInfo enableFilters:(BOOL)flag;
+- (id)initWithTableInfo:(id)tableInfo newRules:(NSArray *)rules filter:(NSUInteger)filter;
+- (id)initWithTableInfo:(id)tableInfo filterSetType:(int)type;
+- (id)initWithTableInfo:(id)tableInfo filterIndex:(NSUInteger)filter ruleIndex:(NSUInteger)rule enable:(BOOL)flag;
+- (id)initWithTableInfo:(id)tableInfo ruleIndices:(NSIndexSet *)rules inFilterIndex:(NSUInteger)filter;
 - (id)initWithTableInfo:(id)tableInfo properties:(id)map;
 // TSUNumberFormat, TSUNumberFormatter, TSUFormatObject
 + (id)numberFormatFromFormatStruct:(IWSCellFormat)format;
@@ -532,6 +701,8 @@ typedef struct {
 // TSDCommentStorage
 - (id)initWithContext:(id)context text:(NSString *)text creationDate:(NSDate *)date author:(id)author;
 - (id)author;
+// TSTFormula
+- (NSString *)formulaPlainText;
 @end
 
 @interface NSObject (TNumbers)
@@ -610,6 +781,10 @@ typedef struct {
 @interface NSObject (TMAScriptingTables)
 // TMAScriptTableInfoProxy
 - (id)tableInfo;
+- (NSUInteger)countOfScriptRows;
+- (NSUInteger)countOfScriptColumns;
+- (id)objectInScriptRowsAtIndex:(NSUInteger)index;
+- (id)objectInScriptColumnsAtIndex:(NSUInteger)index;
 // TMAScriptCellRangeWrapper
 + (id)rangeWrapperWithTableInfoProxy:(id)proxy cellRange:(IWSCellRange)range;
 - (id)tableInfoProxy;
@@ -647,8 +822,10 @@ typedef struct {
 - (id)interactiveCanvasControllerForInfoProxy:(id)proxy;
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command;
 - (NSArray *)scriptAllItems;
+- (NSArray *)scriptAllCharts;
 // TMAScriptUtilities
 + (BOOL)getPoint:(CGPoint *)point forScriptValue:(id)value;
++ (id)scriptValueForPoint:(CGPoint)point;
 @end
 
 // Methods whose names system frameworks also use, with other types. Cast to
@@ -669,6 +846,19 @@ typedef struct {
 
 @protocol TSDPathSource
 - (int)type;
+@end
+
+@protocol TSCHChartAxisID
+- (int)type;
+@end
+
+@protocol TSDInfoGeometry
+- (CGPoint)position;
+- (void)setPosition:(CGPoint)position;
+@end
+
+@protocol TSDLayoutGeometry
+- (CGAffineTransform)transform;
 @end
 
 @protocol TSDGradient

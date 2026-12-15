@@ -83,10 +83,24 @@ id IWSCommandSubject(NSScriptCommand *command)
 
 @implementation IWSSetCommand
 
+// iWork sets the position, size, rotation and lock of an item by way of the
+// Arrange inspector, as if by hand, with undo groups of its own that close
+// when the event is over. Inside another group they go wrong (a new x comes
+// out as something else and the y is ignored), so those are left alone.
+static BOOL IWSIsLayoutKey(NSString *key)
+{
+    return [@[@"scriptPosition", @"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptLocked"] containsObject:key];
+}
+
 - (id)performDefaultImplementation
 {
+    id receivers = [self evaluatedReceivers];
+    id first = [receivers isKindOfClass:[NSArray class]] ? [receivers firstObject] : receivers;
+    if ([first isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] && IWSIsLayoutKey([[self keySpecifier] key])) {
+        return IWSHandle([NSSetCommand class], self) ? nil : ZKOrig(id);
+    }
     __block id result = nil;
-    IWSPerformGrouped(IWSDocumentRootForScriptObject([self evaluatedReceivers]), ^{
+    IWSPerformGrouped(IWSDocumentRootForScriptObject(receivers), ^{
         if (!IWSHandle([NSSetCommand class], self)) result = ZKOrig(id);
     });
     return result;
@@ -120,11 +134,15 @@ id IWSCommandSubject(NSScriptCommand *command)
     id (^creator)(NSCreateCommand *, id) = [IWSCreators() objectForKey:@([[self createClassDescription] appleEventCode])];
     id container = nil;
     if (creator) {
-        // What the new object is to be made in or at: the object `at` names
-        // or is a place in, or the object of the tell block.
+        // What the new object is to be made in: the container that `at`
+        // points into, or failing that the object it names (text, for
+        // one, isn't a container of the things made in it), or the object
+        // of the tell block.
         id location = [[self arguments] objectForKey:@"Location"];
         if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
-            container = [[location objectSpecifier] objectsByEvaluatingSpecifier];
+            [location setInsertionClassDescription:[self createClassDescription]];
+            [location evaluate];
+            container = [location insertionContainer] ?: [[location objectSpecifier] objectsByEvaluatingSpecifier];
         } else if ([location isKindOfClass:[NSScriptObjectSpecifier class]]) {
             container = [location objectsByEvaluatingSpecifier];
         } else {

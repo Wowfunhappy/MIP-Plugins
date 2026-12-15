@@ -6,6 +6,11 @@
 //  duplicating and moving them, making one at a given place, and the page
 //  settings of a sheet.
 //
+//  It also adds the rules of a table's filter, which only Numbers has: they
+//  can be read, switched on and off and deleted, a rule of the Quick Filter's
+//  kind can be made, and a row tells whether the filter hides it. (Rules of
+//  the other kinds are made in the Sort & Filter pane.)
+//
 //  Sheets come and go through the tab bar's controller
 //  (TNMacTabNavigatorViewController), as they do for Numbers' own scripting;
 //  the order of the sheets is changed with the command that dragging a tab
@@ -208,6 +213,227 @@ static void IWSMoveSheet(id document, id sheet, NSUInteger index)
 + (void)load
 {
     IWSAddMethods("IWSNumbersDocument", "TNMacDocument");
+}
+
+@end
+
+#pragma mark - Filters
+
+// A table's filter is a set of rules, each a test of the values of one
+// column. The model keeps the rules of a column together (as one "filter"
+// of the set) and numbers them within it; scripts see them in one list, in
+// that order.
+
+enum { IWSFilterAllRules = 'NFal', IWSFilterAnyRule = 'NFan' };
+
+static id IWSFilterSet(id tableProxy)
+{
+    return [[[tableProxy tableInfo] tableModel] filterSet];
+}
+
+static BOOL IWSCanChangeFilter(id tableProxy)
+{
+    if (![tableProxy isLocked]) return YES;
+    IWSFail(errAEEventFailed, @"The table is locked.");
+    return NO;
+}
+
+@interface IWSFilterRule : NSObject
+{
+    id _table;
+    NSUInteger _index;
+}
+- (id)initWithTable:(id)tableProxy index:(NSUInteger)index;
+- (void)iwsDelete;
+@end
+
+@implementation IWSFilterRule
+
+- (id)initWithTable:(id)tableProxy index:(NSUInteger)index
+{
+    if ((self = [super init])) {
+        _table = tableProxy;
+        _index = index;
+    }
+    return self;
+}
+
+- (NSScriptObjectSpecifier *)objectSpecifier
+{
+    NSScriptObjectSpecifier *table = [_table objectSpecifier];
+    return [[NSIndexSpecifier alloc] initWithContainerClassDescription:[table keyClassDescription] containerSpecifier:table key:@"scriptFilterRules" index:_index];
+}
+
+- (id)iwsDocumentRoot
+{
+    return IWSDocumentRoot([_table tableInfo]);
+}
+
+- (id)iwsRule
+{
+    id filterSet = IWSFilterSet(_table);
+    return _index < [filterSet ruleCount] ? [filterSet ruleAtAbsoluteIndex:_index] : nil;
+}
+
+// Where the rule is in the model: which filter of the set, and which rule of it.
+- (BOOL)iwsGetFilter:(NSUInteger *)filter rule:(NSUInteger *)rule
+{
+    id filterSet = IWSFilterSet(_table);
+    NSUInteger first = 0, count = [filterSet filterCount];
+    for (NSUInteger index = 0; index < count; index++) {
+        NSUInteger rules = [filterSet numberOfRulesInFilter:index];
+        if (_index < first + rules) {
+            *filter = index;
+            *rule = _index - first;
+            return YES;
+        }
+        first += rules;
+    }
+    IWSFail(errAENoSuchObject, @"The table has no such filter rule.");
+    return NO;
+}
+
+- (NSString *)scriptName
+{
+    return [[self iwsRule] localizedTextRepresentation];
+}
+
+- (id)scriptColumn
+{
+    id rule = [self iwsRule];
+    NSUInteger column = rule ? [rule columnIndexForFilterRuleInTableModel:[[_table tableInfo] tableModel]] : NSNotFound;
+    return column < [_table countOfScriptColumns] ? [_table objectInScriptColumnsAtIndex:column] : nil;
+}
+
+- (BOOL)scriptEnabled
+{
+    return [[self iwsRule] isEnabled];
+}
+
+- (void)setScriptEnabled:(BOOL)flag
+{
+    NSUInteger filter, rule;
+    if (!IWSCanChangeFilter(_table) || ![self iwsGetFilter:&filter rule:&rule]) return;
+    id tableInfo = [_table tableInfo];
+    IWSEnqueue(IWSDocumentRoot(tableInfo), [[NSClassFromString(@"TSTCommandSetFilterRuleEnabled") alloc] initWithTableInfo:tableInfo filterIndex:filter ruleIndex:rule enable:flag]);
+}
+
+- (NSUInteger)iwsIndex
+{
+    return _index;
+}
+
+- (void)iwsDelete
+{
+    NSUInteger filter, rule;
+    if (!IWSCanChangeFilter(_table) || ![self iwsGetFilter:&filter rule:&rule]) return;
+    id tableInfo = [_table tableInfo];
+    IWSEnqueue(IWSDocumentRoot(tableInfo), [[NSClassFromString(@"TSTCommandDeleteFilterRules") alloc] initWithTableInfo:tableInfo ruleIndices:[NSIndexSet indexSetWithIndex:rule] inFilterIndex:filter]);
+}
+
+@end
+
+@interface IWSNumbersTable : NSObject
+@end
+
+@implementation IWSNumbersTable
+
+- (NSArray *)scriptFilterRules
+{
+    NSMutableArray *rules = [NSMutableArray array];
+    NSUInteger count = [IWSFilterSet(self) ruleCount];
+    for (NSUInteger index = 0; index < count; index++) [rules addObject:[[IWSFilterRule alloc] initWithTable:self index:index]];
+    return rules;
+}
+
+// make new filter rule at end of filter rules of table 1 with data cell "C2" of table 1
+// The rule that the Quick Filter makes: it shows the rows that have, in the
+// column of that cell, the value of that cell.
+- (id)iwsMakeFilterRule:(NSCreateCommand *)command
+{
+    id data = [[command evaluatedArguments] objectForKey:@"ObjectData"];
+    if ([data isKindOfClass:[NSAppleEventDescriptor class]]) data = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:data];
+    if ([data isKindOfClass:[NSScriptObjectSpecifier class]]) data = [data objectsByEvaluatingSpecifier];
+    if (![data isKindOfClass:NSClassFromString(@"TMAScriptCellWrapper")] || [[data tableInfoProxy] tableInfo] != [self tableInfo]) {
+        return IWSFail(errAEParamMissed, @"A filter rule is made with data a cell of the table: the rule shows the rows that have that cell's value in its column.");
+    }
+    if (!IWSCanChangeFilter(self)) return nil;
+    id tableInfo = [self tableInfo], model = [tableInfo tableModel], cell = nil;
+    unsigned char column = [data cellRange].origin.column;
+    [data p_getCell:&cell];
+    id rule = cell ? [NSClassFromString(@"TSTTableFilterRule") ruleWhereValuesInTable:model inColumn:column matchCell:cell] : nil;
+    if (!rule) return IWSFail(errAEEventFailed, @"The filter rule couldn't be made.");
+    id filterSet = [model filterSet];
+    NSUInteger filter = [filterSet firstFilterIndexForColumn:column inTable:model];
+    if (filter == NSNotFound || filter >= [filterSet filterCount]) filter = [filterSet newFilterIndex];
+    IWSEnqueue(IWSDocumentRoot(tableInfo), [[NSClassFromString(@"TSTCommandAddQuickFilterRules") alloc] initWithTableInfo:tableInfo newRules:@[rule] filter:filter]);
+    // The new rule is the last of its column's.
+    filterSet = [model filterSet];
+    NSUInteger index = 0;
+    for (NSUInteger each = 0; each <= filter && each < [filterSet filterCount]; each++) index += [filterSet numberOfRulesInFilter:each];
+    return index ? [[[IWSFilterRule alloc] initWithTable:self index:index - 1] objectSpecifier] : nil;
+}
+
+// The rules of one column are alternatives. A row is shown if it passes for
+// every column that has rules (0 in the model), or for any of them (1).
+- (id)scriptFilterMode
+{
+    return @([IWSFilterSet(self) filterSetType] == 1 ? IWSFilterAnyRule : IWSFilterAllRules);
+}
+
+- (void)setScriptFilterMode:(id)mode
+{
+    FourCharCode code = [mode unsignedIntValue];
+    if (code != IWSFilterAllRules && code != IWSFilterAnyRule) {
+        IWSFail(errAECoercionFail, @"Not a filter mode.");
+        return;
+    }
+    if (!IWSCanChangeFilter(self) || [[self scriptFilterMode] unsignedIntValue] == code) return;
+    id tableInfo = [self tableInfo];
+    IWSEnqueue(IWSDocumentRoot(tableInfo), [[NSClassFromString(@"TSTCommandSetFilterSetType") alloc] initWithTableInfo:tableInfo filterSetType:code == IWSFilterAnyRule]);
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSNumbersTable", "TMAScriptTableInfoProxy");
+    // delete filter rule 2 of table 1, delete every filter rule of table 1
+    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL (id command) {
+        // The command's receivers are the table, and its key specifier names the rules there.
+        id tables = [command evaluatedReceivers];
+        id objects = tables ? [[command keySpecifier] objectsByEvaluatingWithContainers:tables] : nil;
+        NSArray *rules = [objects isKindOfClass:[NSArray class]] ? objects : objects ? @[objects] : @[];
+        for (id rule in rules) if (![rule isKindOfClass:[IWSFilterRule class]]) return NO;
+        // From the last, so that the others keep their places meanwhile.
+        NSSortDescriptor *byIndex = [NSSortDescriptor sortDescriptorWithKey:@"iwsIndex" ascending:NO];
+        for (IWSFilterRule *rule in [rules sortedArrayUsingDescriptors:@[byIndex]]) [rule iwsDelete];
+        return [rules count] > 0;
+    });
+    IWSRegisterCreator('NFRu', ^id (NSCreateCommand *command, id container) {
+        if (![container isKindOfClass:NSClassFromString(@"TMAScriptTableInfoProxy")]) return nil;
+        return [container iwsMakeFilterRule:command];
+    });
+}
+
+@end
+
+@interface IWSNumbersRow : NSObject
+@end
+
+@implementation IWSNumbersRow
+
+// A row can be hidden by hand (1 in its hiding state), by the filter (2), or
+// both. The filter is worked out with the formulas, in the background, so
+// this waits for that to be done with whatever the script has just changed.
+- (BOOL)scriptFilteredOut
+{
+    id model = [[[self tableInfoProxy] tableInfo] tableModel];
+    [[model calcEngine] blockUntilRecalcIsCompleteWithTimeout:5];
+    return ([model hidingStateForRow:[self cellRange].origin.row] & 2) != 0;
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSNumbersRow", "TMAScriptRowWrapper");
 }
 
 @end

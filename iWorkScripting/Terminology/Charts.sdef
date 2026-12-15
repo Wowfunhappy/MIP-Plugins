@@ -1,0 +1,311 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="iWork Scripting Terminology">
+    <suite name="Charts" code="IWch" description="Charts: their type, data, title, legend, axes and series. To make a chart: make new chart at a slide, sheet or page with properties {chart type:…, row names:…, column names:…, data:…}.">
+        <enumeration name="chart kind" code="IWCk" description="The types of chart.">
+            <enumerator name="column chart" code="ICcl" description="A column chart."/>
+            <enumerator name="stacked column chart" code="ICsc" description="A stacked column chart."/>
+            <enumerator name="bar chart" code="ICbr" description="A bar chart."/>
+            <enumerator name="stacked bar chart" code="ICsb" description="A stacked bar chart."/>
+            <enumerator name="area chart" code="ICar" description="An area chart."/>
+            <enumerator name="stacked area chart" code="ICsa" description="A stacked area chart."/>
+            <enumerator name="line chart" code="ICln" description="A line chart."/>
+            <enumerator name="pie chart" code="ICpi" description="A pie chart."/>
+            <enumerator name="scatter chart" code="ICst" description="A scatter chart."/>
+            <enumerator name="mixed chart" code="ICmx" description="A chart whose series are columns, lines or areas."/>
+            <enumerator name="two axis chart" code="IC2a" description="A mixed chart with a second value axis."/>
+            <enumerator name="bubble chart" code="ICbb" description="A bubble chart."/>
+            <enumerator name="three D column chart" code="I3cl" description="A 3D column chart."/>
+            <enumerator name="three D stacked column chart" code="I3sc" description="A 3D stacked column chart."/>
+            <enumerator name="three D bar chart" code="I3br" description="A 3D bar chart."/>
+            <enumerator name="three D stacked bar chart" code="I3sb" description="A 3D stacked bar chart."/>
+            <enumerator name="three D area chart" code="I3ar" description="A 3D area chart."/>
+            <enumerator name="three D stacked area chart" code="I3sa" description="A 3D stacked area chart."/>
+            <enumerator name="three D line chart" code="I3ln" description="A 3D line chart."/>
+            <enumerator name="three D pie chart" code="I3pi" description="A 3D pie chart."/>
+            <enumerator name="interactive column chart" code="IIcl" description="An interactive column chart, which shows one set of data at a time."/>
+            <enumerator name="interactive bar chart" code="IIbr" description="An interactive bar chart."/>
+            <enumerator name="interactive scatter chart" code="IIst" description="An interactive scatter chart."/>
+            <enumerator name="interactive bubble chart" code="IIbb" description="An interactive bubble chart."/>
+        </enumeration>
+        <enumeration name="chart grouping" code="IWCg" description="The ways of cutting a chart's data into series.">
+            <enumerator name="chart row" code="KCgr" description="Each row of the data is a series."/>
+            <enumerator name="chart column" code="KCgc" description="Each column of the data is a series."/>
+        </enumeration>
+
+        <enumeration name="axis scale" code="IWAs" description="The scales of a value axis.">
+            <enumerator name="linear scale" code="IClS" description="A linear scale."/>
+            <enumerator name="logarithmic scale" code="ICgS" description="A logarithmic scale."/>
+            <enumerator name="percentage scale" code="ICpS" description="A scale from 0 to 100%, on which a stacked chart shows each stack as a whole."/>
+        </enumeration>
+        <enumeration name="chart symbol" code="IWSy" description="The data symbols of a line, area or scatter series.">
+            <enumerator name="no symbol" code="ICs0" description="No symbols."/>
+            <enumerator name="circle symbol" code="ICs1" description="Circles."/>
+            <enumerator name="triangle symbol" code="ICs2" description="Triangles."/>
+            <enumerator name="inverted triangle symbol" code="ICs3" description="Triangles pointing down."/>
+            <enumerator name="square symbol" code="ICs4" description="Squares."/>
+            <enumerator name="diamond symbol" code="ICs5" description="Diamonds."/>
+            <enumerator name="cross symbol" code="ICs6" description="Diagonal crosses."/>
+            <enumerator name="plus symbol" code="ICs7" description="Upright crosses."/>
+        </enumeration>
+        <enumeration name="series connection" code="IWLt" description="The lines that connect the points of a line or scatter series.">
+            <enumerator name="no connection" code="ICl0" description="The points are not connected."/>
+            <enumerator name="straight connection" code="ICl1" description="Straight lines."/>
+            <enumerator name="curved connection" code="ICl2" description="A smooth curve."/>
+        </enumeration>
+
+        <class name="chart axis" code="ICax" plural="chart axes" description="An axis of a chart. A chart's axes are its value axis, category axis and second value axis properties.">
+            <cocoa class="IWSChartAxis"/>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the axis's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="title" code="Pxet" type="text" description="The title of the axis.">
+                <cocoa key="scriptTitle"/>
+            </property>
+            <property name="title showing" code="Ktsh" type="boolean" description="Is the title of the axis shown?">
+                <cocoa key="scriptTitleShowing"/>
+            </property>
+            <property name="labels showing" code="IALs" type="boolean" description="Are the labels along the axis shown?">
+                <cocoa key="scriptLabelsShowing"/>
+            </property>
+            <property name="gridlines showing" code="IAGs" type="boolean" description="Are the major gridlines of the axis shown?">
+                <cocoa key="scriptGridlinesShowing"/>
+            </property>
+            <property name="minor gridlines showing" code="IAMs" type="boolean" description="Are the minor gridlines of the axis shown?">
+                <cocoa key="scriptMinorGridlinesShowing"/>
+            </property>
+            <property name="minimum value" code="TbMn" description="The value at which the axis begins, or missing value if the chart chooses it. Missing value for a category axis.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMinimum"/>
+            </property>
+            <property name="maximum value" code="TbMx" description="The value at which the axis ends, or missing value if the chart chooses it. Missing value for a category axis.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMaximum"/>
+            </property>
+            <property name="major steps" code="IAjs" description="The number of steps the axis is divided into by its major gridlines. Missing value for a category axis.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMajorSteps"/>
+            </property>
+            <property name="minor steps" code="IAns" description="The number of steps each major step is divided into by the minor gridlines. Missing value for a category axis.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMinorSteps"/>
+            </property>
+            <property name="scale type" code="IAsc" description="The scale of the axis. Missing value for a category axis.">
+                <type type="axis scale"/>
+                <type type="missing value"/>
+                <cocoa key="scriptScale"/>
+            </property>
+            <property name="decimal places" code="TbDP" description="The number of decimal places of the labels of the axis, or missing value for as many as the values need.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDecimalPlaces"/>
+            </property>
+            <property name="prefix" code="IApx" type="text" description="The text before each of the labels of the axis.">
+                <cocoa key="scriptPrefix"/>
+            </property>
+            <property name="suffix" code="IAsx" type="text" description="The text after each of the labels of the axis.">
+                <cocoa key="scriptSuffix"/>
+            </property>
+            <property name="thousands separator" code="TbTS" type="boolean" description="Do the labels of the axis have a thousands separator?">
+                <cocoa key="scriptThousandsSeparator"/>
+            </property>
+        </class>
+
+        <class name="series" code="ICsr" plural="series" description="A series of a chart: a row or a column of its data, as the chart's group by says. In a pie chart each series is a wedge.">
+            <cocoa class="IWSChartSeries"/>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the series's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="name" code="pnam" type="text" description="The name of the series.">
+                <cocoa key="scriptName"/>
+            </property>
+            <property name="index" code="pidx" type="integer" access="r" description="The index of the series in its chart.">
+                <cocoa key="scriptIndex"/>
+            </property>
+            <property name="values" code="ISvl" access="r" description="The values of the series: a list of numbers, dates or missing value. (The y values of a scatter or bubble series. A pie chart shows the first value of each series; an interactive chart has one value for the set of data it is showing.)">
+                <type type="any"/>
+                <cocoa key="scriptValues"/>
+            </property>
+            <property name="x values" code="ISxv" access="r" description="The x values of a scatter or bubble series; missing value for other series.">
+                <type type="any"/>
+                <cocoa key="scriptXValues"/>
+            </property>
+            <property name="size values" code="ISsv" access="r" description="The sizes of the bubbles of a bubble series; missing value for other series.">
+                <type type="any"/>
+                <cocoa key="scriptSizeValues"/>
+            </property>
+            <property name="name reference" code="ISnr" access="r" description="In Numbers, the cell that the series takes its name from, as the chart's reference editor shows it; missing value if the name is the chart's own.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptNameReference"/>
+            </property>
+            <property name="values reference" code="ISvr" access="r" description="In Numbers, the cells that the series takes its values from, for example &quot;Table 1::B2:B5&quot;; missing value for a chart that has data of its own.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptValuesReference"/>
+            </property>
+            <property name="x values reference" code="ISxr" access="r" description="In Numbers, the cells that a scatter or bubble series takes its x values from; missing value for other series.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptXValuesReference"/>
+            </property>
+            <property name="size values reference" code="ISsr" access="r" description="In Numbers, the cells that a bubble series takes its sizes from; missing value for other series.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSizeValuesReference"/>
+            </property>
+            <property name="series type" code="ISty" type="chart kind" description="How the series is drawn: the type of its chart, except in a mixed chart or two axis chart, where each series is a column chart, line chart or area chart of its own and can be set to another of those.">
+                <cocoa key="scriptSeriesType"/>
+            </property>
+            <property name="on second value axis" code="IS2a" type="boolean" description="Is the series plotted against the second value axis of a two axis chart?">
+                <cocoa key="scriptOnSecondAxis"/>
+            </property>
+            <property name="fill color" code="pFlC" description="The color the series (its bars, area, wedge or symbols) is filled with, or missing value if it has no fill or is filled with a gradient or an image.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillColor"/>
+            </property>
+            <property name="stroke color" code="pSKC" description="The color of the stroke of the series (the outline of its bars, area, wedge or symbols; the line of a line series), or missing value if it has no stroke.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptStrokeColor"/>
+            </property>
+            <property name="stroke width" code="pSKW" type="real" description="The width of the stroke of the series, in points; 0 if it has no stroke.">
+                <cocoa key="scriptStrokeWidth"/>
+            </property>
+            <property name="value labels showing" code="ISvs" type="boolean" description="Are the values of the series shown as labels in the chart?">
+                <cocoa key="scriptValueLabelsShowing"/>
+            </property>
+            <property name="decimal places" code="TbDP" description="The number of decimal places of the value labels, or missing value for as many as the values need.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDecimalPlaces"/>
+            </property>
+            <property name="prefix" code="IApx" type="text" description="The text before each of the value labels.">
+                <cocoa key="scriptPrefix"/>
+            </property>
+            <property name="suffix" code="IAsx" type="text" description="The text after each of the value labels.">
+                <cocoa key="scriptSuffix"/>
+            </property>
+            <property name="thousands separator" code="TbTS" type="boolean" description="Do the value labels have a thousands separator?">
+                <cocoa key="scriptThousandsSeparator"/>
+            </property>
+            <property name="symbol type" code="ISsy" description="The data symbols of a line, area or scatter series; missing value for a series that can't have any.">
+                <type type="chart symbol"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSymbolType"/>
+            </property>
+            <property name="symbol size" code="ISsz" description="The size of the data symbols, in points; missing value if the series can't have any, or if their size follows the width of the line.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSymbolSize"/>
+            </property>
+            <property name="connection" code="ISlt" description="The line that connects the points of a line or scatter series; missing value for other series.">
+                <type type="series connection"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLineType"/>
+            </property>
+            <property name="wedge explosion" code="ISwe" description="How far the wedge of a pie chart is moved out from the center, as a percentage of the radius from 0 to 100; missing value for the series of other charts.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptWedgeExplosion"/>
+            </property>
+        </class>
+
+        <class-extension extends="chart">
+            <element type="series">
+                <cocoa key="scriptSeries"/>
+            </element>
+            <property name="chart type" code="IWCt" type="chart kind" description="The type of the chart. Changing it keeps the chart's data.">
+                <cocoa key="scriptChartType"/>
+            </property>
+            <property name="row names" code="KCrn" description="The names of the rows of the chart's data.">
+                <type type="text" list="yes"/>
+                <cocoa key="scriptRowNames"/>
+            </property>
+            <property name="column names" code="KCcn" description="The names of the columns of the chart's data.">
+                <type type="text" list="yes"/>
+                <cocoa key="scriptColumnNames"/>
+            </property>
+            <property name="data" code="KCdt" description="The chart's data, as the Chart Data editor shows it: a list of rows, each a list of numbers, dates or missing value for an empty cell.">
+                <type type="any"/>
+                <cocoa key="scriptChartData"/>
+            </property>
+            <property name="group by" code="KCgb" type="chart grouping" description="Whether the rows or the columns of the data are the chart's series.">
+                <cocoa key="scriptGroupBy"/>
+            </property>
+            <property name="category labels reference" code="ICcr" access="r" description="In Numbers, the cells that the chart takes its category labels from; missing value for a chart that has data of its own.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCategoryLabelsReference"/>
+            </property>
+            <property name="shared x values" code="ICsx" type="boolean" description="Does a scatter or bubble chart take the x values of all its series from the first row or column of its data? If not, each series has x values of its own, before its y values.">
+                <cocoa key="scriptSharedXValues"/>
+            </property>
+            <property name="current data set" code="ICds" description="The index of the set of data that an interactive chart is showing; missing value for other charts.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCurrentDataSet"/>
+            </property>
+            <property name="chart style" code="ICcs" description="The index of the chart's style among the chart styles of the document's theme, or missing value if it has none of them.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptChartStyle"/>
+            </property>
+            <property name="font name" code="NMfn" type="text" description="The font of the chart's text. Setting it changes the title, legend and every label to that font's family.">
+                <cocoa key="scriptFontName"/>
+            </property>
+            <property name="background color" code="ceBC" description="The color of the chart's background, or missing value if it has none or is filled with a gradient or an image.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptBackgroundColor"/>
+            </property>
+            <property name="border showing" code="ICbs" type="boolean" description="Is the border of the chart shown?">
+                <cocoa key="scriptBorderShowing"/>
+            </property>
+            <property name="bar gap" code="ICgb" type="real" description="The gap between the bars of a set in a column or bar chart, as a percentage of the width of a bar.">
+                <cocoa key="scriptBarGap"/>
+            </property>
+            <property name="set gap" code="ICgs" type="real" description="The gap between the sets of bars in a column or bar chart, as a percentage of the width of a bar.">
+                <cocoa key="scriptSetGap"/>
+            </property>
+            <property name="title" code="Pxet" type="text" description="The title of the chart.">
+                <cocoa key="scriptChartTitle"/>
+            </property>
+            <property name="title showing" code="Ktsh" type="boolean" description="Is the title of the chart shown?">
+                <cocoa key="scriptTitleShowing"/>
+            </property>
+            <property name="legend showing" code="ICLs" type="boolean" description="Is the legend of the chart shown?">
+                <cocoa key="scriptLegendShowing"/>
+            </property>
+            <property name="legend position" code="ICLp" type="point" description="The horizontal and vertical coordinates of the top left point of the legend, on the slide, sheet or page.">
+                <cocoa key="scriptLegendPosition"/>
+            </property>
+            <property name="legend width" code="ICLw" type="real" description="The width of the legend, in points.">
+                <cocoa key="scriptLegendWidth"/>
+            </property>
+            <property name="legend height" code="ICLh" type="real" description="The height of the legend, in points.">
+                <cocoa key="scriptLegendHeight"/>
+            </property>
+            <property name="value axis" code="ICvA" access="r" description="The value axis of the chart (the y axis of a scatter or bubble chart); missing value for a pie chart.">
+                <type type="chart axis"/>
+                <type type="missing value"/>
+                <cocoa key="scriptValueAxis"/>
+            </property>
+            <property name="category axis" code="ICcA" access="r" description="The category axis of the chart (for a scatter or bubble chart its x axis, which is a value axis too); missing value for a pie chart.">
+                <type type="chart axis"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCategoryAxis"/>
+            </property>
+            <property name="second value axis" code="IC2A" access="r" description="The second value axis of a two axis chart; missing value for other charts.">
+                <type type="chart axis"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSecondValueAxis"/>
+            </property>
+        </class-extension>
+    </suite>
+</dictionary>

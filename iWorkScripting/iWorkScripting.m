@@ -211,10 +211,13 @@ id IWSModelColor(NSColor *color)
 {
     IWSAddMethods("IWSStockTextColor", "TMAScriptTextStorage");
     IWSAddMethods("IWSStockCellColors", "TMAScriptCellRangeWrapper");
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationDidFinishLaunching:) name:NSApplicationDidFinishLaunchingNotification object:nil];
+    // Before the app has finished launching, not after: an app that starts
+    // with an alert (after a crash, say) hasn't finished until the alert is
+    // answered, and scripts can reach it sooner than that.
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationWillFinishLaunching:) name:NSApplicationWillFinishLaunchingNotification object:nil];
 }
 
-+ (void)applicationDidFinishLaunching:(NSNotification *)notification
++ (void)applicationWillFinishLaunching:(NSNotification *)notification
 {
     // Pages.bundle, Keynote.bundle or Numbers.bundle.
     NSString *app = [[[NSBundle mainBundle] bundleIdentifier] pathExtension];

@@ -58,11 +58,12 @@ void IWSPerformGrouped(id documentRoot, void (^block)(void));
 // Commands.m wraps iWork's set, delete and make so that each is one step for
 // Undo. A handler registered for NSSetCommand or NSDeleteCommand is offered
 // every such command before iWork, and returns YES if it has dealt with it.
-// A creator makes `make new <the class>` work: it is given the object that
-// `at` names or is a place in (`at end of slides of document 1` gives the
-// slides, or the first of them; the command's Location argument has the
-// details), or the object of the tell block if there is no `at`, and returns
-// a specifier for what it made, or nil to leave the command to iWork.
+// A creator makes `make new <the class>` work: it is given the container
+// that `at` points into (`at end of slides of document 1` gives the
+// document), or the object `at` names if it isn't a container of such
+// things (text: the command's Location argument says where in it), or the
+// object of the tell block if there is no `at`. It returns a specifier for
+// what it made, or nil to leave the command to iWork.
 void IWSRegisterCommandHandler(Class commandClass, BOOL (^handler)(id command));
 void IWSRegisterCreator(FourCharCode classCode, id (^creator)(NSCreateCommand *command, id container));
 id IWSCommandSubject(NSScriptCommand *command);
