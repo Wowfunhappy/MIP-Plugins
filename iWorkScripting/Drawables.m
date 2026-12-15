@@ -78,7 +78,14 @@ static id IWSProxyForInfo(id container, id info)
 static BOOL IWSSameContainer(id one, id other)
 {
     if (one == other) return YES;
-    return [one respondsToSelector:@selector(info)] && [other respondsToSelector:@selector(info)] && [one info] == [other info];
+    if (![one respondsToSelector:@selector(info)] || ![other respondsToSelector:@selector(info)]) return NO;
+    id info = [one info], otherInfo = [other info];
+    // Pages makes the model object of a page when it is asked for one, and
+    // not always the same; a page is known by its number.
+    if ([info respondsToSelector:@selector(pageIndex)] && [otherInfo respondsToSelector:@selector(pageIndex)]) {
+        return [info pageIndex] == [otherInfo pageIndex] && [one container] == [other container];
+    }
+    return info == otherInfo;
 }
 
 // The items named by a parameter of a command: a specifier, a list of
@@ -860,6 +867,16 @@ static NSDictionary *IWSLineEndIdentifiers(void)
              @((FourCharCode)'opsq'): @"open square", @((FourCharCode)'fldm'): @"filled diamond", @((FourCharCode)'lnLE'): @"line"};
 }
 
+// The place of a line is its geometry: a box as long as the line and of no
+// height, turned about its middle.
+static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
+{
+    CGFloat length = hypot(end.x - start.x, end.y - start.y);
+    CGPoint origin = CGPointMake((start.x + end.x - length) / 2, (start.y + end.y) / 2);
+    CGFloat angle = -atan2(end.y - start.y, end.x - start.x) * 180 / M_PI + (reversed ? 180 : 0);
+    return [[NSClassFromString(@"TSDInfoGeometry") alloc] initWithPosition:origin size:CGSizeMake(length, 0) angle:angle < 0 ? angle + 360 : angle];
+}
+
 @interface IWSLineItem : NSObject
 @end
 
@@ -877,6 +894,63 @@ static NSDictionary *IWSLineEndIdentifiers(void)
     id info = [self info];
     id lineEnd = [NSClassFromString(@"TSDLineEnd") lineEndWithIdentifier:identifier];
     IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDShapeSetLineEndCommand") alloc] initWithShape:info lineEnd:lineEnd isHeadLineEnd:head]);
+}
+
+// In Pages iWork gives the ends of a line as places on the canvas, on which
+// the pages follow one another, though the position of every item is a
+// place on its page. From the second page on the two disagree; the ends are
+// made places on the page too.
+- (CGPoint)iws_pageOrigin
+{
+    id info = [self info], root = IWSDocumentRoot(info);
+    if (![root respondsToSelector:@selector(floatingDrawables)]) return CGPointZero;
+    NSUInteger page = [[root floatingDrawables] pageIndexForDrawable:info];
+    return page == NSNotFound ? CGPointZero : [[root paginatedPageController] pageOriginForPageIndex:page];
+}
+
+- (id)iws_point:(id)value movedBy:(CGFloat)direction
+{
+    CGPoint origin = [self iws_pageOrigin], point;
+    if (CGPointEqualToPoint(origin, CGPointZero) || ![NSClassFromString(@"TMAScriptUtilities") getPoint:&point forScriptValue:value]) return value;
+    return [NSClassFromString(@"TMAScriptUtilities") scriptValueForPoint:CGPointMake(point.x + direction * origin.x, point.y + direction * origin.y)];
+}
+
+- (id)scriptStartPoint { return [self iws_point:ZKOrig(id) movedBy:-1]; }
+- (id)scriptEndPoint { return [self iws_point:ZKOrig(id) movedBy:-1]; }
+
+// iWork moves an end by dragging the line's handle, which is there to drag
+// only when the line is on the screen and has been selected for a while. A
+// line on another page than the one the window shows stays as it was, and
+// nothing says so. In Pages the line is given a new place outright instead.
+- (BOOL)iws_setStart:(id)startValue end:(id)endValue
+{
+    id info = [self info], root = IWSDocumentRoot(info);
+    if (![root respondsToSelector:@selector(floatingDrawables)] || [[root floatingDrawables] pageIndexForDrawable:info] == NSNotFound) return NO;
+    CGPoint start, end;
+    Class utilities = NSClassFromString(@"TMAScriptUtilities");
+    if (![utilities getPoint:&start forScriptValue:startValue ?: [self scriptStartPoint]] || ![utilities getPoint:&end forScriptValue:endValue ?: [self scriptEndPoint]]) {
+        IWSFail(errAECoercionFail, @"The start point and end point of a line are points.");
+        return YES;
+    }
+    IWSPerformGrouped(root, ^{
+        IWSEnqueue(root, [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:info newGeometry:IWSLineGeometry(start, end, NO) context:[info context]]);
+        // A line that was drawn from right to left is now the other way round.
+        CGPoint now;
+        if ([utilities getPoint:&now forScriptValue:[self scriptStartPoint]] && hypot(now.x - start.x, now.y - start.y) > hypot(now.x - end.x, now.y - end.y) + 0.5) {
+            IWSEnqueue(root, [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:info newGeometry:IWSLineGeometry(start, end, YES) context:[info context]]);
+        }
+    });
+    return YES;
+}
+
+- (void)setScriptStartPoint:(id)point
+{
+    if (![self iws_setStart:point end:nil]) ZKOrig(void, point);
+}
+
+- (void)setScriptEndPoint:(id)point
+{
+    if (![self iws_setStart:nil end:point]) ZKOrig(void, point);
 }
 
 - (id)scriptHeadEndpointType { return [self iws_typeOfLineEnd:[[self info] headLineEnd]]; }
@@ -1056,6 +1130,11 @@ static NSDictionary *IWSLineEndIdentifiers(void)
 // commands, so Cocoa would drop a returned value; this writes the reply.
 static void IWSReplyWithInfos(id container, NSArray *infos)
 {
+    // Which page of a Pages document the items anchored in its text are on
+    // isn't known again until the text has been laid out, and the items of
+    // a page are counted without them till then.
+    id root = [infos count] ? IWSDocumentRoot(infos[0]) : nil;
+    if ([root respondsToSelector:@selector(paginatedPageController)]) [[root paginatedPageController] layoutThroughPageIndex:NSIntegerMax];
     NSAppleEventDescriptor *list = [NSAppleEventDescriptor listDescriptor];
     for (id info in infos) {
         NSAppleEventDescriptor *descriptor = [[IWSProxyForInfo(container, info) objectSpecifier] descriptor];
@@ -1079,9 +1158,12 @@ static NSArray *IWSSortedInfos(NSArray *infos, NSArray *siblings)
 static BOOL IWSMoveInfos(id container, NSArray *infos, NSUInteger (^destination)(NSArray *others, NSArray *siblings, NSArray *moving))
 {
     id parent = [infos[0] parentInfo];
-    NSArray *siblings = [parent childInfos];
+    BOOL grouped = [parent isKindOfClass:NSClassFromString(@"TSDGroupInfo")];
+    // In Pages an item on a page isn't the child of a model object; what is
+    // on a page, in order, is what its scripting object says.
+    NSArray *siblings = IWSIsPages() && !grouped ? [container childInfos] : [parent childInfos];
     for (id info in infos) {
-        if ([info parentInfo] != parent || ![siblings containsObject:info]) {
+        if ((grouped && [info parentInfo] != parent) || ![siblings containsObject:info]) {
             IWSFail(errAEEventFailed, @"The items must be in the same slide, sheet, page or group.");
             return NO;
         }
@@ -1095,7 +1177,7 @@ static BOOL IWSMoveInfos(id container, NSArray *infos, NSUInteger (^destination)
     if ([others isEqualToArray:siblings]) return YES;
 
     id command = nil;
-    if ([parent isKindOfClass:NSClassFromString(@"TSDGroupInfo")]) {
+    if (grouped) {
         command = [[NSClassFromString(@"TSDContainerReorderChildrenCommand") alloc] initWithContainer:parent movingChildren:moving toIndexes:indexes coalesceable:NO objectContext:[parent context]];
     } else if (IWSIsKeynote()) {
         command = [[NSClassFromString(@"KNCommandSlideMoveDrawableZOrder") alloc] initWithSlideNode:[parent slideNode] infos:moving indexes:indexes coalesceable:NO];
@@ -1108,7 +1190,7 @@ static BOOL IWSMoveInfos(id container, NSArray *infos, NSUInteger (^destination)
         command = [[editor arrangeInspectorDelegate] commandToSetZOrderOfInfos:moving toIndexes:indexes coalesceable:NO];
     }
     if (!command) { IWSFail(errAEEventFailed, @"The items can't be rearranged."); return NO; }
-    IWSEnqueue(IWSDocumentRoot(parent), command);
+    IWSEnqueue(IWSDocumentRoot(moving[0]), command);
     return YES;
 }
 
@@ -1128,9 +1210,11 @@ static id IWSGroupItems(id container, NSArray *items)
         if (![editor canGroupDrawable:[item info]]) return IWSFail(errAEEventFailed, @"One of the items can't be part of a group.");
         [infos addObject:[item info]];
     }
-    id command = [[NSClassFromString(@"TSDGroupDrawablesCommand") alloc] initWithDrawables:IWSSortedInfos(infos, [parent childInfos]) subcommandProvider:editor objectContext:[parent context]];
+    // (The items of a page of a Pages document have no parent; see IWSMoveInfos.)
+    NSArray *siblings = parent ? [parent childInfos] : [container childInfos];
+    id command = [[NSClassFromString(@"TSDGroupDrawablesCommand") alloc] initWithDrawables:IWSSortedInfos(infos, siblings) subcommandProvider:editor objectContext:[infos[0] context]];
     [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
-    IWSEnqueue(IWSDocumentRoot(parent), command);
+    IWSEnqueue(IWSDocumentRoot(infos[0]), command);
     return IWSProxyForInfo(container, [command group]);
 }
 
@@ -1232,6 +1316,19 @@ static void IWSInsertInfos(id container, NSArray *infos)
     id controller = [container interactiveCanvasControllerForInfoProxy:container];
     id editor = [controller canvasEditor];
     [container becomeSelected];
+    // The pages of a Pages document are laid out down one canvas, and an
+    // item put on the canvas goes to the page that is there: a place on a
+    // page is that far from where the page begins.
+    id page = [container info];
+    if ([page respondsToSelector:@selector(pageFrame)]) {
+        CGPoint origin = [page pageFrame].origin;
+        for (id info in infos) {
+            id geometry = [[info geometry] mutableCopy];
+            CGPoint position = [(NSObject *)geometry position];
+            [geometry setPosition:CGPointMake(position.x + origin.x, position.y + origin.y)];
+            [info setGeometry:geometry];
+        }
+    }
     [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
     [editor insertDrawables:infos withInsertionContext:[NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext]];
 }
@@ -1246,7 +1343,7 @@ static void IWSInsertInfos(id container, NSArray *infos)
 {
     NSMutableArray *items = [NSMutableArray array];
     IWSCollectItems([command arguments][@"ObjectData"], items);
-    id root = IWSDocumentRoot([self info]);
+    id root = IWSDocumentRootForScriptObject(self);
     IWSOpenGroup(root);
     id group = IWSGroupItems(self, items);
     NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
@@ -1265,27 +1362,23 @@ static void IWSInsertInfos(id container, NSArray *infos)
     if (![className isEqualToString:@"TMAScriptLineInfoProxy"]) return ZKOrig(id, command);
 
     NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
-    id root = IWSDocumentRoot([self info]);
+    id root = IWSDocumentRootForScriptObject(self);
     id controller = [self interactiveCanvasControllerForInfoProxy:self];
     // 1 is a straight line among the kinds of shape of the drawable factory.
     id preset = [[root theme] presetOfKind:@"TSSLineStylePresetKind" index:0];
     id line = [[root drawableFactory] shapeInfoWithType:1 preset:preset targetInteractiveCanvasController:controller];
     if (!line) return IWSFail(errAEEventFailed, @"The line couldn't be made.");
-    // The line's place is its geometry: a box as long as the line and of no
-    // height, turned about its middle. iWork's own setters of the end points
-    // drag the ends of a line that is on the canvas, which a line being made
-    // isn't yet, so the points asked for are put into the geometry here.
+    // iWork's own setters of the end points drag the ends of a line that is
+    // on the canvas, which a line being made isn't yet, so the points asked
+    // for are put into its geometry here.
     CGPoint start = CGPointMake(100, 100), end = CGPointMake(200, 100);
     BOOL hasStart = [NSClassFromString(@"TMAScriptUtilities") getPoint:&start forScriptValue:properties[@"scriptStartPoint"]];
     BOOL hasEnd = [NSClassFromString(@"TMAScriptUtilities") getPoint:&end forScriptValue:properties[@"scriptEndPoint"]];
     if ((properties[@"scriptStartPoint"] && !hasStart) || (properties[@"scriptEndPoint"] && !hasEnd)) return IWSFail(errAECoercionFail, @"The start point and end point of a line are points.");
     if (hasStart && !hasEnd) end = CGPointMake(start.x + 100, start.y);
     if (hasEnd && !hasStart) start = CGPointMake(end.x - 100, end.y);
-    CGFloat length = hypot(end.x - start.x, end.y - start.y);
-    CGPoint origin = CGPointMake((start.x + end.x - length) / 2, (start.y + end.y) / 2);
-    CGFloat angle = -atan2(end.y - start.y, end.x - start.x) * 180 / M_PI;
-    [[line pathSource] setNaturalSize:CGSizeMake(length, 0)];
-    [line setGeometry:[[NSClassFromString(@"TSDInfoGeometry") alloc] initWithPosition:origin size:CGSizeMake(length, 0) angle:angle < 0 ? angle + 360 : angle]];
+    [[line pathSource] setNaturalSize:CGSizeMake(hypot(end.x - start.x, end.y - start.y), 0)];
+    [line setGeometry:IWSLineGeometry(start, end, NO)];
     NSMutableDictionary *others = [properties mutableCopy];
     [others removeObjectsForKeys:@[@"scriptStartPoint", @"scriptEndPoint"]];
 
@@ -1357,6 +1450,12 @@ static void IWSInsertInfos(id container, NSArray *infos)
     // A copy of an item of a group goes beside the group.
     id container = [items[0] container];
     while ([container isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")]) container = [container container];
+    // An item of a Pages document, or of a section of one, is on a page.
+    if ([container respondsToSelector:@selector(scriptAllPages)]) {
+        for (id page in [container scriptAllPages]) {
+            if ([[page childInfos] containsObject:[items[0] info]]) container = page;
+        }
+    }
     NSPositionalSpecifier *location = arguments[@"ToLocation"];
     if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
         [location setInsertionClassDescription:[NSScriptClassDescription classDescriptionForClass:NSClassFromString(@"TMAScriptInfoProxy")]];

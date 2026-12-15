@@ -200,7 +200,10 @@ static BOOL IWSDeleteText(NSDeleteCommand *command)
     if (![elements count]) return NO;
     id storage = [text storage];
     BOOL paragraphs = [[[command keySpecifier] key] isEqualToString:IWSParagraphsKey];
-    for (NSValue *value in IWSRangesFromLast(elements)) {
+    // words 2 thru 4 go with what is between them.
+    NSArray *ranges = IWSRangesFromLast(elements);
+    if ([[command keySpecifier] isKindOfClass:[NSRangeSpecifier class]]) ranges = @[[NSValue valueWithRange:IWSRangeOfElements(elements)]];
+    for (NSValue *value in ranges) {
         NSRange range = [value rangeValue];
         // A paragraph doesn't include the break that ends it; deleting the
         // paragraph takes the break along (the one before it, for the last).

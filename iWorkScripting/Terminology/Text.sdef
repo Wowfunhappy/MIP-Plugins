@@ -34,7 +34,7 @@
             <enumerator name="inbetween" code="btwn" description="A number of points between lines."/>
         </enumeration>
 
-        <class name="attribute run" code="catr" inherits="rich text" description="A stretch of text with the same character formatting throughout. Runs also end where a link begins or ends.">
+        <class name="attribute run" code="catr" inherits="rich text" description="A stretch of text with the same character formatting throughout; runs also end where a link begins or ends and where the paragraph style changes.">
             <cocoa class="TMAScriptTextStorage"/>
             <type type="text"/>
         </class>
@@ -154,7 +154,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptFollowingParagraphStyle"/>
             </property>
-            <property name="list style" code="cLSt" description="The list style of paragraphs in the style.">
+            <property name="list style" code="cLSt" description="The list style that goes with the style. Giving text the paragraph style doesn't change its list style.">
                 <type type="list style"/>
                 <type type="text"/>
                 <cocoa key="scriptListStyle"/>
@@ -169,13 +169,19 @@
             <property name="properties" code="pALL" type="record" access="r" description="All of the style's properties.">
                 <cocoa key="scriptingProperties"/>
             </property>
-            <property name="font" code="font" type="text" description="The name of the font.">
+            <property name="font" code="font" description="The name of the font, or missing value if the style leaves the font to the paragraph style.">
+                <type type="text"/>
+                <type type="missing value"/>
                 <cocoa key="scriptFontName"/>
             </property>
-            <property name="size" code="ptsz" type="real" description="The size of the font, in points.">
+            <property name="size" code="ptsz" description="The size of the font, in points, or missing value if the style leaves the size to the paragraph style.">
+                <type type="real"/>
+                <type type="missing value"/>
                 <cocoa key="scriptFontSize"/>
             </property>
-            <property name="color" code="colr" type="color" description="The color of the text.">
+            <property name="color" code="colr" description="The color of the text, or missing value if the style leaves the color to the paragraph style.">
+                <type type="color"/>
+                <type type="missing value"/>
                 <cocoa key="scriptFontColor"/>
             </property>
             <property name="bold" code="pBld" type="boolean" description="Is text in the style bold?">
@@ -247,7 +253,7 @@
             </element>
         </class-extension>
 
-        <class name="comment" code="comt" description="A comment on some text. Make one at the text it is about: make new comment at word 3 of body text of document 1 with properties {text:&quot;…&quot;}.">
+        <class name="comment" code="comt" description="A comment on some text. Make one at the text it is about: make new comment at word 3 of body text of document 1 with properties {text:&quot;…&quot;}. Text has one comment at most. Highlighted text is a comment without words. Deleting a comment leaves its text.">
             <cocoa class="IWSComment"/>
             <property name="text" code="ctxt" type="text" description="The words of the comment.">
                 <cocoa key="scriptText"/>

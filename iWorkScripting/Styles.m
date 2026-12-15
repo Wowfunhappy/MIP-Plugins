@@ -27,6 +27,7 @@ static NSString *IWSListStylePresetKind = @"TSSListStylePresetKind";
 @property (strong) id documentRoot;
 @property (strong) id pendingMap;       // TSSPropertyMap
 @property (copy) NSString *pendingName;
+- (BOOL)iwsCanChange;
 + (FourCharCode)classCode;
 + (NSString *)presetKind;
 + (NSString *)modelClassName;
@@ -170,6 +171,7 @@ static id IWSModelStyleFromScriptValue(id value, id root, Class class)
         [_pendingMap setBoxedObject:value ?: [NSNull null] forProperty:property];
         return;
     }
+    if (![self iwsCanChange]) return;
     id map = [[_model propertyMap] copy];
     [map setBoxedObject:value ?: [NSNull null] forProperty:property];
     id command = [[NSClassFromString(@"TSWPStyleUpdatePropertyMapCommand") alloc] initWithContext:[_documentRoot context] style:_model propertyMap:map];
@@ -179,6 +181,15 @@ static id IWSModelStyleFromScriptValue(id value, id root, Class class)
         if (propagation) IWSEnqueue(_documentRoot, propagation);
         IWSEnqueue(_documentRoot, command);
     });
+}
+
+// The None of character styles and of list styles stand for no style, and
+// stay as they are in the inspector too.
+- (BOOL)iwsCanChange
+{
+    if (![[[_documentRoot theme] unmodifiableStyles] containsObject:_model]) return YES;
+    IWSFail(errAEEventFailed, @"The style “%@” can’t be changed.", [_model name]);
+    return NO;
 }
 
 - (NSString *)name
@@ -192,7 +203,7 @@ static id IWSModelStyleFromScriptValue(id value, id root, Class class)
         IWSFail(errAECoercionFail, @"A style needs a name.");
     } else if (!_model) {
         self.pendingName = name;
-    } else if (![name isEqualToString:[_model name]]) {
+    } else if (![name isEqualToString:[_model name]] && [self iwsCanChange]) {
         for (id other in IWSNamedStyles(_documentRoot, [self class])) {
             if ([[other name] isEqualToString:name]) {
                 IWSFail(errAEEventFailed, @"The document already has a style named “%@”.", name);
@@ -205,10 +216,13 @@ static id IWSModelStyleFromScriptValue(id value, id root, Class class)
 
 // Text has these three from iWork itself; styles get them here.
 
+// A character style needn't say: text in it then has the font, size or
+// color of its paragraph style.
+
 - (NSString *)scriptFontName { return [self iwsValueForProperty:TSWPFontName]; }
 - (void)setScriptFontName:(NSString *)name
 {
-    NSFont *font = [NSFont fontWithName:name size:12];
+    NSFont *font = [name isKindOfClass:[NSString class]] ? [NSFont fontWithName:name size:12] : nil;
     if (!font) {
         IWSFail(errAECoercionFail, @"There is no font named “%@”.", name);
         return;
@@ -216,18 +230,25 @@ static id IWSModelStyleFromScriptValue(id value, id root, Class class)
     [self iwsSetValue:[font fontName] forProperty:TSWPFontName];
 }
 
-- (double)scriptFontSize { return [[self iwsValueForProperty:TSWPFontSize] doubleValue]; }
-- (void)setScriptFontSize:(double)size
+- (id)scriptFontSize { return [self iwsValueForProperty:TSWPFontSize]; }
+- (void)setScriptFontSize:(id)size
 {
-    if (size <= 0) {
+    if (![size isKindOfClass:[NSNumber class]] || [size doubleValue] <= 0) {
         IWSFail(errAECoercionFail, @"A font size must be more than 0.");
         return;
     }
-    [self iwsSetValue:@(size) forProperty:TSWPFontSize];
+    [self iwsSetValue:@([size doubleValue]) forProperty:TSWPFontSize];
 }
 
 - (id)scriptFontColor { return IWSColorFromModel([self iwsValueForProperty:TSWPFontColor]); }
-- (void)setScriptFontColor:(NSColor *)color { [self iwsSetValue:IWSModelColor(color) forProperty:TSWPFontColor]; }
+- (void)setScriptFontColor:(NSColor *)color
+{
+    if (![color isKindOfClass:[NSColor class]]) {
+        IWSFail(errAECoercionFail, @"The color of a style must be a color.");
+        return;
+    }
+    [self iwsSetValue:IWSModelColor(color) forProperty:TSWPFontColor];
+}
 
 @end
 
@@ -362,7 +383,8 @@ static void IWSRemoveStyle(id document, Class class, NSUInteger index)
     if (index >= [styles count]) return;
     id style = [styles objectAtIndex:index];
     NSArray *presets = [theme presetsOfKind:[class presetKind]];
-    if (![presets containsObject:style] || [presets count] < 2) {
+    // The inspector keeps the same few: None, the style of links.
+    if (![presets containsObject:style] || [presets count] < 2 || [[theme undeletableStyles] containsObject:style]) {
         IWSFail(errAEEventFailed, @"The style “%@” can’t be deleted.", [style name]);
         return;
     }

@@ -785,7 +785,9 @@ static id IWSMergedRanges(id tableModel)
 {
     enum { IWSFormatTypeInvalid = -999 };
     int type = [self p_formatTypeForScriptFormatValue:code];
-    if (type == IWSFormatTypeInvalid) { ZKOrig(void, code); return; }
+    // Sliders, checkboxes and the other controls are for Numbers alone.
+    // (iWork's setter says as much, after selecting the cells.)
+    if (type == IWSFormatTypeInvalid) { IWSFail(errAEEventFailed, @"The cells of this table can’t have that format."); return; }
     IWSFormatCells(self, ^id (id tableInfo, id selection) {
         if (type == IWSFormatTypeAutomatic) {
             return [[NSClassFromString(@"TSTCommandSetAutomaticFormat") alloc] initWithTableInfo:tableInfo selection:selection desiredAutomaticState:YES];

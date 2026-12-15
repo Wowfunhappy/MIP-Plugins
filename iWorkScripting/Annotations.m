@@ -123,7 +123,11 @@ static id IWSMakeComment(NSCreateCommand *command, id container)
 {
     // The text commented on is all of what `at` names.
     id location = [[command arguments] objectForKey:@"Location"];
-    if ([location isKindOfClass:[NSPositionalSpecifier class]]) location = [location objectSpecifier];
+    if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
+        // The beginning or end of some text, or before or after it, is a place and not text.
+        if ([(NSPositionalSpecifier *)location position] != NSPositionReplace) return IWSFail(errAEEventFailed, @"A comment needs some text to be about.");
+        location = [location objectSpecifier];
+    }
     id objects = [location isKindOfClass:[NSScriptObjectSpecifier class]] ? [location objectsByEvaluatingSpecifier] : container;
     if (objects && ![objects isKindOfClass:[NSArray class]]) objects = @[objects];
     if (![objects count] || !IWSIsText([objects firstObject])) return nil;
@@ -134,6 +138,13 @@ static id IWSMakeComment(NSCreateCommand *command, id container)
     id storage = [text storage], root = IWSDocumentRoot(storage);
     if (range.length == 0) return IWSFail(errAEEventFailed, @"A comment needs some text to be about.");
     if (![storage highlightsAllowed]) return IWSFail(errAEEventFailed, @"That text can’t have comments.");
+
+    // iWork joins a new highlight to the ones it touches, into one comment.
+    for (IWSComment *comment in [text scriptComments]) {
+        if (NSIntersectionRange(range, [storage rangeForHighlight:comment.highlight]).length && [[comment scriptText] length]) {
+            return IWSFail(errAEEventFailed, @"Some of that text has a comment already.");
+        }
+    }
 
     NSDictionary *properties = [command resolvedKeyDictionary];
     NSString *name = [properties objectForKey:@"scriptAuthor"];
@@ -205,15 +216,32 @@ static BOOL IWSDeleteComments(NSDeleteCommand *command)
     IWSEnqueue(IWSDocumentRoot(storage), command);
 }
 
+// Cocoa sends a command for several changes (accept every change of …) to
+// each in turn. The first to get it sees to them all, so that they are one
+// step for Undo.
+- (void)iwsApply:(BOOL)accept forCommand:(NSScriptCommand *)command
+{
+    static char IWSHandledKey;
+    if (objc_getAssociatedObject(command, &IWSHandledKey)) return;
+    objc_setAssociatedObject(command, &IWSHandledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    id changes = [command evaluatedReceivers];
+    if (![changes isKindOfClass:[NSArray class]]) changes = @[self];
+    IWSPerformGrouped([self iwsDocumentRoot], ^{
+        for (id change in changes) {
+            if ([change isKindOfClass:[IWSChange class]]) [change iwsApply:accept];
+        }
+    });
+}
+
 - (id)handleAcceptScriptCommand:(NSScriptCommand *)command
 {
-    [self iwsApply:YES];
+    [self iwsApply:YES forCommand:command];
     return nil;
 }
 
 - (id)handleRejectScriptCommand:(NSScriptCommand *)command
 {
-    [self iwsApply:NO];
+    [self iwsApply:NO forCommand:command];
     return nil;
 }
 
@@ -224,26 +252,46 @@ static BOOL IWSDeleteComments(NSDeleteCommand *command)
 
 @implementation IWSTextChanges
 
+// Text added and text removed are kept apart in the storage, and a stretch
+// can be both: added by one author, removed by another.
 - (NSArray *)scriptChanges
 {
     id storage = [self storage];
     NSRange whole = [self storageRange];
     NSMutableArray *changes = [NSMutableArray array];
     if (![storage hasTrackedChanges]) return changes;
-    NSUInteger location = whole.location;
-    while (location < NSMaxRange(whole)) {
-        NSRange range = NSMakeRange(location, 1);
-        id change = [storage changeAtCharIndex:location outRange:&range];
-        if (change && ![[changes valueForKey:@"change"] containsObject:change]) {
-            IWSChange *object = [[IWSChange alloc] init];
-            object.change = change;
-            object.text = self;
-            object.index = [changes count];
-            [changes addObject:object];
+    for (int kind = TSWPInsertionAttribute; kind <= TSWPDeletionAttribute; kind++) {
+        NSUInteger location = whole.location;
+        while (location < NSMaxRange(whole)) {
+            NSRange range = NSMakeRange(location, 1);
+            id change = [storage changeAtCharIndex:location attributeKind:kind effectiveRange:&range];
+            if (change && ![changes containsObject:change]) [changes addObject:change];
+            location = change ? MAX(NSMaxRange(range), location + 1) : location + 1;
         }
-        location = change ? MAX(NSMaxRange(range), location + 1) : location + 1;
     }
-    return changes;
+    [changes sortUsingComparator:^NSComparisonResult(id a, id b) {
+        NSUInteger first = [storage rangeForChange:a].location, second = [storage rangeForChange:b].location;
+        return first < second ? NSOrderedAscending : (first > second ? NSOrderedDescending : NSOrderedSame);
+    }];
+    NSMutableArray *objects = [NSMutableArray array];
+    for (id change in changes) {
+        IWSChange *object = [[IWSChange alloc] init];
+        object.change = change;
+        object.text = self;
+        object.index = [objects count];
+        [objects addObject:object];
+    }
+    return objects;
+}
+
+// Text that was removed stays in the storage, marked, until the change is
+// accepted; this is how a script reading runs tells it from the rest.
+- (BOOL)scriptDeleted
+{
+    id storage = [self storage];
+    NSUInteger location = [self storageRange].location;
+    if (location >= [storage length] || ![storage hasTrackedChanges]) return NO;
+    return [storage changeAtCharIndex:location attributeKind:TSWPDeletionAttribute effectiveRange:NULL] != nil;
 }
 
 @end

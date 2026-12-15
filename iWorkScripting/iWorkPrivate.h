@@ -68,6 +68,9 @@ enum {
 // The kind of TSWPStorage attribute that holds smart fields (links among them).
 enum { TSWPSmartFieldAttribute = 6 };
 
+// The kinds that hold tracked changes: text added, and text removed.
+enum { TSWPInsertionAttribute = 15, TSWPDeletionAttribute = 16 };
+
 // Tables address cells with these.
 typedef struct {
     unsigned short row;
@@ -241,6 +244,8 @@ typedef struct {
 // TSSTheme
 - (NSArray *)presetsOfKind:(NSString *)kind;
 - (NSUInteger)indexOfPreset:(id)preset;
+- (NSSet *)undeletableStyles;
+- (NSSet *)unmodifiableStyles;
 // TSSStyleUpdatePropertyMapCommand
 - (id)initWithContext:(id)context style:(id)style propertyMap:(id)map;
 - (void)setNotifyForStyleClients:(BOOL)notify;
@@ -278,6 +283,7 @@ typedef struct {
 - (id)firstHighlightForSelectionRange:(NSRange)range outRange:(NSRange *)outRange;
 - (NSRange)rangeForHighlight:(id)highlight;
 - (id)changeAtCharIndex:(NSUInteger)index outRange:(NSRange *)range;
+- (id)changeAtCharIndex:(NSUInteger)index attributeKind:(int)kind effectiveRange:(NSRange *)range;
 - (NSRange)rangeForChange:(id)change;
 - (NSUInteger)attachmentCount;
 - (id)attachmentAtAttachmentIndex:(NSUInteger)index outCharIndex:(NSUInteger *)charIndex;
@@ -371,6 +377,10 @@ typedef struct {
 - (id)infoGeometry;
 // TSDInfoGeometryCommand
 - (id)initWithInfo:(id)info newGeometry:(id)geometry context:(id)context;
+- (void)setSize:(CGSize)size;
+// TPPaginatedPageInfo
+- (CGRect)pageFrame;
+- (NSUInteger)pageIndex;
 // TSDColorFill
 + (id)colorWithColor:(id)color;
 - (id)color;
@@ -736,6 +746,21 @@ typedef struct {
 - (id)initWithSheet:(id)sheet context:(id)context;
 @end
 
+@interface NSObject (TSelection)
+// TSDInteractiveCanvasController, TSDEditorController
+- (id)editorController;
+- (NSArray *)currentEditors;
+- (void)setSelection:(id)selection onModel:(id)model withFlags:(NSUInteger)flags;
+// TSWPEditingController, TSDCanvasEditor and their selections
+- (id)selection;
+- (NSSet *)infos;
+- (void)setSelectionToInfos:(NSSet *)infos;
+// TMAScriptShapeInfoProxy, TMAScriptTableInfoProxy
+- (id)scriptObjectText;
+- (id)scriptSelection;
+- (void)setScriptSelection:(id)range;
+@end
+
 @interface NSObject (TPages)
 // TPDocumentRoot
 - (CGSize)pageSize;
@@ -745,6 +770,21 @@ typedef struct {
 - (id)bodyStorage;
 - (BOOL)isChangeTrackingEnabled;
 - (BOOL)hasTrackedChanges;
+- (id)paginatedPageController;
+- (BOOL)isChangeTrackingPaused;
+- (NSArray *)changeSessionHistory;
+- (id)floatingDrawables;
+// TPFloatingDrawables
+- (NSUInteger)pageIndexForDrawable:(id)drawable;
+- (NSSet *)allDrawables;
+// TPMacDocument
+- (NSArray *)scriptAllPages;
+// TPPaginatedPageController
+- (void)layoutThroughPageIndex:(NSUInteger)index;
+- (NSUInteger)sectionIndexForPageIndex:(NSUInteger)index forceLayout:(BOOL)force;
+- (CGPoint)pageOriginForPageIndex:(NSUInteger)index;
+// TSWPStorage, in Pages
+- (NSUInteger)sectionIndexForCharIndex:(NSUInteger)index;
 // TPCanvasEditor
 - (BOOL)canSetObjectPlacementType:(int)type forInfos:(NSArray *)infos;
 - (void)setObjectPlacementType:(int)type forInfos:(NSArray *)infos;
@@ -754,7 +794,14 @@ typedef struct {
 - (BOOL)canSetTextWrapMarginForInfos:(NSArray *)infos;
 - (void)setTextWrapMargin:(double)margin forInfos:(NSArray *)infos;
 - (double)textWrapMarginForInfos:(NSArray *)infos;
+- (id)sectionEditingController;
+// TPSectionEditingController
+- (void)createSectionOnPageIndex:(NSUInteger)index afterSection:(BOOL)after overrideInheritPrevious:(BOOL)override;
+// TSWPDrawableAttachment
+- (BOOL)isAnchored;
+- (BOOL)isPartitioned;
 // TPDocumentSettings
+- (BOOL)hasBody;
 - (BOOL)hasHeaders;
 - (BOOL)hasFooters;
 // TPSection
@@ -767,12 +814,22 @@ typedef struct {
 - (id)headerFooter:(int)type fragmentAtIndex:(int)index;
 // TPChangeDocumentPrinterOptionsCommand, TPChangeMarginCommand,
 // TPChangeHeaderFooterVisibilityCommand, TPChangeSectionPropertyCommand,
-// TPInsertSectionBreakCommand
+// TPInsertSectionBreakCommand, TPDeleteSectionCommand
 - (id)initWithContext:(id)context pageSize:(CGSize)size paperID:(id)paperID;
 - (id)initWithContext:(id)context margin:(int)margin value:(double)value coalesceable:(BOOL)coalesceable;
 - (id)initWithContext:(id)context type:(int)type visible:(BOOL)visible coalesceable:(BOOL)coalesceable;
 - (id)initWithDocumentRoot:(id)root sectionIndex:(NSUInteger)index sectionProperty:(NSString *)property sectionValue:(id)value;
 - (id)initWithStorage:(id)storage selection:(id)selection replaceParagraphBreak:(BOOL)replace;
+- (id)initWithDocumentRoot:(id)root sectionIndex:(NSUInteger)index;
+// TPPauseChangeTrackingCommand, TPMoveDrawablesFloatingCommand,
+// TPConvertBodyTextForPageLayoutCommand, TPDocumentHasBodyCommand,
+// TPMoveSectionCommand, TPMoveDrawablesPageIndexCommand
+- (id)initWithContext:(id)context paused:(BOOL)paused;
+- (id)initWithDocumentRoot:(id)root pageController:(id)controller drawables:(NSSet *)drawables changeSelection:(BOOL)select;
+- (id)initWithDocument:(id)root;
+- (id)initWithDocument:(id)root enable:(BOOL)enable;
+- (id)initWithDocumentRoot:(id)root moveSectionIndex:(NSUInteger)from toSectionIndex:(NSUInteger)to;
+- (id)initWithDocumentRoot:(id)root drawables:(NSSet *)drawables pageIndex:(NSUInteger)index subcommandProvider:(id)provider;
 // TPTrackChangesCommand, TPInsertFootnoteCommand
 - (id)initWithDocumentRoot:(id)root trackChanges:(BOOL)track;
 - (id)initWithStorage:(id)storage selection:(id)selection;

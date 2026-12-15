@@ -95,6 +95,23 @@
             </property>
         </class-extension>
 
+        <class-extension extends="group" description="How the group sits in the text of the document.">
+            <property name="placement" code="pDwP" type="placement kind" description="Whether the group stays on its page, moves with the text, or is inline in it.">
+                <cocoa key="scriptPlacement"/>
+            </property>
+            <property name="wrap" code="pFWp" type="wrap kind" description="How text wraps around the group. An inline group has no wrap.">
+                <cocoa key="scriptWrap"/>
+            </property>
+            <property name="extra space" code="pWES" type="real" description="The space kept between the group and text that wraps around it, in points.">
+                <cocoa key="scriptExtraSpace"/>
+            </property>
+            <property name="character offset" code="ofse" access="r" description="For a group that moves with the text or is inline: the position in the body text where it is anchored, counting from 1. Otherwise missing value.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCharacterOffset"/>
+            </property>
+        </class-extension>
+
         <class-extension extends="rich text" description="The footnotes and tracked changes in the text.">
             <element type="footnote">
                 <cocoa key="scriptFootnotes"/>
@@ -102,9 +119,18 @@
             <element type="change" access="r">
                 <cocoa key="scriptChanges"/>
             </element>
+            <property name="deleted" code="pDlt" type="boolean" access="r" description="Is the text a tracked deletion? Text removed while changes are tracked stays in the text, and in what a script reads, until the change is accepted. Attribute runs end where tracked changes do.">
+                <cocoa key="scriptDeleted"/>
+            </property>
         </class-extension>
 
         <class-extension extends="document" description="The pages of the document.">
+            <property name="selection" code="sele" type="any" description="What is selected in the document's window: a reference to the selected text; the place of the insertion point (as in &quot;make … at&quot;) if no text is selected; the range of selected table cells; a list of the selected items; or an empty list. Set it to any of those to select it.">
+                <cocoa key="scriptSelection"/>
+            </property>
+            <property name="document body" code="pDbo" type="boolean" description="Does the document have body text? A document without it is made of separate pages, which are made and deleted like other objects: make new page at end of pages of document 1. Turning it off deletes the body text; the items in it stay on their pages.">
+                <cocoa key="scriptHasBodyText"/>
+            </property>
             <property name="change tracking" code="pTCh" type="boolean" description="Are changes to the text of the document tracked?">
                 <cocoa key="scriptChangeTracking"/>
             </property>
@@ -132,15 +158,15 @@
             <property name="footer margin" code="pMgF" type="real" description="The distance of the footer from the bottom of the page, in points.">
                 <cocoa key="scriptFooterMargin"/>
             </property>
-            <property name="header showing" code="pHdS" type="boolean" description="Do the pages have a header?">
+            <property name="header showing" code="pHdS" type="boolean" description="Do the pages have a header? Turning it off removes the text of the headers.">
                 <cocoa key="scriptHeaderShowing"/>
             </property>
-            <property name="footer showing" code="pFtS" type="boolean" description="Do the pages have a footer?">
+            <property name="footer showing" code="pFtS" type="boolean" description="Do the pages have a footer? Turning it off removes the text of the footers.">
                 <cocoa key="scriptFooterShowing"/>
             </property>
         </class-extension>
 
-        <class-extension extends="section" description="The headers, footers and page numbers of the section. Make a new section at a place in the body text; it begins there.">
+        <class-extension extends="section" description="The headers, footers and page numbers of the section. Make a new section at a place in the body text; it begins there. Deleting a section deletes its text.">
             <property name="left header" code="pHdL" type="rich text" description="The left part of the header.">
                 <cocoa key="scriptLeftHeader"/>
             </property>
@@ -162,7 +188,7 @@
             <property name="different first page" code="pDFP" type="boolean" description="Are the header and footer left off the first page of the section?">
                 <cocoa key="scriptDifferentFirstPage"/>
             </property>
-            <property name="reuse headers and footers" code="pRHF" type="boolean" description="Does the section have the headers and footers of the section before it?">
+            <property name="reuse headers and footers" code="pRHF" type="boolean" description="Does the section have the headers and footers of the section before it? Its headers and footers are then those of that section, and changing them changes both.">
                 <cocoa key="scriptReuseHeadersAndFooters"/>
             </property>
             <property name="page number start" code="pPNS" description="The number of the first page of the section, or missing value if the numbers go on from the section before.">

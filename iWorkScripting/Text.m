@@ -67,6 +67,44 @@ id IWSTextRange(id parent, NSRange range)
     return IWSNewTextObject(parent, IWSCharactersKey, range, NSNotFound);
 }
 
+// A reference to a range that is given to a script has to say what its ends
+// are characters of, in full: AppleScript can't use one whose ends are
+// counted "in the container", the way it writes them itself. When such a
+// reference comes back Cocoa looks for the objects at its ends among the
+// characters of the text, and doesn't find them, as text objects are made
+// afresh each time. So ends that are spelt out are put back as they would be
+// if the script had written the range.
+@interface IWSTextRangeSpecifier : NSObject
+@end
+
+@implementation IWSTextRangeSpecifier
+
+// Two specifiers that say the same thing.
+static BOOL IWSSameSpecifier(NSScriptObjectSpecifier *one, NSScriptObjectSpecifier *other)
+{
+    if (!one || !other) return !one && !other;
+    return [[[one descriptor] description] isEqualToString:[[other descriptor] description]];
+}
+
+static void IWSCountInContainer(NSRangeSpecifier *range, NSScriptObjectSpecifier *end)
+{
+    if (![end isKindOfClass:[NSIndexSpecifier class]] || ![end containerSpecifier] || [end containerIsRangeContainerObject]) return;
+    if (![[end key] isEqualToString:[range key]] || !IWSSameSpecifier([end containerSpecifier], [range containerSpecifier])) return;
+    [end setContainerSpecifier:nil];
+    [end setContainerIsRangeContainerObject:YES];
+}
+
+- (id)objectsByEvaluatingWithContainers:(id)containers
+{
+    if ([self isKindOfClass:[NSRangeSpecifier class]]) {
+        IWSCountInContainer((NSRangeSpecifier *)self, [(NSRangeSpecifier *)self startSpecifier]);
+        IWSCountInContainer((NSRangeSpecifier *)self, [(NSRangeSpecifier *)self endSpecifier]);
+    }
+    return ZKOrig(id, containers);
+}
+
+@end
+
 // iWork counts a surrogate pair as one character.
 static NSUInteger IWSCountCharacters(id storage, NSRange range)
 {
@@ -101,9 +139,12 @@ static id IWSTextValue(id text, int property)
 {
     id storage = [text storage];
     NSUInteger length = [storage length];
-    if (length == 0) return [[storage paragraphStyleAtCharIndex:0 effectiveRange:NULL] boxedValueForProperty:property];
-    NSUInteger index = MIN([text storageRange].location, length - 1);
-    id value = [storage valueForProperty:property atCharIndex:index effectiveRange:NULL];
+    id value = nil;
+    if (length == 0) {
+        value = [[storage paragraphStyleAtCharIndex:0 effectiveRange:NULL] boxedValueForProperty:property];
+    } else {
+        value = [storage valueForProperty:property atCharIndex:MIN([text storageRange].location, length - 1) effectiveRange:NULL];
+    }
     return value == [NSNull null] ? nil : value;
 }
 
@@ -159,6 +200,8 @@ void IWSFormatText(id text, id map)
         return start;
     }
     NSIndexSpecifier *end = [[NSIndexSpecifier alloc] initWithContainerClassDescription:description containerSpecifier:nil key:IWSCharactersKey index:first + count - 1];
+    [start setContainerSpecifier:parentSpecifier];
+    [end setContainerSpecifier:parentSpecifier];
     return [[NSRangeSpecifier alloc] initWithContainerClassDescription:description containerSpecifier:parentSpecifier key:IWSCharactersKey startSpecifier:start endSpecifier:end];
 }
 
@@ -198,29 +241,49 @@ void IWSFormatText(id text, id map)
 
 #pragma mark Attribute runs
 
+// Where what an attribute of the storage has for the character at location
+// ends: the end of the object there, or the start of the next one.
+static NSUInteger IWSAttributeEnd(NSUInteger location, NSUInteger end, id (^attribute)(NSUInteger index, NSRange *range))
+{
+    NSRange range = NSMakeRange(location, end - location);
+    if (attribute(location, &range)) return MIN(end, MAX(NSMaxRange(range), location + 1));
+    for (NSUInteger index = location + 1; index < end; index++) {
+        if (attribute(index, NULL)) return index;
+    }
+    return end;
+}
+
 // A run ends where the character style changes (direct formatting is kept
 // as an unnamed variation of a character style, so this covers font, size,
-// color and the rest) or where a link begins or ends.
+// color and the rest), where the paragraph style does, since text gets its
+// formatting from there too, where a link begins or ends, and in Pages where
+// a tracked change does.
 - (NSArray *)attributeRuns
 {
     id storage = [self storage];
     NSRange whole = [self storageRange];
     NSMutableArray *runs = [NSMutableArray array];
     NSUInteger location = whole.location, end = NSMaxRange(whole);
+    BOOL tracked = [storage respondsToSelector:@selector(hasTrackedChanges)] && [storage hasTrackedChanges];
     while (location < end) {
-        NSRange styleRange = NSMakeRange(location, end - location), linkRange = styleRange;
+        NSRange styleRange = NSMakeRange(location, end - location), paragraphRange = styleRange;
         [storage characterStyleAtCharIndex:location effectiveRange:&styleRange];
-        NSUInteger runEnd = MIN(end, NSMaxRange(styleRange));
-        id link = [storage smartFieldAtCharIndex:location attributeKind:TSWPSmartFieldAttribute effectiveRange:&linkRange];
-        if (link) {
-            runEnd = MIN(runEnd, NSMaxRange(linkRange));
-        } else {
-            // Up to the next link, if there is one before the style changes.
-            for (NSUInteger i = location + 1; i < runEnd; i++) {
-                if ([storage smartFieldAtCharIndex:i attributeKind:TSWPSmartFieldAttribute effectiveRange:NULL]) {
-                    runEnd = i;
-                    break;
-                }
+        id paragraphStyle = [storage paragraphStyleAtCharIndex:location effectiveRange:&paragraphRange];
+        // Paragraphs one after another in the very same style can share a run.
+        while (NSMaxRange(paragraphRange) < MIN(end, NSMaxRange(styleRange))) {
+            NSRange next = NSMakeRange(NSMaxRange(paragraphRange), 1);
+            if ([storage paragraphStyleAtCharIndex:next.location effectiveRange:&next] != paragraphStyle || next.length == 0) break;
+            paragraphRange.length = NSMaxRange(next) - paragraphRange.location;
+        }
+        NSUInteger runEnd = MIN(end, MIN(NSMaxRange(styleRange), NSMaxRange(paragraphRange)));
+        runEnd = IWSAttributeEnd(location, runEnd, ^id(NSUInteger index, NSRange *range) {
+            return [storage smartFieldAtCharIndex:index attributeKind:TSWPSmartFieldAttribute effectiveRange:range];
+        });
+        if (tracked) {
+            for (int kind = TSWPInsertionAttribute; kind <= TSWPDeletionAttribute; kind++) {
+                runEnd = IWSAttributeEnd(location, runEnd, ^id(NSUInteger index, NSRange *range) {
+                    return [storage changeAtCharIndex:index attributeKind:kind effectiveRange:range];
+                });
             }
         }
         if (runEnd <= location) runEnd = location + 1;
@@ -248,8 +311,9 @@ void IWSFormatText(id text, id map)
     NSRange range = [self storageRange];
     NSURL *url = nil;
     if ([link isKindOfClass:[NSString class]] && [link length]) {
+        // A whole URL, scheme and all ("http://…", "mailto:…").
         url = [NSURL URLWithString:link];
-        if (!url) {
+        if (![[url scheme] length]) {
             IWSFail(errAECoercionFail, @"“%@” is not a URL.", link);
             return;
         }
@@ -271,6 +335,7 @@ void IWSFormatText(id text, id map)
 + (void)load
 {
     IWSAddMethods("IWSTextStorage", "TMAScriptTextStorage");
+    IWSAddMethods("IWSTextRangeSpecifier", "NSScriptObjectSpecifier");
     IWSCopyMethods("IWSTextFormatting", "TMAScriptTextStorage");
     IWSAddMethods("IWSTextSubstorage", "TMAScriptTextSubstorage");
 }
@@ -306,9 +371,20 @@ void IWSFormatText(id text, id map)
     - (double)script##Name { return [[self iwsValueForProperty:Property] doubleValue]; } \
     - (void)setScript##Name:(double)value { [self iwsSetValue:@(value) forProperty:Property]; }
 
+// A color that may be missing value. NO, and the command fails, for
+// anything else.
+static BOOL IWSIsColorOrNone(id value)
+{
+    if (!value || value == [NSNull null] || [value isKindOfClass:[NSColor class]]) return YES;
+    IWSFail(errAECoercionFail, @"A color is a list of three numbers from 0 to 65535, or missing value.");
+    return NO;
+}
+
 #define IWS_COLOR(Name, Property) \
     - (id)script##Name { return IWSColorFromModel([self iwsValueForProperty:Property]); } \
-    - (void)setScript##Name:(id)color { [self iwsSetValue:([color isKindOfClass:[NSColor class]] ? IWSModelColor(color) : nil) forProperty:Property]; }
+    - (void)setScript##Name:(id)color { \
+        if (IWSIsColorOrNone(color)) [self iwsSetValue:([color isKindOfClass:[NSColor class]] ? IWSModelColor(color) : nil) forProperty:Property]; \
+    }
 
 // An enumeration: pairs of model value and four-character code, the first
 // pair being the default.
@@ -399,6 +475,7 @@ IWS_BOOLEAN(PreventWidowsAndOrphans, TSWPWidowControl)
 
 - (void)setScriptParagraphBackgroundColor:(id)color
 {
+    if (!IWSIsColorOrNone(color)) return;
     id fill = [color isKindOfClass:[NSColor class]] ? [NSClassFromString(@"TSDColorFill") colorWithColor:IWSModelColor(color)] : nil;
     [self iwsSetValue:fill forProperty:TSWPParagraphFill];
 }

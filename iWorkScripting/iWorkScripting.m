@@ -76,7 +76,11 @@ id IWSDocumentRootForScriptObject(id object)
     if ([object isKindOfClass:[NSArray class]]) object = [object count] ? [object objectAtIndex:0] : nil;
     if ([object isKindOfClass:[NSDocument class]]) return [object documentRoot];
     if ([object isKindOfClass:NSClassFromString(@"TMAScriptTextStorage")]) return IWSDocumentRoot([object storage]);
-    if ([object isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return IWSDocumentRoot([object info]);
+    if ([object isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) {
+        // A page of a Pages document isn't an object of the document itself.
+        id info = [object info];
+        return [info respondsToSelector:@selector(context)] ? IWSDocumentRoot(info) : IWSDocumentRootForScriptObject([object container]);
+    }
     if ([object respondsToSelector:@selector(iwsDocumentRoot)]) return [object iwsDocumentRoot];
     return nil;
 }

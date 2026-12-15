@@ -75,6 +75,40 @@ static void IWSShowHeaderFooter(id document, int type, BOOL visible)
 - (BOOL)scriptFooterShowing { return [[[self documentRoot] settings] hasFooters]; }
 - (void)setScriptFooterShowing:(BOOL)flag { IWSShowHeaderFooter(self, IWSFooter, flag); }
 
+// The Document Body checkbox of the Document inspector. Without body text a
+// document is one of separate pages (each a section, to Pages). Turning the
+// body off does what the checkbox does, short of asking first: the items
+// anchored in the text are left floating where they are, the text is
+// deleted, and the pages there were stay as empty pages.
+- (void)setScriptHasBodyText:(BOOL)flag
+{
+    id root = [self documentRoot];
+    if ([[root settings] hasBody] == flag) return;
+    if (!flag) [[root paginatedPageController] layoutThroughPageIndex:NSIntegerMax];
+    IWSPerformGrouped(root, ^{
+        if (!flag) {
+            if ([root isChangeTrackingEnabled] && ![root isChangeTrackingPaused]) {
+                IWSEnqueue(root, [[NSClassFromString(@"TPPauseChangeTrackingCommand") alloc] initWithContext:[root context] paused:YES]);
+            }
+            id storage = [root bodyStorage];
+            NSMutableSet *anchored = [NSMutableSet set];
+            for (NSUInteger index = 0; index < [storage attachmentCount]; index++) {
+                id attachment = [storage attachmentAtAttachmentIndex:index outCharIndex:NULL];
+                if (![attachment isKindOfClass:NSClassFromString(@"TSWPDrawableAttachment")]) continue;
+                if ([attachment isAnchored] && ![attachment isPartitioned]) [anchored addObject:[attachment drawable]];
+            }
+            if ([anchored count]) {
+                IWSEnqueue(root, [[NSClassFromString(@"TPMoveDrawablesFloatingCommand") alloc] initWithDocumentRoot:root pageController:[root paginatedPageController] drawables:anchored changeSelection:NO]);
+            }
+            IWSEnqueue(root, [[NSClassFromString(@"TPConvertBodyTextForPageLayoutCommand") alloc] initWithDocument:root]);
+            if ([[root changeSessionHistory] count]) {
+                IWSEnqueue(root, [[NSClassFromString(@"TPTrackChangesCommand") alloc] initWithDocumentRoot:root trackChanges:NO]);
+            }
+        }
+        IWSEnqueue(root, [[NSClassFromString(@"TPDocumentHasBodyCommand") alloc] initWithDocument:root enable:flag]);
+    });
+}
+
 @end
 
 #pragma mark - Items in the text
@@ -139,6 +173,12 @@ static id IWSPagesCanvasEditor(id proxy)
     id info = [self info], editor = IWSPagesCanvasEditor(self);
     NSArray *infos = @[info];
     if (placement == [self scriptPlacement]) return;
+    // Move with Text, for a table, is inline: text doesn't wrap around a
+    // table that isn't fixed to its page.
+    if (placement == IWSPlacementMoving && [info isKindOfClass:NSClassFromString(@"TSTTableInfo")]) {
+        IWSFail(errAEEventFailed, @"A table is fixed or inline.");
+        return;
+    }
     if (!editor || ![editor canSetObjectPlacementType:(placement != IWSPlacementFixed) forInfos:infos]) {
         IWSFail(errAEEventFailed, @"The placement of this item can’t be changed.");
         return;
@@ -205,6 +245,57 @@ static id IWSPagesCanvasEditor(id proxy)
 
 @end
 
+// iWork reads and sets the size of an item through the Arrange inspector's
+// idea of the selected item, which an inline item is no part of: its width
+// and height read as 0, and setting them does nothing. Here they are read
+// from the model and set with the command that resizes any item.
+@interface IWSPagesInlineItem : NSObject
+@end
+
+@implementation IWSPagesInlineItem
+
+static void IWSResizeInlineItem(id proxy, CGSize size)
+{
+    id info = [proxy info];
+    if (size.width < 1 || size.height < 1) {
+        IWSFail(errAECoercionFail, @"The width and height of an item are 1 point or more.");
+        return;
+    }
+    id geometry = [[info geometry] mutableCopy];
+    [geometry setSize:size];
+    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:info newGeometry:geometry context:[info context]]);
+}
+
+- (long long)scriptWidth
+{
+    id info = [self info];
+    if (![info isInlineWithText]) return ZKOrig(long long);
+    return llround([(NSObject *)[info geometry] size].width);
+}
+
+- (long long)scriptHeight
+{
+    id info = [self info];
+    if (![info isInlineWithText]) return ZKOrig(long long);
+    return llround([(NSObject *)[info geometry] size].height);
+}
+
+- (void)setScriptWidth:(long long)width
+{
+    id info = [self info];
+    if (![info isInlineWithText]) ZKOrig(void, width);
+    else IWSResizeInlineItem(self, CGSizeMake(width, [(NSObject *)[info geometry] size].height));
+}
+
+- (void)setScriptHeight:(long long)height
+{
+    id info = [self info];
+    if (![info isInlineWithText]) ZKOrig(void, height);
+    else IWSResizeInlineItem(self, CGSizeMake([(NSObject *)[info geometry] size].width, height));
+}
+
+@end
+
 #pragma mark - Sections
 
 @interface IWSPagesSection : NSObject
@@ -217,11 +308,33 @@ static id IWSPagesCanvasEditor(id proxy)
     return IWSDocumentRoot(self);
 }
 
+// A section that reuses the headers and footers of the one before it still
+// has storages of its own, which Pages neither shows nor edits: what its
+// pages have are those of the nearest section before it that doesn't.
+static NSUInteger IWSSectionIndex(id section)
+{
+    return [[IWSDocumentRoot(section) sections] indexOfObjectIdenticalTo:section];
+}
+
+static BOOL IWSSectionReuses(id section)
+{
+    NSUInteger index = IWSSectionIndex(section);
+    return index != NSNotFound && index > 0 && [section inheritPreviousHeaderFooter];
+}
+
+static id IWSHeaderFooterSection(id section)
+{
+    NSArray *sections = [IWSDocumentRoot(section) sections];
+    NSUInteger index = IWSSectionIndex(section);
+    while (index != NSNotFound && index > 0 && [[sections objectAtIndex:index] inheritPreviousHeaderFooter]) index--;
+    return index == NSNotFound ? section : [sections objectAtIndex:index];
+}
+
 // The text of one of the six parts, as a rich text object addressed as a
 // property of the section.
 static id IWSHeaderFooterText(id section, int type, int fragment, NSString *key)
 {
-    id storage = [[section pageMasterForType:IWSPageMasterOdd] headerFooter:type fragmentAtIndex:fragment];
+    id storage = [[IWSHeaderFooterSection(section) pageMasterForType:IWSPageMasterOdd] headerFooter:type fragmentAtIndex:fragment];
     if (!storage) return nil;
     return [[NSClassFromString(@"TMAScriptTextStorage") alloc] initWithStorage:storage container:section key:key rangeProvider:^NSRange {
         return NSMakeRange(0, [storage length]);
@@ -236,9 +349,10 @@ static void IWSSetHeaderFooterText(id section, int type, int fragment, id value)
         IWSFail(errAECoercionFail, @"A header or footer can only be set to text.");
         return;
     }
+    id owner = IWSHeaderFooterSection(section);
     IWSPerformGrouped(IWSDocumentRoot(section), ^{
         for (int master = IWSPageMasterFirst; master <= IWSPageMasterOdd; master++) {
-            id storage = [[section pageMasterForType:master] headerFooter:type fragmentAtIndex:fragment];
+            id storage = [[owner pageMasterForType:master] headerFooter:type fragmentAtIndex:fragment];
             if (storage) IWSReplaceText(storage, NSMakeRange(0, [storage length]), string);
         }
     });
@@ -266,8 +380,15 @@ static void IWSSetSectionProperty(id section, NSString *property, id value)
 - (BOOL)scriptDifferentFirstPage { return [self pageMasterFirstPageHidesHeaderFooter]; }
 - (void)setScriptDifferentFirstPage:(BOOL)flag { IWSSetSectionProperty(self, @"TPSectionPropertyFirstPageHidesHeaderFooter", @(flag)); }
 
-- (BOOL)scriptReuseHeadersAndFooters { return [self inheritPreviousHeaderFooter]; }
-- (void)setScriptReuseHeadersAndFooters:(BOOL)flag { IWSSetSectionProperty(self, @"TPSectionPropertyInheritPreviousHeaderFooter", @(flag)); }
+- (BOOL)scriptReuseHeadersAndFooters { return IWSSectionReuses(self); }
+- (void)setScriptReuseHeadersAndFooters:(BOOL)flag
+{
+    if (flag && IWSSectionIndex(self) == 0) {
+        IWSFail(errAEEventFailed, @"The first section has no section before it.");
+        return;
+    }
+    IWSSetSectionProperty(self, @"TPSectionPropertyInheritPreviousHeaderFooter", @(flag));
+}
 
 // The page numbers of a section either go on from the section before
 // (kind 0) or start again at a number (kind 1).
@@ -323,19 +444,165 @@ static id IWSMakeField(NSCreateCommand *command, id subject, NSString *class)
     });
 }
 
+// A section break put in the middle of a paragraph splits it. Between two
+// paragraphs it takes the place of the paragraph break (as it does when
+// Pages itself adds a section), so that the new section begins with the
+// paragraph that follows and not with an empty one.
 static id IWSMakeSection(NSCreateCommand *command, id subject)
 {
     return IWSMakeInText(command, subject, ^id(id text, id storage, NSUInteger location) {
         id root = IWSDocumentRoot(storage);
         if (storage != [root bodyStorage]) return IWSFail(errAEEventFailed, @"A section begins in the body text of a document.");
+        NSString *string = [storage string];
+        BOOL replaces = NO;
+        if (location < [string length] && [string characterAtIndex:location] == '\n') {
+            location++;
+            replaces = YES;
+        } else if (location > 0 && [string characterAtIndex:location - 1] == '\n') {
+            replaces = YES;
+        }
         NSUInteger count = [[root sections] count];
         id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:NSMakeRange(location, 0)];
-        IWSEnqueue(root, [[NSClassFromString(@"TPInsertSectionBreakCommand") alloc] initWithStorage:storage selection:selection replaceParagraphBreak:NO]);
-        if ([[root sections] count] == count) return IWSFail(errAEEventFailed, @"A section can’t begin there.");
+        IWSEnqueue(root, [[NSClassFromString(@"TPInsertSectionBreakCommand") alloc] initWithStorage:storage selection:selection replaceParagraphBreak:replaces]);
+        NSArray *sections = [root sections];
+        if ([sections count] == count) return IWSFail(errAEEventFailed, @"A section can’t begin there.");
         // The break ends the section it is put in; the new one comes after.
-        id section = [storage sectionAtCharIndex:MIN(location + 1, [storage length] - 1) effectiveRange:NULL];
-        return [section objectSpecifier];
+        NSUInteger index = [storage sectionIndexForCharIndex:(replaces ? location - 1 : location)] + 1;
+        return index < [sections count] ? [[sections objectAtIndex:index] objectSpecifier] : nil;
     });
+}
+
+// Deleting a section deletes its text and what is anchored in it, as
+// deleting it in the page thumbnails does. The only section of a document
+// is left empty.
+static BOOL IWSDeleteSections(NSDeleteCommand *command)
+{
+    if (![[[command keySpecifier] key] isEqualToString:@"scriptAllSections"]) return NO;
+    id document = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    if (![document isKindOfClass:[NSDocument class]]) return NO;
+    id sections = [[command keySpecifier] objectsByEvaluatingWithContainers:document];
+    if (!sections) return NO;
+    if (![sections isKindOfClass:[NSArray class]]) sections = @[sections];
+    id root = [document documentRoot];
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+    for (id section in sections) {
+        NSUInteger index = [[root sections] indexOfObjectIdenticalTo:section];
+        if (index != NSNotFound) [indexes addIndex:index];
+    }
+    [indexes enumerateIndexesWithOptions:NSEnumerationReverse usingBlock:^(NSUInteger index, BOOL *stop) {
+        IWSEnqueue(root, [[NSClassFromString(@"TPDeleteSectionCommand") alloc] initWithDocumentRoot:root sectionIndex:index]);
+    }];
+    return YES;
+}
+
+#pragma mark - Pages
+
+// In a document without body text pages are made and deleted. iWork's make
+// puts the new page after the one the window shows; with "at" it goes where
+// the script says. (Each page is a section, and the section editor of the
+// canvas makes one before or after the section of a page.)
+static id IWSMakePage(NSCreateCommand *command, id container)
+{
+    NSPositionalSpecifier *location = [[command arguments] objectForKey:@"Location"];
+    if (![location isKindOfClass:[NSPositionalSpecifier class]]) return nil;
+    BOOL isPage = [container isKindOfClass:NSClassFromString(@"TPPageScriptInfoProxy")];
+    id document = isPage ? [container container] : container;
+    while (document && ![document isKindOfClass:[NSDocument class]]) {
+        document = [document respondsToSelector:@selector(container)] ? [document container] : nil;
+    }
+    if (!document) return nil;
+    id root = [document documentRoot];
+    if ([[root settings] hasBody]) {
+        return IWSFail(errAEEventFailed, @"The pages of a document with body text come from its text. Pages are made in a document whose document body is false.");
+    }
+    NSArray *pages = [document scriptAllPages];
+    if (![pages count]) return nil;
+    NSInsertionPosition position = [location position];
+    BOOL after = position == NSPositionAfter || position == NSPositionEnd;
+    NSUInteger index = after ? [pages count] - 1 : 0;
+    // "before page 2", "after page 2"; "beginning of pages" and "end of pages" name them all.
+    id named = [[location objectSpecifier] objectsByEvaluatingSpecifier];
+    if ((position == NSPositionBefore || position == NSPositionAfter) && [named isKindOfClass:NSClassFromString(@"TPPageScriptInfoProxy")]) {
+        index = MIN([[named info] pageIndex], [pages count] - 1);
+    }
+    id page = [pages objectAtIndex:index];
+    id editor = [[document interactiveCanvasControllerForInfoProxy:page] canvasEditor];
+    if (![editor respondsToSelector:@selector(sectionEditingController)]) return IWSFail(errAEEventFailed, @"A page can’t be made there.");
+    // The section editor makes a page after another. A page before the
+    // first is made after it, and the first then moved behind it.
+    NSUInteger made = after ? index + 1 : index;
+    NSUInteger where = made ? made : 1;
+    id floating = [root floatingDrawables];
+    NSArray *items = [[floating allDrawables] allObjects];
+    NSMutableArray *places = [NSMutableArray array];
+    for (id item in items) [places addObject:@([floating pageIndexForDrawable:item])];
+    [[editor sectionEditingController] createSectionOnPageIndex:where - 1 afterSection:YES overrideInheritPrevious:NO];
+    // The items of the pages after the new one go a page further, which
+    // Pages sees to itself, except for those of the page straight after a
+    // new page that is the last but one.
+    for (NSUInteger page = [pages count]; page-- > where; ) {
+        NSMutableSet *left = [NSMutableSet set];
+        for (NSUInteger i = 0; i < [items count]; i++) {
+            id item = [items objectAtIndex:i];
+            if ([[places objectAtIndex:i] unsignedIntegerValue] == page && [floating pageIndexForDrawable:item] == page) [left addObject:item];
+        }
+        if ([left count]) IWSEnqueue(root, [[NSClassFromString(@"TPMoveDrawablesPageIndexCommand") alloc] initWithDocumentRoot:root drawables:left pageIndex:page + 1 subcommandProvider:nil]);
+    }
+    if (made == 0) IWSEnqueue(root, [[NSClassFromString(@"TPMoveSectionCommand") alloc] initWithDocumentRoot:root moveSectionIndex:0 toSectionIndex:1]);
+    pages = [document scriptAllPages];
+    return made < [pages count] ? [[pages objectAtIndex:made] objectSpecifier] : nil;
+}
+
+static BOOL IWSDeletePages(NSDeleteCommand *command)
+{
+    if (![[[command keySpecifier] key] isEqualToString:@"scriptAllPages"]) return NO;
+    id container = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    id pages = [[command keySpecifier] objectsByEvaluatingWithContainers:container];
+    if (!pages) return NO;
+    if (![pages isKindOfClass:[NSArray class]]) pages = @[pages];
+    id root = IWSDocumentRootForScriptObject(container);
+    if (![root respondsToSelector:@selector(paginatedPageController)]) return NO;
+    if ([[root settings] hasBody]) {
+        IWSFail(errAEEventFailed, @"The pages of a document with body text come from its text. Delete the text, or the section.");
+        return YES;
+    }
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+    for (id page in pages) [indexes addIndex:[[page info] pageIndex]];
+    [indexes enumerateIndexesWithOptions:NSEnumerationReverse usingBlock:^(NSUInteger index, BOOL *stop) {
+        NSUInteger section = [[root paginatedPageController] sectionIndexForPageIndex:index forceLayout:YES];
+        IWSEnqueue(root, [[NSClassFromString(@"TPDeleteSectionCommand") alloc] initWithDocumentRoot:root sectionIndex:section]);
+    }];
+    // So that the pages can be counted at once.
+    [[root paginatedPageController] layoutThroughPageIndex:NSIntegerMax];
+    return YES;
+}
+
+// Several items of a page deleted at once (delete every shape of page 1).
+// The items of a page that are anchored in the text aren't counted among
+// its items from the moment the text changes until it is laid out again, as
+// when the first of them goes; iWork then looks for the others at places in
+// a list that has got shorter. Each is looked up afresh here.
+static BOOL IWSDeletePageItems(NSDeleteCommand *command)
+{
+    id page = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    if (![page isKindOfClass:NSClassFromString(@"TPPageScriptInfoProxy")] || [page isLocked]) return NO;
+    NSString *key = [[command keySpecifier] key];
+    id items = [[command keySpecifier] objectsByEvaluatingWithContainers:page];
+    if (![items isKindOfClass:[NSArray class]] || [items count] < 2) return NO;
+    for (id item in items) {
+        if (![item isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return NO;
+    }
+    id root = IWSDocumentRootForScriptObject(page);
+    for (id info in [[items valueForKey:@"info"] reverseObjectEnumerator]) {
+        [[root paginatedPageController] layoutThroughPageIndex:NSIntegerMax];
+        NSArray *now = [page valueForKey:key];
+        for (NSUInteger index = 0; index < [now count]; index++) {
+            if ([[now objectAtIndex:index] info] != info) continue;
+            [page removeValueAtIndex:index fromPropertyWithKey:key];
+            break;
+        }
+    }
+    return YES;
 }
 
 @interface IWSPages : NSObject
@@ -350,11 +617,14 @@ static id IWSMakeSection(NSCreateCommand *command, id subject)
     IWSCopyMethods("IWSPagesSection", "TPSection");
     IWSAddMethods("IWSPagesDocumentItems", "TPMacDocument");
     IWSCopyMethods("IWSPagesItem", "TMAScriptInfoProxy");
+    IWSAddMethods("IWSPagesInlineItem", "TMAScriptInfoProxy");
     IWSRegisterCreator('cPBk', ^id(NSCreateCommand *command, id container) { return IWSMakeCharacter(command, container, 0x0005); });
     IWSRegisterCreator('cCBk', ^id(NSCreateCommand *command, id container) { return IWSMakeCharacter(command, container, 0x000C); });
     IWSRegisterCreator('cPgN', ^id(NSCreateCommand *command, id container) { return IWSMakeField(command, container, @"TSWPPageNumberAttachment"); });
     IWSRegisterCreator('cPgC', ^id(NSCreateCommand *command, id container) { return IWSMakeField(command, container, @"TSWPPageCountAttachment"); });
     IWSRegisterCreator('cSec', ^id(NSCreateCommand *command, id container) { return IWSMakeSection(command, container); });
+    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteSections(command) || IWSDeletePages(command) || IWSDeletePageItems(command); });
+    IWSRegisterCreator('cPag', ^id(NSCreateCommand *command, id container) { return IWSMakePage(command, container); });
 }
 
 @end

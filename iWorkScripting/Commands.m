@@ -142,7 +142,13 @@ static BOOL IWSIsLayoutKey(NSString *key)
         if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
             [location setInsertionClassDescription:[self createClassDescription]];
             [location evaluate];
-            container = [location insertionContainer] ?: [[location objectSpecifier] objectsByEvaluatingSpecifier];
+            container = [location insertionContainer];
+            if (!container) {
+                // Not a container of such things: no error yet, that is for the creator to say.
+                [self setScriptErrorNumber:noErr];
+                [self setScriptErrorString:nil];
+                container = [[location objectSpecifier] objectsByEvaluatingSpecifier];
+            }
         } else if ([location isKindOfClass:[NSScriptObjectSpecifier class]]) {
             container = [location objectsByEvaluatingSpecifier];
         } else {
