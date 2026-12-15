@@ -1,0 +1,1126 @@
+//
+//  Drawables.m
+//  The look and arrangement of the objects on a page, slide or sheet.
+//
+//  Adds to shapes, text items, images, lines and movies their fill, stroke
+//  and shadow; to shapes their kind (rectangle, star, …); to lines their
+//  arrowheads; to shapes and text items the layout of the text inside them.
+//  Makes "make new line" work, and the standard "duplicate" and "move" apply
+//  to items: "move" changes the stacking order, "make new group" groups items
+//  and moving the items of a group out of it ungroups them.
+//
+//  Fill, stroke and shadow are values of an item's style. They are changed
+//  the way the Format inspector changes them, with the command that the
+//  item's model object (a TSDShapeInfo or TSDMediaInfo) makes for a style
+//  property. Nothing here selects the item, except where it is said.
+//
+
+#import "iWorkScripting.h"
+
+#pragma mark Helpers
+
+static id IWSNilForNull(id value)
+{
+    return value == [NSNull null] ? nil : value;
+}
+
+static id IWSItemStyle(id proxy)
+{
+    id <TSDStyledInfo> info = [proxy info];
+    return [(id)info respondsToSelector:@selector(style)] ? [info style] : nil;
+}
+
+// The fill, stroke or shadow of an item, or nil if it has none.
+static id IWSStyleObject(id proxy, int property)
+{
+    return IWSNilForNull([(id <TSSStyle>)IWSItemStyle(proxy) valueForProperty:property]);
+}
+
+static void IWSSetStyleValue(id proxy, id value, int property)
+{
+    id info = [proxy info];
+    IWSEnqueue(IWSDocumentRoot(info), [info commandForSettingBoxedValue:value ?: [NSNull null] forProperty:property]);
+}
+
+static id IWSOpaqueModelColor(NSColor *color)
+{
+    return IWSModelColor([color colorWithAlphaComponent:1.0]);
+}
+
+static BOOL IWSIsColor(id value)
+{
+    return [value isKindOfClass:[NSColor class]];
+}
+
+static BOOL IWSNumberInRange(id value, double minimum, double maximum)
+{
+    return [value isKindOfClass:[NSNumber class]] && [value doubleValue] >= minimum && [value doubleValue] <= maximum;
+}
+
+// The scripting object for a model object, with the most specific specifier
+// ("shape 2 of slide 1" rather than "iWork item 5 of slide 1").
+static id IWSProxyForInfo(id container, id info)
+{
+    for (NSString *key in @[@"scriptAllShapes", @"scriptAllTextItems", @"scriptAllLines", @"scriptAllImages", @"scriptAllGroups", @"scriptAllMovies", @"scriptAllAudioClips", @"scriptAllCharts", @"scriptAllTables", @"scriptAllItems"]) {
+        for (id proxy in [container valueForKey:key]) {
+            if ([proxy info] == info) return proxy;
+        }
+    }
+    return nil;
+}
+
+// Two scripting objects for the same slide, sheet, page or group.
+static BOOL IWSSameContainer(id one, id other)
+{
+    if (one == other) return YES;
+    return [one respondsToSelector:@selector(info)] && [other respondsToSelector:@selector(info)] && [one info] == [other info];
+}
+
+// The items named by a parameter of a command: a specifier, a list of
+// specifiers, or objects already evaluated.
+static void IWSCollectItems(id parameter, NSMutableArray *items)
+{
+    // "with data", of any type, arrives as it was sent.
+    if ([parameter isKindOfClass:[NSAppleEventDescriptor class]]) {
+        NSAppleEventDescriptor *descriptor = parameter;
+        if ([descriptor descriptorType] == typeAEList) {
+            for (NSInteger index = 1; index <= [descriptor numberOfItems]; index++) IWSCollectItems([descriptor descriptorAtIndex:index], items);
+            return;
+        }
+        parameter = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:descriptor];
+    }
+    if ([parameter isKindOfClass:[NSScriptObjectSpecifier class]]) parameter = [parameter objectsByEvaluatingSpecifier];
+    if ([parameter isKindOfClass:[NSArray class]]) {
+        for (id element in parameter) IWSCollectItems(element, items);
+    } else if ([parameter isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) {
+        if (![items containsObject:parameter]) [items addObject:parameter];
+    }
+}
+
+// The items that a move or duplicate command is about. The standard commands
+// split the reference to them in two: the receivers are their container, and
+// a key specifier names them in it.
+static NSArray *IWSItemsOfStandardCommand(id command)
+{
+    NSMutableArray *items = [NSMutableArray array];
+    id containers = [command evaluatedReceivers];
+    NSScriptObjectSpecifier *key = [command keySpecifier];
+    if (containers && key) IWSCollectItems([key objectsByEvaluatingWithContainers:containers], items);
+    return items;
+}
+
+// The canvas editor that edits the container of an item, after making the
+// item the selection: an editor works on what its window shows (in Keynote,
+// the current slide), and iWork's own scripting of position, size and delete
+// selects the item for the same reason.
+static id IWSCanvasEditorBySelecting(id proxy)
+{
+    [proxy becomeSelected];
+    return [[[proxy container] interactiveCanvasControllerForInfoProxy:proxy] canvasEditor];
+}
+
+#pragma mark - Fill, stroke and shadow
+
+enum {
+    IWSStrokeNone = 'noST', IWSStrokeSolid = 'sold', IWSStrokeShortDash = 'dshs', IWSStrokeMediumDash = 'dshm',
+    IWSStrokeLongDash = 'dshl', IWSStrokeRoundDash = 'IWrd', IWSStrokeCalligraphy = 'IWsC', IWSStrokeChalk = 'IWsK',
+    IWSStrokeDryBrush = 'IWsD', IWSStrokeFeatheredBrush = 'IWsF', IWSStrokePen = 'IWsP', IWSStrokePictureFrame = 'IWsI',
+};
+
+// The brush strokes ("smart strokes") are named in the model.
+static NSDictionary *IWSBrushStrokeNames(void)
+{
+    return @{@(IWSStrokeCalligraphy): @"Calligraphy", @(IWSStrokeChalk): @"Chalk2", @(IWSStrokeDryBrush): @"Dry Brush",
+             @(IWSStrokeFeatheredBrush): @"Feathered Brush", @(IWSStrokePen): @"Pen"};
+}
+
+static id IWSStrokePatternForType(FourCharCode type)
+{
+    Class pattern = NSClassFromString(@"TSDStrokePattern");
+    switch (type) {
+        case IWSStrokeNone: return [pattern emptyPattern];
+        case IWSStrokeSolid: return [pattern solidPattern];
+        case IWSStrokeShortDash: return [pattern shortDashPattern];
+        case IWSStrokeMediumDash: return [pattern mediumDashPattern];
+        case IWSStrokeLongDash: return [pattern longDashPattern];
+        case IWSStrokeRoundDash: return [pattern roundDashPattern];
+    }
+    return nil;
+}
+
+// A stroke drawn with a pattern (not a brush stroke or a picture frame).
+static BOOL IWSIsPlainStroke(id stroke)
+{
+    return [stroke isMemberOfClass:NSClassFromString(@"TSDStroke")] || [stroke isMemberOfClass:NSClassFromString(@"TSDMutableStroke")];
+}
+
+static BOOL IWSHasStroke(id stroke)
+{
+    return stroke && ![stroke isNullStroke];
+}
+
+static FourCharCode IWSStrokeType(id stroke)
+{
+    if (!IWSHasStroke(stroke)) return IWSStrokeNone;
+    if ([stroke isFrame]) return IWSStrokePictureFrame;
+    if ([stroke respondsToSelector:@selector(strokeName)]) {
+        NSNumber *type = [[IWSBrushStrokeNames() allKeysForObject:[stroke strokeName]] lastObject];
+        return type ? [type unsignedIntValue] : IWSStrokeSolid;
+    }
+    id pattern = [stroke pattern];
+    for (NSNumber *type in @[@(IWSStrokeSolid), @(IWSStrokeShortDash), @(IWSStrokeMediumDash), @(IWSStrokeLongDash), @(IWSStrokeRoundDash)]) {
+        if ([pattern isEqual:IWSStrokePatternForType([type unsignedIntValue])]) return [type unsignedIntValue];
+    }
+    // A dash pattern of another document or app: name it after the nearest of ours.
+    if ([pattern isRoundDash]) return IWSStrokeRoundDash;
+    if ([(id <TSDStrokePattern>)pattern count] == 0) return IWSStrokeSolid;
+    double dash = [(id <TSDStrokePattern>)pattern pattern][0];
+    return dash < 1.5 ? IWSStrokeShortDash : dash < 4 ? IWSStrokeMediumDash : IWSStrokeLongDash;
+}
+
+// A copy of an item's stroke to change, or a new 1 pt black line if it has
+// none (or has a picture frame, which has neither colour nor pattern).
+static id IWSMutableStroke(id proxy, BOOL visible)
+{
+    id stroke = IWSStyleObject(proxy, TSDStroke);
+    if (!stroke || [stroke isFrame]) {
+        stroke = [NSClassFromString(@"TSDStroke") strokeWithColor:IWSModelColor([NSColor blackColor]) width:1];
+    }
+    stroke = [stroke mutableCopy];
+    if (visible && [stroke isNullStroke]) [stroke setPattern:IWSStrokePatternForType(IWSStrokeSolid)];
+    return stroke;
+}
+
+static id <TSDShadow> IWSMutableShadow(id proxy)
+{
+    id shadow = IWSStyleObject(proxy, TSDShadow) ?: [NSClassFromString(@"TSDShadow") defaultDisabledShadow];
+    return [shadow mutableCopy];
+}
+
+@interface IWSStyledItem : NSObject
+@end
+
+@implementation IWSStyledItem
+
+- (id)scriptStrokeType
+{
+    return @(IWSStrokeType(IWSStyleObject(self, TSDStroke)));
+}
+
+- (void)setScriptStrokeType:(id)value
+{
+    FourCharCode type = [value unsignedIntValue];
+    id current = IWSStyleObject(self, TSDStroke);
+    id stroke = nil;
+    NSString *brush = IWSBrushStrokeNames()[@(type)];
+    if (brush) {
+        id color = IWSHasStroke(current) && ![current isFrame] ? [current color] : IWSModelColor([NSColor blackColor]);
+        CGFloat width = IWSHasStroke(current) && ![current isFrame] ? [current width] : 1;
+        // The calligraphy stroke is a class of its own, the others are brush strokes with a name.
+        Class strokeClass = [NSClassFromString(@"TSDSmartStroke") classForName:brush];
+        if ([strokeClass isSubclassOfClass:NSClassFromString(@"TSDBrushStroke")]) stroke = [strokeClass strokeWithName:brush color:color width:width];
+        else stroke = [strokeClass strokeWithColor:color width:width];
+    } else if (IWSStrokePatternForType(type)) {
+        if (IWSIsPlainStroke(current)) {
+            stroke = [current mutableCopy];
+        } else {
+            // Take the colour and width of a brush stroke along.
+            stroke = [IWSMutableStroke(self, NO) copy];
+            stroke = [[NSClassFromString(@"TSDStroke") strokeWithColor:[stroke color] width:[stroke width]] mutableCopy];
+        }
+        [stroke setPattern:IWSStrokePatternForType(type)];
+    } else {
+        IWSFail(errAEEventFailed, @"A picture frame can only be chosen in the Format inspector.");
+        return;
+    }
+    if (!stroke) { IWSFail(errAEEventFailed, @"The stroke couldn't be made."); return; }
+    IWSSetStyleValue(self, stroke, TSDStroke);
+}
+
+- (id)scriptStrokeColor
+{
+    id stroke = IWSStyleObject(self, TSDStroke);
+    return IWSHasStroke(stroke) && ![stroke isFrame] ? IWSColorFromModel([stroke color]) : nil;
+}
+
+- (void)setScriptStrokeColor:(id)color
+{
+    if (!IWSIsColor(color)) { IWSFail(errAECoercionFail, @"Stroke color must be a color."); return; }
+    id stroke = IWSMutableStroke(self, YES);
+    [stroke setColor:IWSOpaqueModelColor(color)];
+    IWSSetStyleValue(self, stroke, TSDStroke);
+}
+
+- (double)scriptStrokeWidth
+{
+    id stroke = IWSStyleObject(self, TSDStroke);
+    return IWSHasStroke(stroke) ? [stroke width] : 0;
+}
+
+- (void)setScriptStrokeWidth:(id)width
+{
+    if (!IWSNumberInRange(width, 0, 1000)) { IWSFail(errAEEventFailed, @"Stroke width must be a number of points between 0 and 1000."); return; }
+    if ([IWSStyleObject(self, TSDStroke) isFrame]) { IWSFail(errAEEventFailed, @"A picture frame has no stroke width."); return; }
+    id stroke = IWSMutableStroke(self, [width doubleValue] > 0);
+    // A stroke of no width is no stroke.
+    if ([width doubleValue] > 0) [stroke setWidth:[width doubleValue]];
+    else [stroke setPattern:IWSStrokePatternForType(IWSStrokeNone)];
+    IWSSetStyleValue(self, stroke, TSDStroke);
+}
+
+- (BOOL)scriptShadow
+{
+    return [IWSStyleObject(self, TSDShadow) isEnabled];
+}
+
+- (void)setScriptShadow:(BOOL)flag
+{
+    id shadow = IWSMutableShadow(self);
+    [shadow setEnabled:flag];
+    IWSSetStyleValue(self, shadow, TSDShadow);
+}
+
+- (double)scriptShadowAngle { return [(id)IWSMutableShadow(self) angle]; }
+- (double)scriptShadowOffset { return [(id)IWSMutableShadow(self) offset]; }
+- (double)scriptShadowBlur { return [(id)IWSMutableShadow(self) radius]; }
+- (double)scriptShadowOpacity { return round([IWSMutableShadow(self) opacity] * 100); }
+- (NSColor *)scriptShadowColor { return [IWSColorFromModel([(id)IWSMutableShadow(self) TSUColor]) colorWithAlphaComponent:1.0]; }
+
+- (void)iws_setShadowValue:(id)value from:(double)minimum to:(double)maximum name:(NSString *)name with:(void (^)(id shadow, double number))change
+{
+    if (!IWSNumberInRange(value, minimum, maximum)) {
+        IWSFail(errAEEventFailed, @"%@ must be a number between %g and %g.", name, minimum, maximum);
+        return;
+    }
+    id shadow = IWSMutableShadow(self);
+    change(shadow, [value doubleValue]);
+    IWSSetStyleValue(self, shadow, TSDShadow);
+}
+
+- (void)setScriptShadowAngle:(id)value
+{
+    [self iws_setShadowValue:value from:0 to:360 name:@"Shadow angle" with:^(id shadow, double number) { [shadow setAngle:number]; }];
+}
+
+- (void)setScriptShadowOffset:(id)value
+{
+    [self iws_setShadowValue:value from:0 to:1000 name:@"Shadow offset" with:^(id shadow, double number) { [shadow setOffset:number]; }];
+}
+
+- (void)setScriptShadowBlur:(id)value
+{
+    [self iws_setShadowValue:value from:0 to:1000 name:@"Shadow blur" with:^(id shadow, double number) { [shadow setRadius:number]; }];
+}
+
+- (void)setScriptShadowOpacity:(id)value
+{
+    [self iws_setShadowValue:value from:0 to:100 name:@"Shadow opacity" with:^(id shadow, double number) { [(id <TSDShadow>)shadow setOpacity:number / 100]; }];
+}
+
+- (void)setScriptShadowColor:(id)color
+{
+    if (!IWSIsColor(color)) { IWSFail(errAECoercionFail, @"Shadow color must be a color."); return; }
+    id <TSDShadow> shadow = IWSMutableShadow(self);
+    // The shadow's colour carries its opacity too.
+    CGFloat opacity = [shadow opacity];
+    [(id)shadow setTSUColor:IWSOpaqueModelColor(color)];
+    [shadow setOpacity:opacity];
+    IWSSetStyleValue(self, shadow, TSDShadow);
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSStyledItem", "TMAScriptStyledInfoProxy");
+}
+
+@end
+
+#pragma mark - Shapes and text items
+
+enum {
+    IWSShapeRectangle = 'rect', IWSShapeRoundedRectangle = 'rrct', IWSShapeOval = 'oval', IWSShapeDiamond = 'dmnd',
+    IWSShapeTriangle = 'trng', IWSShapeRightTriangle = 'rtrg', IWSShapeArrow = 'arow', IWSShapeDoubleArrow = 'darw',
+    IWSShapeStar = 'star', IWSShapePolygon = 'poly', IWSShapeQuote = 'qwot', IWSShapeCallout = 'IWco', IWSShapeCustom = 'IWcu',
+};
+
+// What TSDPathSource calls the kinds of shape of the Shape menu.
+static int IWSPathSourceTypeForShapeType(FourCharCode type)
+{
+    switch (type) {
+        case IWSShapeRectangle: return 3;
+        case IWSShapeRoundedRectangle: return 4;
+        case IWSShapeOval: return 5;
+        case IWSShapeTriangle: return 6;
+        case IWSShapeRightTriangle: return 7;
+        case IWSShapeArrow: return 8;
+        case IWSShapeDoubleArrow: return 9;
+        case IWSShapeDiamond: return 10;
+        case IWSShapeQuote: return 11;
+        case IWSShapeCallout: return 12;
+        case IWSShapePolygon: return 13;
+        case IWSShapeStar: return 14;
+    }
+    return -1;
+}
+
+// A path source of that kind and size. The model makes them 100 points
+// square and scales them, and so does this.
+static id IWSPathSource(FourCharCode type, CGSize size)
+{
+    int sourceType = IWSPathSourceTypeForShapeType(type);
+    if (sourceType < 0) return nil;
+    id source = [NSClassFromString(@"TSDPathSource") pathSourceForShapeType:sourceType naturalSize:CGSizeMake(100, 100)];
+    [source setNaturalSize:size];
+    return source;
+}
+
+static BOOL IWSPathsMatch(id path, id other, CGFloat tolerance)
+{
+    NSInteger count = [path elementCount];
+    if (count != [other elementCount]) return NO;
+    for (NSInteger index = 0; index < count; index++) {
+        NSPoint points[3] = {}, otherPoints[3] = {};
+        if ([path elementAtIndex:index associatedPoints:points] != [other elementAtIndex:index associatedPoints:otherPoints]) return NO;
+        for (int point = 0; point < 3; point++) {
+            if (fabs(points[point].x - otherPoints[point].x) > tolerance || fabs(points[point].y - otherPoints[point].y) > tolerance) return NO;
+        }
+    }
+    return YES;
+}
+
+// Rectangles, ovals, triangles and diamonds are plain paths in the model,
+// which does not record what they were made as: compare the outlines.
+static FourCharCode IWSShapeTypeOfPath(id source)
+{
+    if ([source isRectangular]) return IWSShapeRectangle;
+    CGSize size = [source naturalSize];
+    id path = [source bezierPathWithoutFlips];
+    CGFloat tolerance = MAX(MAX(size.width, size.height) / 1000, 0.01);
+    for (NSNumber *type in @[@(IWSShapeOval), @(IWSShapeTriangle), @(IWSShapeRightTriangle), @(IWSShapeDiamond)]) {
+        if (IWSPathsMatch(path, [IWSPathSource([type unsignedIntValue], size) bezierPathWithoutFlips], tolerance)) return [type unsignedIntValue];
+    }
+    return IWSShapeCustom;
+}
+
+static FourCharCode IWSShapeType(id source)
+{
+    if ([source isKindOfClass:NSClassFromString(@"TSDScalarPathSource")]) {
+        return [(id <TSDPathSource>)source type] == 0 ? IWSShapeRoundedRectangle : [(id <TSDPathSource>)source type] == 1 ? IWSShapePolygon : IWSShapeCustom;
+    }
+    if ([source isKindOfClass:NSClassFromString(@"TSDPointPathSource")]) {
+        switch ([(id <TSDPathSource>)source type]) {
+            case 0: case 1: return IWSShapeArrow;
+            case 10: return IWSShapeDoubleArrow;
+            case 100: return IWSShapeStar;
+        }
+        return IWSShapeCustom;
+    }
+    if ([source isKindOfClass:NSClassFromString(@"TSDCalloutPathSource")]) return [source isOval] ? IWSShapeQuote : IWSShapeCallout;
+    if ([source isMemberOfClass:NSClassFromString(@"TSDBezierPathSource")]) return IWSShapeTypeOfPath(source);
+    return IWSShapeCustom;
+}
+
+static void IWSSetPathSource(id proxy, id source)
+{
+    id info = [proxy info];
+    id command = [[NSClassFromString(@"TSDDrawablePathSourceCommand") alloc] initWithInfo:info newPathSource:source];
+    IWSEnqueue(IWSDocumentRoot(info), command);
+}
+
+enum { IWSAlignTop = 'avtp', IWSAlignCenter = 'actr', IWSAlignBottom = 'avbt' };
+
+@interface IWSShapeItem : NSObject
+@end
+
+@implementation IWSShapeItem
+
+#pragma mark Fill
+
+- (id)scriptFillColor
+{
+    id fill = IWSStyleObject(self, TSDFill);
+    return [fill isKindOfClass:NSClassFromString(@"TSDColorFill")] ? IWSColorFromModel([fill color]) : nil;
+}
+
+- (void)setScriptFillColor:(id)color
+{
+    if (!IWSNilForNull(color)) { IWSSetStyleValue(self, nil, TSDFill); return; }
+    if (!IWSIsColor(color)) { IWSFail(errAECoercionFail, @"Fill color must be a color or missing value."); return; }
+    IWSSetStyleValue(self, [NSClassFromString(@"TSDColorFill") colorWithColor:IWSOpaqueModelColor(color)], TSDFill);
+}
+
+- (id)iws_gradient
+{
+    id fill = IWSStyleObject(self, TSDFill);
+    return [fill isKindOfClass:NSClassFromString(@"TSDGradient")] ? fill : nil;
+}
+
+// The item's gradient to change. A fill that isn't a gradient becomes one
+// that runs from top to bottom, from and to the colour it had (or white);
+// a gradient of the advanced kind, with free end points, becomes a linear
+// one at the same angle, the only kind that has an angle to set.
+- (id)iws_mutableGradient
+{
+    id gradient = [self iws_gradient];
+    Class angleGradient = NSClassFromString(@"TSDAngleGradient");
+    if ([gradient isKindOfClass:angleGradient]) return [gradient mutableCopy];
+    if (gradient) {
+        return [[angleGradient alloc] initWithGradientStops:[gradient gradientStops] type:[gradient gradientType] opacity:[(id <TSDGradient>)gradient opacity] angle:[gradient gradientAngleInDegrees] * M_PI / 180];
+    }
+    id color = IWSModelColor([self scriptFillColor] ?: [NSColor whiteColor]);
+    return [[angleGradient alloc] initWithStartColor:color endColor:color type:0 angle:M_PI_2];
+}
+
+- (id)scriptGradientStartColor { return [IWSColorFromModel([[self iws_gradient] firstColor]) colorWithAlphaComponent:1.0]; }
+- (id)scriptGradientEndColor { return [IWSColorFromModel([[self iws_gradient] lastColor]) colorWithAlphaComponent:1.0]; }
+
+- (id)scriptGradientAngle
+{
+    id gradient = [self iws_gradient];
+    if (!gradient) return nil;
+    double degrees = fmod([gradient gradientAngleInDegrees], 360);
+    return @(round((degrees < 0 ? degrees + 360 : degrees) * 100) / 100);
+}
+
+- (void)setScriptGradientStartColor:(id)color
+{
+    if (!IWSIsColor(color)) { IWSFail(errAECoercionFail, @"Start color must be a color."); return; }
+    id gradient = [self iws_mutableGradient];
+    [gradient setFirstColor:IWSOpaqueModelColor(color)];
+    IWSSetStyleValue(self, gradient, TSDFill);
+}
+
+- (void)setScriptGradientEndColor:(id)color
+{
+    if (!IWSIsColor(color)) { IWSFail(errAECoercionFail, @"End color must be a color."); return; }
+    id gradient = [self iws_mutableGradient];
+    [gradient setLastColor:IWSOpaqueModelColor(color)];
+    IWSSetStyleValue(self, gradient, TSDFill);
+}
+
+- (void)setScriptGradientAngle:(id)angle
+{
+    if (!IWSNumberInRange(angle, 0, 360)) { IWSFail(errAEEventFailed, @"Color angle must be a number of degrees between 0 and 360."); return; }
+    id gradient = [self iws_mutableGradient];
+    [gradient setGradientAngle:[angle doubleValue] * M_PI / 180];
+    IWSSetStyleValue(self, gradient, TSDFill);
+}
+
+#pragma mark Kind of shape
+
+- (id)scriptShapeType
+{
+    return @(IWSShapeType([[self info] pathSource]));
+}
+
+- (void)setScriptShapeType:(id)value
+{
+    id current = [[self info] pathSource];
+    FourCharCode type = [value unsignedIntValue];
+    if (type == IWSShapeType(current)) return;
+    id source = IWSPathSource(type, [current naturalSize]);
+    if (!source) { IWSFail(errAEEventFailed, @"A shape can't be made custom; choose one of the other shape types."); return; }
+    [source setHasHorizontalFlip:[current hasHorizontalFlip]];
+    [source setHasVerticalFlip:[current hasVerticalFlip]];
+    IWSSetPathSource(self, source);
+}
+
+- (id)scriptCornerRadius
+{
+    id source = [[self info] pathSource];
+    FourCharCode type = IWSShapeType(source);
+    if (type == IWSShapeRoundedRectangle) return @([source scalar]);
+    if (type == IWSShapeCallout) return @([source cornerRadius]);
+    return nil;
+}
+
+- (void)setScriptCornerRadius:(id)radius
+{
+    id source = [[[self info] pathSource] copy];
+    FourCharCode type = IWSShapeType(source);
+    if (type != IWSShapeRoundedRectangle && type != IWSShapeCallout) { IWSFail(errAEEventFailed, @"Only a rounded rectangle or a callout has a corner radius."); return; }
+    CGFloat maximum = type == IWSShapeCallout ? [source maxCornerRadius] : [source maxScalar];
+    if (!IWSNumberInRange(radius, 0, maximum)) { IWSFail(errAEEventFailed, @"The corner radius of this shape must be a number between 0 and %g.", maximum); return; }
+    if (type == IWSShapeCallout) [source setCornerRadius:[radius doubleValue]];
+    else [source setScalar:[radius doubleValue]];
+    IWSSetPathSource(self, source);
+}
+
+// The points of a star are the x of its path source's point, the sides of a
+// polygon its scalar.
+- (id)scriptPointCount
+{
+    id source = [[self info] pathSource];
+    FourCharCode type = IWSShapeType(source);
+    if (type == IWSShapeStar) return @((NSInteger)round([source point].x));
+    if (type == IWSShapePolygon) return @((NSInteger)round([source scalar]));
+    return nil;
+}
+
+- (void)setScriptPointCount:(id)count
+{
+    id source = [[[self info] pathSource] copy];
+    FourCharCode type = IWSShapeType(source);
+    if (type != IWSShapeStar && type != IWSShapePolygon) { IWSFail(errAEEventFailed, @"Only a star or a polygon has a point count."); return; }
+    // The limits of the shapes' own handles.
+    if (!IWSNumberInRange(count, 3, type == IWSShapeStar ? 20 : 11)) {
+        IWSFail(errAEEventFailed, type == IWSShapeStar ? @"A star has between 3 and 20 points." : @"A polygon has between 3 and 11 sides.");
+        return;
+    }
+    if (type == IWSShapeStar) [source setPoint:CGPointMake(round([count doubleValue]), [source point].y)];
+    else [source setScalar:round([count doubleValue])];
+    IWSSetPathSource(self, source);
+}
+
+#pragma mark Text layout
+
+- (id)scriptTextVerticalAlignment
+{
+    switch ([IWSItemStyle(self) intValueForProperty:TSWPVerticalAlignment]) {
+        case 0: return @(IWSAlignTop);
+        case 2: return @(IWSAlignBottom);
+    }
+    return @(IWSAlignCenter);
+}
+
+- (void)setScriptTextVerticalAlignment:(id)value
+{
+    FourCharCode alignment = [value unsignedIntValue];
+    IWSSetStyleValue(self, @(alignment == IWSAlignTop ? 0 : alignment == IWSAlignBottom ? 2 : 1), TSWPVerticalAlignment);
+}
+
+- (double)scriptTextInset
+{
+    return [IWSStyleObject(self, TSWPPadding) topInset];
+}
+
+- (void)setScriptTextInset:(id)inset
+{
+    if (!IWSNumberInRange(inset, 0, 1000)) { IWSFail(errAEEventFailed, @"Text inset must be a number of points between 0 and 1000."); return; }
+    CGFloat points = [inset doubleValue];
+    IWSSetStyleValue(self, [NSClassFromString(@"TSWPPadding") paddingWithTopInset:points leftInset:points bottomInset:points rightInset:points], TSWPPadding);
+}
+
+- (NSInteger)scriptTextColumnCount
+{
+    id columns = IWSStyleObject(self, TSWPColumns);
+    return columns ? [columns columnCount] : 1;
+}
+
+- (void)setScriptTextColumnCount:(id)count
+{
+    if (!IWSNumberInRange(count, 1, 10)) { IWSFail(errAEEventFailed, @"Column count must be a number between 1 and 10."); return; }
+    id columns = [IWSStyleObject(self, TSWPColumns) copy] ?: [NSClassFromString(@"TSWPColumns") new];
+    [columns setColumnCount:[count integerValue]];
+    IWSSetStyleValue(self, columns, TSWPColumns);
+}
+
+- (BOOL)scriptShrinkTextToFit
+{
+    return [IWSItemStyle(self) intValueForProperty:TSWPShrinkTextToFit] != 0;
+}
+
+- (void)setScriptShrinkTextToFit:(BOOL)flag
+{
+    IWSSetStyleValue(self, @(flag), TSWPShrinkTextToFit);
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSShapeItem", "TMAScriptShapeInfoProxy");
+}
+
+@end
+
+#pragma mark - Lines
+
+// The model's identifiers of line ends, by their scripting codes (those of
+// iWork '09, which had the same eleven).
+static NSDictionary *IWSLineEndIdentifiers(void)
+{
+    return @{@((FourCharCode)'noLE'): @"none", @((FourCharCode)'arsm'): @"simple arrow", @((FourCharCode)'arfl'): @"filled arrow", @((FourCharCode)'arop'): @"open arrow",
+             @((FourCharCode)'arin'): @"inverted arrow", @((FourCharCode)'flcr'): @"filled circle", @((FourCharCode)'opcr'): @"open circle", @((FourCharCode)'flsq'): @"filled square",
+             @((FourCharCode)'opsq'): @"open square", @((FourCharCode)'fldm'): @"filled diamond", @((FourCharCode)'lnLE'): @"line"};
+}
+
+@interface IWSLineItem : NSObject
+@end
+
+@implementation IWSLineItem
+
+- (id)iws_typeOfLineEnd:(id)lineEnd
+{
+    return [[IWSLineEndIdentifiers() allKeysForObject:[lineEnd identifier] ?: @"none"] lastObject] ?: @((FourCharCode)'noLE');
+}
+
+- (void)iws_setLineEndType:(id)type head:(BOOL)head
+{
+    NSString *identifier = IWSLineEndIdentifiers()[type];
+    if (!identifier) { IWSFail(errAECoercionFail, @"That is not an endpoint type."); return; }
+    id info = [self info];
+    id lineEnd = [NSClassFromString(@"TSDLineEnd") lineEndWithIdentifier:identifier];
+    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDShapeSetLineEndCommand") alloc] initWithShape:info lineEnd:lineEnd isHeadLineEnd:head]);
+}
+
+- (id)scriptHeadEndpointType { return [self iws_typeOfLineEnd:[[self info] headLineEnd]]; }
+- (id)scriptTailEndpointType { return [self iws_typeOfLineEnd:[[self info] tailLineEnd]]; }
+- (void)setScriptHeadEndpointType:(id)type { [self iws_setLineEndType:type head:YES]; }
+- (void)setScriptTailEndpointType:(id)type { [self iws_setLineEndType:type head:NO]; }
+
++ (void)load
+{
+    IWSAddMethods("IWSLineItem", "TMAScriptLineInfoProxy");
+}
+
+@end
+
+#pragma mark - Images
+
+@interface IWSImageItem : NSObject
+@end
+
+@implementation IWSImageItem
+
+// The key of the dictionary's "file" property, which iWork left without a
+// getter. An image's data is inside the document, so the file given is a
+// copy of it in the app's temporary folder, under the name of the file the
+// image came from; it is written the first time it is asked for.
+- (id)sourceURL
+{
+    static NSMutableDictionary *copies;
+    if (!copies) copies = [NSMutableDictionary dictionary];
+    id data = [[self info] imageData];
+    if (!data) return nil;
+    NSString *key = [NSString stringWithFormat:@"%p-%p", [data context], data];
+    NSURL *url = copies[key];
+    if (url && [url checkResourceIsReachableAndReturnError:NULL]) return url;
+    NSString *folder = [NSString stringWithFormat:@"%@iWork Scripting %d/%@", NSTemporaryDirectory(), getpid(), key];
+    [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:[data filename] ?: @"Image"]];
+    if (![data writeToURL:url error:NULL]) return nil;
+    copies[key] = url;
+    return url;
+}
+
+- (id)scriptNaturalSize
+{
+    CGSize size = [[self info] naturalSize];
+    return @[@(size.width), @(size.height)];
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSImageItem", "TMAScriptImageInfoProxy");
+}
+
+@end
+
+#pragma mark - Every item
+
+@interface IWSItem : NSObject
+@end
+
+@implementation IWSItem
+
+- (BOOL)scriptAspectRatioLocked
+{
+    return [[self info] aspectRatioLocked];
+}
+
+- (void)setScriptAspectRatioLocked:(BOOL)flag
+{
+    id info = [self info];
+    // Groups and charts answer for themselves and keep no setting.
+    SEL getter = @selector(aspectRatioLocked);
+    if ([info methodForSelector:getter] != [NSClassFromString(@"TSDDrawableInfo") instanceMethodForSelector:getter]) {
+        if (flag != [info aspectRatioLocked]) IWSFail(errAEEventFailed, @"The proportions of this kind of item can't be changed.");
+        return;
+    }
+    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDDrawableAspectRatioLockedCommand") alloc] initWithDrawableInfo:info aspectRatioLocked:flag]);
+}
+
+// The model keeps one flip, left to right, and the rotation: the Flip
+// Vertically of the Arrange menu flips horizontally and turns the item
+// upside down. So there is one property, and "rotation" is the other half.
+- (BOOL)scriptFlippedHorizontally
+{
+    return [[[self info] geometry] horizontalFlip];
+}
+
+- (void)setScriptFlippedHorizontally:(BOOL)flag
+{
+    if (flag == [self scriptFlippedHorizontally]) return;
+    id info = [self info];
+    // TSDFlipOrientation: 0 flips left to right.
+    id command = [info commandToFlipWithOrientation:0];
+    if (!command) { IWSFail(errAEEventFailed, @"This item can't be flipped."); return; }
+    IWSEnqueue(IWSDocumentRoot(info), command);
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSItem", "TMAScriptInfoProxy");
+}
+
+@end
+
+#pragma mark - Stacking order and groups
+
+// Answers a move or duplicate command with references to the items where
+// they now are. The standard dictionary declares no result for those
+// commands, so Cocoa would drop a returned value; this writes the reply.
+static void IWSReplyWithInfos(id container, NSArray *infos)
+{
+    NSAppleEventDescriptor *list = [NSAppleEventDescriptor listDescriptor];
+    for (id info in infos) {
+        NSAppleEventDescriptor *descriptor = [[IWSProxyForInfo(container, info) objectSpecifier] descriptor];
+        if (descriptor) [list insertDescriptor:descriptor atIndex:0];
+    }
+    NSAppleEventDescriptor *reply = [[NSAppleEventManager sharedAppleEventManager] currentReplyAppleEvent];
+    if ([list numberOfItems]) [reply setParamDescriptor:[list numberOfItems] == 1 ? [list descriptorAtIndex:1] : list forKeyword:keyDirectObject];
+}
+
+static NSArray *IWSSortedInfos(NSArray *infos, NSArray *siblings)
+{
+    return [infos sortedArrayUsingComparator:^NSComparisonResult(id one, id other) {
+        return [@([siblings indexOfObject:one]) compare:@([siblings indexOfObject:other])];
+    }];
+}
+
+// The children of an item's container are in drawing order, the rearmost
+// first, and so are the elements a script sees. Moves model objects (of one
+// container) so that the first of them ends up at that index among the
+// others. Slides, sheets and pages each have a command of their own for it.
+static BOOL IWSMoveInfos(id container, NSArray *infos, NSUInteger (^destination)(NSArray *others, NSArray *siblings, NSArray *moving))
+{
+    id parent = [infos[0] parentInfo];
+    NSArray *siblings = [parent childInfos];
+    for (id info in infos) {
+        if ([info parentInfo] != parent || ![siblings containsObject:info]) {
+            IWSFail(errAEEventFailed, @"The items must be in the same slide, sheet, page or group.");
+            return NO;
+        }
+    }
+    NSArray *moving = IWSSortedInfos(infos, siblings);
+    NSMutableArray *others = [siblings mutableCopy];
+    [others removeObjectsInArray:moving];
+    NSUInteger index = MIN(destination(others, siblings, moving), [others count]);
+    NSIndexSet *indexes = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(index, [moving count])];
+    [others insertObjects:moving atIndexes:indexes];
+    if ([others isEqualToArray:siblings]) return YES;
+
+    id command = nil;
+    if ([parent isKindOfClass:NSClassFromString(@"TSDGroupInfo")]) {
+        command = [[NSClassFromString(@"TSDContainerReorderChildrenCommand") alloc] initWithContainer:parent movingChildren:moving toIndexes:indexes coalesceable:NO objectContext:[parent context]];
+    } else if (IWSIsKeynote()) {
+        command = [[NSClassFromString(@"KNCommandSlideMoveDrawableZOrder") alloc] initWithSlideNode:[parent slideNode] infos:moving indexes:indexes coalesceable:NO];
+    } else if (IWSIsNumbers()) {
+        command = [[NSClassFromString(@"TNCommandSheetMoveDrawableZOrder") alloc] initWithSheet:parent drawableInfos:moving indexes:indexes coalesceable:NO];
+    } else {
+        // Pages orders the objects of the whole document; the arranger of
+        // its canvas editor turns indexes among siblings into that.
+        id editor = IWSCanvasEditorBySelecting(IWSProxyForInfo(container, moving[0]));
+        command = [[editor arrangeInspectorDelegate] commandToSetZOrderOfInfos:moving toIndexes:indexes coalesceable:NO];
+    }
+    if (!command) { IWSFail(errAEEventFailed, @"The items can't be rearranged."); return NO; }
+    IWSEnqueue(IWSDocumentRoot(parent), command);
+    return YES;
+}
+
+// Grouping takes the items out of their container and puts a group in, and
+// ungrouping the reverse, with commands that the canvas editor of the
+// container provides.
+static id IWSGroupItems(id container, NSArray *items)
+{
+    if ([container isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")]) return IWSFail(errAEEventFailed, @"A group can't be made inside a group; group the group.");
+    if ([items count] < 2) return IWSFail(errAEEventFailed, @"A group is made of two or more iWork items: make new group with data {item, item}.");
+    id parent = [[items[0] info] parentInfo];
+    id editor = IWSCanvasEditorBySelecting(items[0]);
+    NSMutableArray *infos = [NSMutableArray array];
+    for (id item in items) {
+        if (!IWSSameContainer([item container], container)) return IWSFail(errAEEventFailed, @"The items of the new group must be items of the slide, sheet or page it is made at.");
+        if ([item isLocked]) return IWSFail(errAEEventFailed, @"A locked iWork item can't be put in a group.");
+        if (![editor canGroupDrawable:[item info]]) return IWSFail(errAEEventFailed, @"One of the items can't be part of a group.");
+        [infos addObject:[item info]];
+    }
+    id command = [[NSClassFromString(@"TSDGroupDrawablesCommand") alloc] initWithDrawables:IWSSortedInfos(infos, [parent childInfos]) subcommandProvider:editor objectContext:[parent context]];
+    [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
+    IWSEnqueue(IWSDocumentRoot(parent), command);
+    return IWSProxyForInfo(container, [command group]);
+}
+
+static void IWSUngroup(id groupProxy)
+{
+    id group = [groupProxy info];
+    id editor = IWSCanvasEditorBySelecting(groupProxy);
+    [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
+    IWSEnqueue(IWSDocumentRoot(group), [[NSClassFromString(@"TSDUngroupGroupCommand") alloc] initWithGroup:group subcommandProvider:editor objectContext:[group context]]);
+}
+
+// "move" for items: "move shape 1 of slide 1 to end of slide 1" (the front),
+// "move image 1 of slide 1 to before shape 2 of slide 1". Moving every item
+// of a group to the slide, sheet or page the group is on ungroups it.
+// Foundation's NSMoveCommand would remove the item and insert it again,
+// which these containers don't do.
+@interface IWSItemMoveCommand : NSObject
+@end
+
+@implementation IWSItemMoveCommand
+
+- (id)performDefaultImplementation
+{
+    NSArray *items = IWSItemsOfStandardCommand(self);
+    if ([items count] == 0) return ZKOrig(id);
+    NSScriptCommand *command = (NSScriptCommand *)self;
+    for (id item in items) {
+        if (![item canExecuteCommand:command]) return nil;
+    }
+    NSPositionalSpecifier *location = [command evaluatedArguments][@"ToLocation"];
+    if (![location isKindOfClass:[NSPositionalSpecifier class]]) return IWSFail(errAEParamMissed, @"Where to move the item to is missing.");
+    // "beginning" and "end" are those of all the items, whatever kind is moved.
+    [location setInsertionClassDescription:[NSScriptClassDescription classDescriptionForClass:NSClassFromString(@"TMAScriptInfoProxy")]];
+    [location evaluate];
+    id container = [location insertionContainer], from = [items[0] container];
+    NSArray *infos = [items valueForKey:@"info"];
+    if (!container) return IWSFail(errAENoSuchObject, @"The place to move the item to doesn't exist.");
+
+    // The item to go before, or after.
+    NSArray *elements = [container valueForKey:[location insertionKey]];
+    NSInteger index = [location insertionIndex];
+    id before = index >= 0 && index < (NSInteger)[elements count] ? [elements[index] info] : nil;
+    id after = before || [elements count] == 0 ? nil : [[elements lastObject] info];
+
+    id root = IWSDocumentRoot(infos[0]);
+    BOOL ungroups = !IWSSameContainer(container, from);
+    if (ungroups) {
+        BOOL isWholeGroup = [from isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")] && IWSSameContainer([from container], container)
+            && [[NSSet setWithArray:infos] isEqualToSet:[NSSet setWithArray:[[from info] childInfos]]];
+        if (!isWholeGroup) {
+            return IWSFail(errAEEventFailed, @"An item can be moved in front of or behind the other items of its slide, sheet, page or group; to ungroup a group, move every iWork item of the group to the slide, sheet or page it is on.");
+        }
+        if (![from canExecuteCommand:command]) return nil;
+        if (before == [from info] || after == [from info]) before = after = nil;
+        IWSOpenGroup(root);
+        IWSUngroup(from);
+    }
+    BOOL moved = IWSMoveInfos(container, infos, ^NSUInteger(NSArray *others, NSArray *siblings, NSArray *moving) {
+        // The item to go before or after may be one of those moved.
+        NSUInteger position = [siblings indexOfObject:before ?: after ?: [siblings lastObject]];
+        if (position == NSNotFound) return [others count];
+        if (!before) position++;
+        NSUInteger skipped = 0;
+        for (id info in moving) if ([siblings indexOfObject:info] < position) skipped++;
+        return position - skipped;
+    });
+    if (ungroups) IWSCloseGroup(root);
+    if (moved) IWSReplyWithInfos(container, infos);
+    return nil;
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSItemMoveCommand", "NSMoveCommand");
+}
+
+@end
+
+#pragma mark - Making and duplicating
+
+// The properties given to "make" or "duplicate" for a new item. iWork's own
+// setters of position, size, rotation and lock work on the item as it is
+// laid out in the window, which it isn't while the command group it was
+// inserted in is open: the others are set inside the group, and so undo
+// with the insertion, and those after it.
+static NSArray *IWSLayoutKeys(void)
+{
+    return @[@"scriptPosition", @"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptStartPoint", @"scriptEndPoint", @"scriptLocked"];
+}
+
+static void IWSSetProperties(id proxy, NSDictionary *properties, BOOL layout)
+{
+    if (![properties isKindOfClass:[NSDictionary class]]) return;
+    NSMutableDictionary *chosen = [NSMutableDictionary dictionary];
+    for (NSString *key in properties) {
+        if ([IWSLayoutKeys() containsObject:key] == layout) chosen[key] = properties[key];
+    }
+    if ([chosen count]) [proxy setScriptingProperties:chosen];
+}
+
+// Puts new model objects into a container as iWork's own "make" does: by
+// its canvas editor, with nothing selected.
+static void IWSInsertInfos(id container, NSArray *infos)
+{
+    id controller = [container interactiveCanvasControllerForInfoProxy:container];
+    id editor = [controller canvasEditor];
+    [container becomeSelected];
+    [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
+    [editor insertDrawables:infos withInsertionContext:[NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext]];
+}
+
+@interface IWSItemContainer : NSObject
+@end
+
+@implementation IWSItemContainer
+
+// "make new group at slide 1 with data {shape 1 of slide 1, image 1 of slide 1}"
+- (id)iws_makeGroup:(NSScriptCommand *)command
+{
+    NSMutableArray *items = [NSMutableArray array];
+    IWSCollectItems([command arguments][@"ObjectData"], items);
+    id root = IWSDocumentRoot([self info]);
+    IWSOpenGroup(root);
+    id group = IWSGroupItems(self, items);
+    NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
+    IWSSetProperties(group, properties, NO);
+    IWSCloseGroup(root);
+    IWSSetProperties(group, properties, YES);
+    return [group objectSpecifier];
+}
+
+// iWork's "make" has a line in its dictionary but never gets to the code
+// that makes one (it looks for the shape class twice), and answers nothing.
+- (id)scriptHandleCreateCommand:(NSScriptCommand *)command
+{
+    NSString *className = [[(NSCreateCommand *)command createClassDescription] implementationClassName];
+    if ([className isEqualToString:@"TMAScriptGroupInfoProxy"]) return [self iws_makeGroup:command];
+    if (![className isEqualToString:@"TMAScriptLineInfoProxy"]) return ZKOrig(id, command);
+
+    NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
+    id root = IWSDocumentRoot([self info]);
+    id controller = [self interactiveCanvasControllerForInfoProxy:self];
+    // 1 is a straight line among the kinds of shape of the drawable factory.
+    id preset = [[root theme] presetOfKind:@"TSSLineStylePresetKind" index:0];
+    id line = [[root drawableFactory] shapeInfoWithType:1 preset:preset targetInteractiveCanvasController:controller];
+    if (!line) return IWSFail(errAEEventFailed, @"The line couldn't be made.");
+    // The line's place is its geometry: a box as long as the line and of no
+    // height, turned about its middle. iWork's own setters of the end points
+    // drag the ends of a line that is on the canvas, which a line being made
+    // isn't yet, so the points asked for are put into the geometry here.
+    CGPoint start = CGPointMake(100, 100), end = CGPointMake(200, 100);
+    BOOL hasStart = [NSClassFromString(@"TMAScriptUtilities") getPoint:&start forScriptValue:properties[@"scriptStartPoint"]];
+    BOOL hasEnd = [NSClassFromString(@"TMAScriptUtilities") getPoint:&end forScriptValue:properties[@"scriptEndPoint"]];
+    if ((properties[@"scriptStartPoint"] && !hasStart) || (properties[@"scriptEndPoint"] && !hasEnd)) return IWSFail(errAECoercionFail, @"The start point and end point of a line are points.");
+    if (hasStart && !hasEnd) end = CGPointMake(start.x + 100, start.y);
+    if (hasEnd && !hasStart) start = CGPointMake(end.x - 100, end.y);
+    CGFloat length = hypot(end.x - start.x, end.y - start.y);
+    CGPoint origin = CGPointMake((start.x + end.x - length) / 2, (start.y + end.y) / 2);
+    CGFloat angle = -atan2(end.y - start.y, end.x - start.x) * 180 / M_PI;
+    [[line pathSource] setNaturalSize:CGSizeMake(length, 0)];
+    [line setGeometry:[[NSClassFromString(@"TSDInfoGeometry") alloc] initWithPosition:origin size:CGSizeMake(length, 0) angle:angle < 0 ? angle + 360 : angle]];
+    NSMutableDictionary *others = [properties mutableCopy];
+    [others removeObjectsForKeys:@[@"scriptStartPoint", @"scriptEndPoint"]];
+
+    IWSOpenGroup(root);
+    IWSInsertInfos(self, @[line]);
+    id proxy = IWSProxyForInfo(self, line);
+    IWSSetProperties(proxy, others, NO);
+    IWSCloseGroup(root);
+    IWSSetProperties(proxy, others, YES);
+    return [proxy objectSpecifier];
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSItemContainer", "TMAScriptDrawableContainerInfoProxy");
+}
+
+@end
+
+// iWork's "make" makes items in the slide, sheet or page that the command is
+// told to ("tell slide 1 to make new shape") and has no use for "at". This
+// makes "make new shape at slide 1" and "at end of slide 1" mean the same.
+@interface IWSItemCreateCommand : NSObject
+@end
+
+@implementation IWSItemCreateCommand
+
+- (id)performDefaultImplementation
+{
+    NSCreateCommand *command = (NSCreateCommand *)self;
+    id location = [command arguments][@"Location"], container = nil;
+    Class itemClass = NSClassFromString([[command createClassDescription] implementationClassName]);
+    // Items only: slides, sheets and pages are of the same family of classes.
+    BOOL isItem = [itemClass isSubclassOfClass:NSClassFromString(@"TMAScriptInfoProxy")]
+        && (![itemClass isSubclassOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")] || itemClass == NSClassFromString(@"TMAScriptGroupInfoProxy"));
+    if (!isItem) return ZKOrig(id);
+    if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
+        [location setInsertionClassDescription:[NSScriptClassDescription classDescriptionForClass:NSClassFromString(@"TMAScriptInfoProxy")]];
+        [location evaluate];
+        container = [location insertionContainer];
+    } else if ([location isKindOfClass:[NSScriptObjectSpecifier class]]) {
+        container = [location objectsByEvaluatingSpecifier];
+    }
+    if (![container isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")]) return ZKOrig(id);
+    if ([container isLocked]) return IWSFail(errAEEventFailed, @"You can't make a new item in a locked iWork item.");
+    return [container scriptHandleCreateCommand:command];
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSItemCreateCommand", "TMAScriptCreateCommand");
+}
+
+@end
+
+// "duplicate" for items: "duplicate shape 1 of slide 1", with an optional
+// "to" another slide, sheet or page, and "with properties".
+@interface IWSItemCloneCommand : NSObject
+@end
+
+@implementation IWSItemCloneCommand
+
+- (id)performDefaultImplementation
+{
+    NSArray *items = IWSItemsOfStandardCommand(self);
+    if ([items count] == 0) return ZKOrig(id);
+    NSScriptCommand *command = (NSScriptCommand *)self;
+    NSDictionary *arguments = [command evaluatedArguments];
+    // A copy of an item of a group goes beside the group.
+    id container = [items[0] container];
+    while ([container isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")]) container = [container container];
+    NSPositionalSpecifier *location = arguments[@"ToLocation"];
+    if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
+        [location setInsertionClassDescription:[NSScriptClassDescription classDescriptionForClass:NSClassFromString(@"TMAScriptInfoProxy")]];
+        [location evaluate];
+        container = [location insertionContainer];
+    }
+    if (![container isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")] || [container isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")]) {
+        return IWSFail(errAEEventFailed, @"An item can be duplicated to a slide, sheet or page.");
+    }
+    if ([container isLocked]) return IWSFail(errAEEventFailed, @"You can't make a new item in a locked iWork item.");
+    NSMutableArray *copies = [NSMutableArray array];
+    for (id item in items) {
+        id info = [item info];
+        id copy = [info copyWithContext:[info context]];
+        // An item in a group is placed relative to the group.
+        if ([[info parentInfo] isKindOfClass:NSClassFromString(@"TSDGroupInfo")]) [copy setGeometry:[[info parentInfo] ungroupedGeometryForChildInfo:info]];
+        [copies addObject:copy];
+    }
+    // A new position is given to the copies before they go in, so that it
+    // undoes with them: a copy somewhere else is the usual thing to ask for.
+    NSMutableDictionary *properties = [arguments[@"WithProperties"] isKindOfClass:[NSDictionary class]] ? [arguments[@"WithProperties"] mutableCopy] : nil;
+    CGPoint position;
+    if ([NSClassFromString(@"TMAScriptUtilities") getPoint:&position forScriptValue:properties[@"scriptPosition"]]) {
+        for (id copy in copies) {
+            id geometry = [[copy geometry] mutableCopy];
+            [geometry setTransformedBoundsOrigin:position];
+            [copy setGeometry:geometry];
+        }
+        [properties removeObjectForKey:@"scriptPosition"];
+    }
+    id root = IWSDocumentRoot([items[0] info]);
+    IWSOpenGroup(root);
+    IWSInsertInfos(container, copies);
+    for (id copy in copies) IWSSetProperties(IWSProxyForInfo(container, copy), properties, NO);
+    IWSCloseGroup(root);
+    for (id copy in copies) IWSSetProperties(IWSProxyForInfo(container, copy), properties, YES);
+    IWSReplyWithInfos(container, copies);
+    return nil;
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSItemCloneCommand", "NSCloneCommand");
+}
+
+@end

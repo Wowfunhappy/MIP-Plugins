@@ -6,4 +6,5 @@
 <!-- The terminology that all three apps share. -->
 <dictionary title="iWork Scripting Terminology" xmlns:xi="http://www.w3.org/2003/XInclude">
     <xi:include href="Text.sdef" xpointer="xpointer(/dictionary/suite)"/>
+    <xi:include href="Drawables.sdef" xpointer="xpointer(/dictionary/suite)"/>
 </dictionary>
