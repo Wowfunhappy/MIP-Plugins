@@ -120,14 +120,17 @@ id IWSCommandSubject(NSScriptCommand *command)
     id (^creator)(NSCreateCommand *, id) = [IWSCreators() objectForKey:@([[self createClassDescription] appleEventCode])];
     id container = nil;
     if (creator) {
-        NSPositionalSpecifier *position = [[self arguments] objectForKey:@"Location"];
-        if ([position isKindOfClass:[NSPositionalSpecifier class]]) {
-            [position setInsertionClassDescription:[self createClassDescription]];
-            [position evaluate];
-            container = [position insertionContainer];
+        // What the new object is to be made in or at: the object `at` names
+        // or is a place in, or the object of the tell block.
+        id location = [[self arguments] objectForKey:@"Location"];
+        if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
+            container = [[location objectSpecifier] objectsByEvaluatingSpecifier];
+        } else if ([location isKindOfClass:[NSScriptObjectSpecifier class]]) {
+            container = [location objectsByEvaluatingSpecifier];
         } else {
             container = IWSCommandSubject(self);
         }
+        if ([container isKindOfClass:[NSArray class]]) container = [container firstObject];
     }
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject(container), ^{

@@ -72,7 +72,7 @@ static BOOL IWSIsParagraphBreak(unichar character)
     return character == '\n' || character == '\r' || character == 0x2029;
 }
 
-static void IWSReplaceText(id storage, NSRange range, NSString *string)
+void IWSReplaceText(id storage, NSRange range, NSString *string)
 {
     string = IWSNormalizedText(string);
     id command = [[NSClassFromString(@"TSWPReplaceTextCommand") alloc] initWithStorage:storage range:range insertText:string];
@@ -81,7 +81,7 @@ static void IWSReplaceText(id storage, NSRange range, NSString *string)
 
 // What a script gave as text: a string, or a text object. (The parameters
 // are declared as being of any type, so Cocoa leaves them as descriptors.)
-static NSString *IWSStringFromScriptValue(id value)
+NSString *IWSStringFromScriptValue(id value)
 {
     if ([value isKindOfClass:[NSAppleEventDescriptor class]]) {
         if ([value descriptorType] == typeObjectSpecifier) {
@@ -152,19 +152,25 @@ static BOOL IWSSetText(NSSetCommand *command)
 {
     NSScriptObjectSpecifier *key = [command keySpecifier];
     id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
-    NSArray *elements = IWSTextElements(key, text);
-    if (![elements count]) return NO;
+    // A footnote is set like any text, though its text is in a storage of its own.
+    BOOL footnotes = [[key key] isEqualToString:@"scriptFootnotes"];
+    NSArray *elements = footnotes ? [key objectsByEvaluatingWithContainers:text] : IWSTextElements(key, text);
+    if (elements && ![elements isKindOfClass:[NSArray class]]) elements = @[elements];
+    if (![elements count] || !IWSIsText([elements objectAtIndex:0])) return NO;
 
     NSString *string = IWSStringFromScriptValue([[command arguments] objectForKey:@"Value"]);
     if (!string) {
         IWSFail(errAECoercionFail, @"Text can only be set to text.");
         return YES;
     }
-    id storage = [text storage];
-    if ([key isKindOfClass:[NSRangeSpecifier class]]) {
-        IWSReplaceText(storage, IWSRangeOfElements(elements), string);
+    if ([key isKindOfClass:[NSRangeSpecifier class]] && !footnotes) {
+        IWSReplaceText([text storage], IWSRangeOfElements(elements), string);
     } else {
-        for (NSValue *range in IWSRangesFromLast(elements)) IWSReplaceText(storage, [range rangeValue], string);
+        NSArray *lastFirst = [elements sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+            NSUInteger first = [a storageRange].location, second = [b storageRange].location;
+            return first < second ? NSOrderedDescending : (first > second ? NSOrderedAscending : NSOrderedSame);
+        }];
+        for (id element in lastFirst) IWSReplaceText([element storage], [element storageRange], string);
     }
     return YES;
 }
@@ -214,46 +220,61 @@ static BOOL IWSDeleteText(NSDeleteCommand *command)
 
 #pragma mark - make
 
-// Where in the storage a positional specifier into text points: the start
-// of the element it is before, or the end of the text.
-static NSUInteger IWSInsertionLocation(NSPositionalSpecifier *position, id text)
-{
-    NSRange whole = [text storageRange];
-    NSString *key = [position insertionKey];
-    NSInteger index = [position insertionIndex];
-    if (!IWSIsTextElementKey(key) || index < 0) return NSMaxRange(whole);
-    NSArray *elements = [text valueForKey:key];
-    if ((NSUInteger)index >= [elements count]) return NSMaxRange(whole);
-    return [[elements objectAtIndex:index] storageRange].location;
-}
-
-static id IWSMakeText(NSCreateCommand *command, id text)
+// Where a `make … at` in text points: the whole text object the place is in,
+// and the place in its storage. `at` is before or after an object (a
+// paragraph, a range, the text itself) or at its beginning or end; with no
+// `at`, the end of the object the command was sent to.
+BOOL IWSTextInsertion(NSCreateCommand *command, id subject, id *text, NSUInteger *location)
 {
     NSPositionalSpecifier *position = [[command arguments] objectForKey:@"Location"];
-    if (!IWSIsText(text) || ![position isKindOfClass:[NSPositionalSpecifier class]]) return nil;
+    id object = subject;
+    BOOL atStart = NO;
+    if ([position isKindOfClass:[NSPositionalSpecifier class]]) {
+        object = [[position objectSpecifier] objectsByEvaluatingSpecifier];
+        atStart = [position position] == NSPositionBefore || [position position] == NSPositionBeginning;
+    } else if ([position isKindOfClass:[NSScriptObjectSpecifier class]]) {
+        object = [(NSScriptObjectSpecifier *)position objectsByEvaluatingSpecifier];
+    }
+    if ([object isKindOfClass:[NSArray class]]) object = atStart ? [object firstObject] : [object lastObject];
+    if ([object isKindOfClass:[NSDocument class]] && [object respondsToSelector:@selector(scriptBodyText)]) object = [object scriptBodyText];
+    if (!IWSIsText(object)) return NO;
+    NSRange range = [object storageRange];
+    *location = atStart ? range.location : NSMaxRange(range);
+    while (IWSIsText([object container])) object = [object container];
+    *text = object;
+    return YES;
+}
+
+static id IWSMakeText(NSCreateCommand *command, id subject)
+{
+    id text = nil;
+    NSUInteger location = 0;
+    if (!IWSTextInsertion(command, subject, &text, &location)) return nil;
     FourCharCode class = [[command createClassDescription] appleEventCode];
     id storage = [text storage];
     NSString *string = [storage string];
-    NSUInteger location = IWSInsertionLocation(position, text);
     id data = [[command arguments] objectForKey:@"ObjectData"];
     NSString *new = data ? IWSStringFromScriptValue(data) : @"";
     if (!new) return IWSFail(errAECoercionFail, @"Text can only be made from text.");
     new = IWSNormalizedText(new);
 
     // A paragraph gets the breaks it needs to be one: before it unless it
-    // starts the text or follows a break, after it unless it ends the text.
-    NSUInteger prefix = 0;
+    // starts the text or follows a break, after it unless it ends the text
+    // or a break follows.
+    NSUInteger prefix = 0, suffix = 0;
     if (class == 'cpar') {
-        BOOL atEnd = location >= NSMaxRange([text storageRange]);
         if (location > 0 && !IWSIsParagraphBreak([string characterAtIndex:location - 1])) {
             new = [@"\n" stringByAppendingString:new];
             prefix = 1;
         }
-        if (!atEnd) new = [new stringByAppendingString:@"\n"];
+        if (location < NSMaxRange([text storageRange]) && !IWSIsParagraphBreak([string characterAtIndex:location])) {
+            new = [new stringByAppendingString:@"\n"];
+            suffix = 1;
+        }
     }
     IWSReplaceText(storage, NSMakeRange(location, 0), new);
 
-    NSRange range = NSMakeRange(location + prefix, [new length] - prefix);
+    NSRange range = NSMakeRange(location + prefix, [new length] - prefix - suffix);
     id made;
     if (class == 'cpar') {
         // Relative to the text object the script addressed, as paragraph n of it.

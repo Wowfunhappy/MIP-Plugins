@@ -41,13 +41,25 @@ BOOL IWSIsText(id object)
     return [object isKindOfClass:IWSTextStorageClass()];
 }
 
-static id IWSNewTextObject(id parent, NSString *key, NSRange range, NSUInteger index)
+IWSTextElement *IWSElementOfText(id text)
 {
-    id text = [[IWSTextStorageClass() alloc] initWithStorage:[parent storage] container:parent key:key rangeProvider:^NSRange { return range; }];
+    return objc_getAssociatedObject(text, &IWSTextElementKey);
+}
+
+id IWSTextElementObject(id parent, id storage, NSString *key, NSRange range, NSUInteger index, FourCharCode classCode)
+{
+    id text = [[IWSTextStorageClass() alloc] initWithStorage:storage container:parent key:key rangeProvider:^NSRange { return range; }];
     IWSTextElement *element = [[IWSTextElement alloc] init];
     element.index = index;
+    element.classCode = classCode;
+    element.anchor = NSNotFound;
     objc_setAssociatedObject(text, &IWSTextElementKey, element, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return text;
+}
+
+static id IWSNewTextObject(id parent, NSString *key, NSRange range, NSUInteger index)
+{
+    return IWSTextElementObject(parent, [parent storage], key, range, index, [key isEqualToString:IWSAttributeRunsKey] ? 'catr' : 'rtxt');
 }
 
 id IWSTextRange(id parent, NSRange range)
@@ -79,8 +91,8 @@ static FourCharCode IWSTextClassCode(id text)
         if ([key isEqualToString:@"word"]) return 'cwor';
         if ([key isEqualToString:@"character"]) return 'cha ';
     }
-    if ([key isEqualToString:IWSAttributeRunsKey]) return 'catr';
-    return 'rtxt';
+    IWSTextElement *element = IWSElementOfText(text);
+    return element ? element.classCode : 'rtxt';
 }
 
 #pragma mark Reading and writing formatting
@@ -109,7 +121,10 @@ void IWSFormatText(id text, id map)
 @implementation IWSTextStorage
 
 // Several classes of the dictionary (rich text, paragraph, word, character)
-// share this one Cocoa class, so Cocoa can't tell which an object is.
+// share this one Cocoa class, so Cocoa can't tell which an object is. (Where
+// it goes by the Cocoa class alone it takes the class declared last, so
+// every class declared for TMAScriptTextStorage has to inherit from rich
+// text, or text loses its properties.)
 
 - (FourCharCode)classCode
 {
@@ -168,6 +183,10 @@ void IWSFormatText(id text, id map)
 
 - (NSInteger)scriptCharacterOffset
 {
+    IWSTextElement *element = IWSElementOfText(self);
+    if (element && element.anchor != NSNotFound) {
+        return IWSCountCharacters([[self container] storage], NSMakeRange(0, element.anchor)) + 1;
+    }
     NSRange range = [self storageRange];
     return IWSCountCharacters([self storage], NSMakeRange(0, range.location)) + 1;
 }

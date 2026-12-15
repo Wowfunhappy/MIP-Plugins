@@ -5,4 +5,171 @@
 ]>
 <dictionary title="Pages Scripting Terminology" xmlns:xi="http://www.w3.org/2003/XInclude">
     <xi:include href="Common.sdef" xpointer="xpointer(/dictionary/suite)"/>
+    <suite name="Pages Additions" code="PgAd" description="More about Pages documents.">
+
+        <class name="page break" code="cPBk" inherits="rich text" description="A page break in text. Make one at a place in text; in the text it is the character with id 5, and is deleted like any other.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+        </class>
+        <class name="column break" code="cCBk" inherits="rich text" description="A column break in text. Make one at a place in text; in the text it is the character with id 12.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+        </class>
+        <class name="page number" code="cPgN" inherits="rich text" description="A field in text that shows the number of the page it is on. Make one at a place in text, usually in a header or footer.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+        </class>
+        <class name="page count" code="cPgC" inherits="rich text" description="A field in text that shows the number of pages in the document. Make one at a place in text, usually in a header or footer.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+        </class>
+
+        <enumeration name="change kind" code="tChK">
+            <enumerator name="insertion" code="cIns" description="Text that was added."/>
+            <enumerator name="deletion" code="cDel" description="Text that was removed. It stays in the text until the change is accepted."/>
+        </enumeration>
+
+        <command name="accept" code="PgAdAcpt" description="Accept tracked changes: keep the text that was added, and remove for good the text that was deleted.">
+            <direct-parameter type="specifier" description="The change or changes."/>
+        </command>
+        <command name="reject" code="PgAdRjct" description="Reject tracked changes: remove the text that was added, and put back the text that was deleted.">
+            <direct-parameter type="specifier" description="The change or changes."/>
+        </command>
+
+        <class name="change" code="cChg" description="A change to text made while the document's changes were being tracked.">
+            <cocoa class="IWSChange"/>
+            <property name="kind" code="pKnd" type="change kind" access="r" description="Whether text was added or removed.">
+                <cocoa key="scriptKind"/>
+            </property>
+            <property name="author" code="Pxea" type="text" access="r" description="The name of the person who made the change.">
+                <cocoa key="scriptAuthor"/>
+            </property>
+            <property name="creation date" code="ascd" type="date" access="r" description="When the change was made.">
+                <cocoa key="scriptDate"/>
+            </property>
+            <property name="changed text" code="pChT" type="rich text" access="r" description="The text that was added or removed.">
+                <cocoa key="scriptChangedText"/>
+            </property>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the change's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <responds-to command="accept">
+                <cocoa method="handleAcceptScriptCommand:"/>
+            </responds-to>
+            <responds-to command="reject">
+                <cocoa method="handleRejectScriptCommand:"/>
+            </responds-to>
+        </class>
+
+        <class name="footnote" code="cFtn" inherits="rich text" description="A footnote, or an endnote if that is what the document has: its text. Its character offset is the place of its mark in the body text. Make one at a place in the body text, with the text of the note as data.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+        </class>
+
+        <enumeration name="placement kind" code="tDwP">
+            <enumerator name="fixed" code="fixd" description="The item stays where it is on its page."/>
+            <enumerator name="moving" code="move" description="The item is anchored in the text and moves with it."/>
+            <enumerator name="inline" code="inli" description="The item is in a line of the text, like a character."/>
+        </enumeration>
+        <enumeration name="wrap kind" code="tWFT">
+            <enumerator name="automatic wrap" code="wAut" description="Text goes around the item on the side that has more room."/>
+            <enumerator name="wrap around" code="wArd" description="Text goes around the item on both sides."/>
+            <enumerator name="wrap above and below" code="wAbB" description="Text stops above the item and goes on below it."/>
+            <enumerator name="no wrap" code="wNon" description="Text takes no notice of the item."/>
+        </enumeration>
+
+        <class-extension extends="iWork item" description="How the item sits in the text of the document. The items of a document include the ones that are inline in its text.">
+            <property name="placement" code="pDwP" type="placement kind" description="Whether the item stays on its page, moves with the text, or is inline in it.">
+                <cocoa key="scriptPlacement"/>
+            </property>
+            <property name="wrap" code="pFWp" type="wrap kind" description="How text wraps around the item. An inline item has no wrap.">
+                <cocoa key="scriptWrap"/>
+            </property>
+            <property name="extra space" code="pWES" type="real" description="The space kept between the item and text that wraps around it, in points.">
+                <cocoa key="scriptExtraSpace"/>
+            </property>
+            <property name="character offset" code="ofse" access="r" description="For an item that moves with the text or is inline: the position in the body text where it is anchored, counting from 1. Otherwise missing value.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCharacterOffset"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="rich text" description="The footnotes and tracked changes in the text.">
+            <element type="footnote">
+                <cocoa key="scriptFootnotes"/>
+            </element>
+            <element type="change" access="r">
+                <cocoa key="scriptChanges"/>
+            </element>
+        </class-extension>
+
+        <class-extension extends="document" description="The pages of the document.">
+            <property name="change tracking" code="pTCh" type="boolean" description="Are changes to the text of the document tracked?">
+                <cocoa key="scriptChangeTracking"/>
+            </property>
+            <property name="page width" code="pPgW" type="real" description="The width of the pages, in points.">
+                <cocoa key="scriptPageWidth"/>
+            </property>
+            <property name="page height" code="pPgH" type="real" description="The height of the pages, in points.">
+                <cocoa key="scriptPageHeight"/>
+            </property>
+            <property name="top margin" code="pMgT" type="real" description="The top margin of the pages, in points.">
+                <cocoa key="scriptTopMargin"/>
+            </property>
+            <property name="bottom margin" code="pMgB" type="real" description="The bottom margin of the pages, in points.">
+                <cocoa key="scriptBottomMargin"/>
+            </property>
+            <property name="left margin" code="pMgL" type="real" description="The left margin of the pages, in points.">
+                <cocoa key="scriptLeftMargin"/>
+            </property>
+            <property name="right margin" code="pMgR" type="real" description="The right margin of the pages, in points.">
+                <cocoa key="scriptRightMargin"/>
+            </property>
+            <property name="header margin" code="pMgH" type="real" description="The distance of the header from the top of the page, in points.">
+                <cocoa key="scriptHeaderMargin"/>
+            </property>
+            <property name="footer margin" code="pMgF" type="real" description="The distance of the footer from the bottom of the page, in points.">
+                <cocoa key="scriptFooterMargin"/>
+            </property>
+            <property name="header showing" code="pHdS" type="boolean" description="Do the pages have a header?">
+                <cocoa key="scriptHeaderShowing"/>
+            </property>
+            <property name="footer showing" code="pFtS" type="boolean" description="Do the pages have a footer?">
+                <cocoa key="scriptFooterShowing"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="section" description="The headers, footers and page numbers of the section. Make a new section at a place in the body text; it begins there.">
+            <property name="left header" code="pHdL" type="rich text" description="The left part of the header.">
+                <cocoa key="scriptLeftHeader"/>
+            </property>
+            <property name="center header" code="pHdC" type="rich text" description="The middle part of the header.">
+                <cocoa key="scriptCenterHeader"/>
+            </property>
+            <property name="right header" code="pHdR" type="rich text" description="The right part of the header.">
+                <cocoa key="scriptRightHeader"/>
+            </property>
+            <property name="left footer" code="pFtL" type="rich text" description="The left part of the footer.">
+                <cocoa key="scriptLeftFooter"/>
+            </property>
+            <property name="center footer" code="pFtC" type="rich text" description="The middle part of the footer.">
+                <cocoa key="scriptCenterFooter"/>
+            </property>
+            <property name="right footer" code="pFtR" type="rich text" description="The right part of the footer.">
+                <cocoa key="scriptRightFooter"/>
+            </property>
+            <property name="different first page" code="pDFP" type="boolean" description="Are the header and footer left off the first page of the section?">
+                <cocoa key="scriptDifferentFirstPage"/>
+            </property>
+            <property name="reuse headers and footers" code="pRHF" type="boolean" description="Does the section have the headers and footers of the section before it?">
+                <cocoa key="scriptReuseHeadersAndFooters"/>
+            </property>
+            <property name="page number start" code="pPNS" description="The number of the first page of the section, or missing value if the numbers go on from the section before.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPageNumberStart"/>
+            </property>
+        </class-extension>
+    </suite>
 </dictionary>

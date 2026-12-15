@@ -247,9 +247,31 @@
             </element>
         </class-extension>
 
+        <class name="comment" code="comt" description="A comment on some text. Make one at the text it is about: make new comment at word 3 of body text of document 1 with properties {text:&quot;…&quot;}.">
+            <cocoa class="IWSComment"/>
+            <property name="text" code="ctxt" type="text" description="The words of the comment.">
+                <cocoa key="scriptText"/>
+            </property>
+            <property name="author" code="Pxea" type="text" description="The name of the person who made the comment. It can be given when making a comment, and not changed afterwards.">
+                <cocoa key="scriptAuthor"/>
+            </property>
+            <property name="creation date" code="ascd" type="date" access="r" description="When the comment was made.">
+                <cocoa key="scriptDate"/>
+            </property>
+            <property name="highlighted text" code="pHiT" type="rich text" access="r" description="The text that the comment is about.">
+                <cocoa key="scriptHighlightedText"/>
+            </property>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the comment's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+        </class>
+
         <class-extension extends="rich text" description="Formatting of the text. Character formatting is read at the start of the text and applies to all of it when set; paragraph formatting belongs to the paragraphs the text is in.">
             <element type="attribute run">
                 <cocoa key="attributeRuns"/>
+            </element>
+            <element type="comment">
+                <cocoa key="scriptComments"/>
             </element>
             <property name="properties" code="pALL" type="record" access="r" description="All of the text's properties.">
                 <cocoa key="scriptingProperties"/>

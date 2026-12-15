@@ -1,0 +1,360 @@
+//
+//  Pages.m
+//  What is particular to Pages: the page and its margins, sections with
+//  their headers and footers, breaks, and page number fields.
+//
+//  A Pages document has one page size and one set of margins (TPDocumentRoot)
+//  and one or more sections (TPSection, which is also the object scripts see
+//  as a section). Each section has three page masters, for its first page,
+//  its left pages and the rest; Pages 5 gives them all the same headers and
+//  footers, and offers only to leave them off the first page. A header or
+//  footer is three small text storages, for the left, the middle and the
+//  right of the page.
+//
+
+#import "iWorkScripting.h"
+#import "Text.h"
+
+enum { IWSMarginLeft, IWSMarginRight, IWSMarginTop, IWSMarginBottom, IWSMarginHeader, IWSMarginFooter };
+enum { IWSHeader, IWSFooter };
+enum { IWSPageMasterFirst, IWSPageMasterEven, IWSPageMasterOdd };
+
+#pragma mark - The document
+
+@interface IWSPagesDocument : NSObject
+@end
+
+@implementation IWSPagesDocument
+
+static void IWSSetPageSize(id document, CGSize size)
+{
+    if (size.width < 72 || size.height < 72 || size.width > 5184 || size.height > 5184) {
+        IWSFail(errAECoercionFail, @"A page is from 72 to 5184 points wide and high.");
+        return;
+    }
+    id root = [document documentRoot];
+    IWSEnqueue(root, [[NSClassFromString(@"TPChangeDocumentPrinterOptionsCommand") alloc] initWithContext:[root context] pageSize:size paperID:nil]);
+}
+
+- (double)scriptPageWidth { return [[self documentRoot] pageSize].width; }
+- (void)setScriptPageWidth:(double)width { IWSSetPageSize(self, CGSizeMake(width, [[self documentRoot] pageSize].height)); }
+
+- (double)scriptPageHeight { return [[self documentRoot] pageSize].height; }
+- (void)setScriptPageHeight:(double)height { IWSSetPageSize(self, CGSizeMake([[self documentRoot] pageSize].width, height)); }
+
+static void IWSSetMargin(id document, int margin, double value)
+{
+    if (value < 0) {
+        IWSFail(errAECoercionFail, @"A margin can’t be negative.");
+        return;
+    }
+    id root = [document documentRoot];
+    IWSEnqueue(root, [[NSClassFromString(@"TPChangeMarginCommand") alloc] initWithContext:[root context] margin:margin value:value coalesceable:NO]);
+}
+
+#define IWS_MARGIN(Name, Margin) \
+    - (double)script##Name { return [[self documentRoot] valueForMargin:Margin]; } \
+    - (void)setScript##Name:(double)value { IWSSetMargin(self, Margin, value); }
+
+IWS_MARGIN(LeftMargin, IWSMarginLeft)
+IWS_MARGIN(RightMargin, IWSMarginRight)
+IWS_MARGIN(TopMargin, IWSMarginTop)
+IWS_MARGIN(BottomMargin, IWSMarginBottom)
+IWS_MARGIN(HeaderMargin, IWSMarginHeader)
+IWS_MARGIN(FooterMargin, IWSMarginFooter)
+
+static void IWSShowHeaderFooter(id document, int type, BOOL visible)
+{
+    id root = [document documentRoot];
+    IWSEnqueue(root, [[NSClassFromString(@"TPChangeHeaderFooterVisibilityCommand") alloc] initWithContext:[root context] type:type visible:visible coalesceable:NO]);
+}
+
+- (BOOL)scriptHeaderShowing { return [[[self documentRoot] settings] hasHeaders]; }
+- (void)setScriptHeaderShowing:(BOOL)flag { IWSShowHeaderFooter(self, IWSHeader, flag); }
+
+- (BOOL)scriptFooterShowing { return [[[self documentRoot] settings] hasFooters]; }
+- (void)setScriptFooterShowing:(BOOL)flag { IWSShowHeaderFooter(self, IWSFooter, flag); }
+
+@end
+
+#pragma mark - Items in the text
+
+// A document's items, to iWork's scripting, are the ones that float on its
+// pages and the ones that are anchored in the text and move with it. One
+// that is inline, set in a line of the text like a big character, was left
+// out, and couldn't be reached at all. They come after the others here, in
+// the order they have in the text.
+@interface IWSPagesDocumentItems : NSObject
+@end
+
+@implementation IWSPagesDocumentItems
+
+- (NSArray *)childInfos
+{
+    NSArray *infos = ZKOrig(NSArray *);
+    id storage = [[self documentRoot] bodyStorage];
+    NSMutableArray *inlineInfos = nil;
+    for (NSUInteger index = 0; index < [storage attachmentCount]; index++) {
+        id attachment = [storage attachmentAtAttachmentIndex:index outCharIndex:NULL];
+        if (![attachment respondsToSelector:@selector(drawable)]) continue;
+        id info = [attachment drawable];
+        if (!info || ![info isInlineWithText] || [infos containsObject:info]) continue;
+        if (!inlineInfos) inlineInfos = [NSMutableArray array];
+        [inlineInfos addObject:info];
+    }
+    return inlineInfos ? [infos ?: @[] arrayByAddingObjectsFromArray:inlineInfos] : infos;
+}
+
+@end
+
+// How an item sits in the text: where the Arrange inspector has Stay on Page
+// and Move with Text, and Text Wrap with its Inline with Text.
+@interface IWSPagesItem : NSObject
+@end
+
+@implementation IWSPagesItem
+
+enum { IWSPlacementFixed = 'fixd', IWSPlacementMoving = 'move', IWSPlacementInline = 'inli' };
+enum { IWSWrapAutomatic, IWSWrapAround, IWSWrapAboveAndBelow, IWSWrapInline, IWSWrapNone };
+
+static const unsigned int IWSWrapCodes[] = { IWSWrapAutomatic, 'wAut', IWSWrapAround, 'wArd', IWSWrapAboveAndBelow, 'wAbB', IWSWrapNone, 'wNon', IWSWrapInline, 'wNon' };
+
+// The canvas editor changes the placement and wrap of the infos it is given;
+// they needn't be selected.
+static id IWSPagesCanvasEditor(id proxy)
+{
+    id editor = [[[proxy container] interactiveCanvasControllerForInfoProxy:proxy] canvasEditor];
+    return [editor respondsToSelector:@selector(setObjectPlacementType:forInfos:)] ? editor : nil;
+}
+
+- (FourCharCode)scriptPlacement
+{
+    id info = [self info];
+    if ([info isInlineWithText]) return IWSPlacementInline;
+    return [info isAnchoredToText] ? IWSPlacementMoving : IWSPlacementFixed;
+}
+
+- (void)setScriptPlacement:(FourCharCode)placement
+{
+    id info = [self info], editor = IWSPagesCanvasEditor(self);
+    NSArray *infos = @[info];
+    if (placement == [self scriptPlacement]) return;
+    if (!editor || ![editor canSetObjectPlacementType:(placement != IWSPlacementFixed) forInfos:infos]) {
+        IWSFail(errAEEventFailed, @"The placement of this item can’t be changed.");
+        return;
+    }
+    IWSPerformGrouped(IWSDocumentRoot(info), ^{
+        // Inline is a kind of wrap of an item that moves with the text.
+        if ([info isInlineWithText]) [editor setTextWrapType:IWSWrapAutomatic forInfos:infos];
+        if (placement == IWSPlacementFixed) {
+            [editor setObjectPlacementType:0 forInfos:infos];
+        } else {
+            if (![info isAnchoredToText]) [editor setObjectPlacementType:1 forInfos:infos];
+            if (placement == IWSPlacementInline) [editor setTextWrapType:IWSWrapInline forInfos:infos];
+        }
+    });
+    if (placement != [self scriptPlacement]) IWSFail(errAEEventFailed, @"This item can’t be placed that way.");
+}
+
+- (FourCharCode)scriptWrap
+{
+    id editor = IWSPagesCanvasEditor(self);
+    if (!editor) return 'wNon';
+    return IWSCodeForValue(IWSWrapCodes, 10, (int)[editor textWrapTypeForInfos:@[[self info]]]);
+}
+
+- (void)setScriptWrap:(FourCharCode)code
+{
+    id info = [self info], editor = IWSPagesCanvasEditor(self);
+    int wrap = IWSValueForCode(IWSWrapCodes, 8, code);
+    if ([info isInlineWithText]) {
+        IWSFail(errAEEventFailed, @"Text doesn’t wrap around an inline item. Change its placement first.");
+    } else if (!editor || ![editor canSetTextWrapType:wrap forInfos:@[info]]) {
+        IWSFail(errAEEventFailed, @"The text wrap of this item can’t be changed.");
+    } else {
+        [editor setTextWrapType:wrap forInfos:@[info]];
+    }
+}
+
+- (double)scriptExtraSpace
+{
+    id editor = IWSPagesCanvasEditor(self);
+    return editor ? [editor textWrapMarginForInfos:@[[self info]]] : 0;
+}
+
+- (void)setScriptExtraSpace:(double)space
+{
+    id info = [self info], editor = IWSPagesCanvasEditor(self);
+    if (space < 0) {
+        IWSFail(errAECoercionFail, @"The space around an item can’t be negative.");
+    } else if (!editor || ![editor canSetTextWrapMarginForInfos:@[info]]) {
+        IWSFail(errAEEventFailed, @"The space around this item can’t be changed.");
+    } else {
+        [editor setTextWrapMargin:space forInfos:@[info]];
+    }
+}
+
+// Where in the body text an item that goes with the text is attached.
+- (id)scriptCharacterOffset
+{
+    id attachment = [[self info] owningAttachment];
+    if (!attachment) return nil;
+    NSUInteger index = [attachment findCharIndex];
+    return index == NSNotFound ? nil : @(index + 1);
+}
+
+@end
+
+#pragma mark - Sections
+
+@interface IWSPagesSection : NSObject
+@end
+
+@implementation IWSPagesSection
+
+- (id)iwsDocumentRoot
+{
+    return IWSDocumentRoot(self);
+}
+
+// The text of one of the six parts, as a rich text object addressed as a
+// property of the section.
+static id IWSHeaderFooterText(id section, int type, int fragment, NSString *key)
+{
+    id storage = [[section pageMasterForType:IWSPageMasterOdd] headerFooter:type fragmentAtIndex:fragment];
+    if (!storage) return nil;
+    return [[NSClassFromString(@"TMAScriptTextStorage") alloc] initWithStorage:storage container:section key:key rangeProvider:^NSRange {
+        return NSMakeRange(0, [storage length]);
+    }];
+}
+
+// The three masters each have storages of their own.
+static void IWSSetHeaderFooterText(id section, int type, int fragment, id value)
+{
+    NSString *string = IWSStringFromScriptValue(value);
+    if (!string) {
+        IWSFail(errAECoercionFail, @"A header or footer can only be set to text.");
+        return;
+    }
+    IWSPerformGrouped(IWSDocumentRoot(section), ^{
+        for (int master = IWSPageMasterFirst; master <= IWSPageMasterOdd; master++) {
+            id storage = [[section pageMasterForType:master] headerFooter:type fragmentAtIndex:fragment];
+            if (storage) IWSReplaceText(storage, NSMakeRange(0, [storage length]), string);
+        }
+    });
+}
+
+#define IWS_HEADER_FOOTER(Name, Type, Fragment) \
+    - (id)script##Name { return IWSHeaderFooterText(self, Type, Fragment, @"script" #Name); } \
+    - (void)setScript##Name:(id)value { IWSSetHeaderFooterText(self, Type, Fragment, value); }
+
+IWS_HEADER_FOOTER(LeftHeader, IWSHeader, 0)
+IWS_HEADER_FOOTER(CenterHeader, IWSHeader, 1)
+IWS_HEADER_FOOTER(RightHeader, IWSHeader, 2)
+IWS_HEADER_FOOTER(LeftFooter, IWSFooter, 0)
+IWS_HEADER_FOOTER(CenterFooter, IWSFooter, 1)
+IWS_HEADER_FOOTER(RightFooter, IWSFooter, 2)
+
+static void IWSSetSectionProperty(id section, NSString *property, id value)
+{
+    id root = IWSDocumentRoot(section);
+    NSUInteger index = [[root sections] indexOfObjectIdenticalTo:section];
+    if (index == NSNotFound) return;
+    IWSEnqueue(root, [[NSClassFromString(@"TPChangeSectionPropertyCommand") alloc] initWithDocumentRoot:root sectionIndex:index sectionProperty:property sectionValue:value]);
+}
+
+- (BOOL)scriptDifferentFirstPage { return [self pageMasterFirstPageHidesHeaderFooter]; }
+- (void)setScriptDifferentFirstPage:(BOOL)flag { IWSSetSectionProperty(self, @"TPSectionPropertyFirstPageHidesHeaderFooter", @(flag)); }
+
+- (BOOL)scriptReuseHeadersAndFooters { return [self inheritPreviousHeaderFooter]; }
+- (void)setScriptReuseHeadersAndFooters:(BOOL)flag { IWSSetSectionProperty(self, @"TPSectionPropertyInheritPreviousHeaderFooter", @(flag)); }
+
+// The page numbers of a section either go on from the section before
+// (kind 0) or start again at a number (kind 1).
+- (id)scriptPageNumberStart
+{
+    return [self sectionPageNumberKind] == 1 ? @([self sectionPageNumberStart]) : nil;
+}
+
+- (void)setScriptPageNumberStart:(id)value
+{
+    BOOL restarts = [value isKindOfClass:[NSNumber class]];
+    if (restarts && [value integerValue] < 1) {
+        IWSFail(errAECoercionFail, @"Page numbers start at 1 or more.");
+        return;
+    }
+    IWSPerformGrouped(IWSDocumentRoot(self), ^{
+        IWSSetSectionProperty(self, @"TPSectionPropertyPageNumberKind", @(restarts ? 1 : 0));
+        if (restarts) IWSSetSectionProperty(self, @"TPSectionPropertyPageNumberStart", @([value unsignedIntValue]));
+    });
+}
+
+@end
+
+#pragma mark - Breaks and fields
+
+// Things made at a place in text that are a single character there. A page
+// break and a column break are just that; a section break makes a section,
+// and the fields are attachments.
+static id IWSMakeInText(NSCreateCommand *command, id subject, id (^make)(id text, id storage, NSUInteger location))
+{
+    id text = nil;
+    NSUInteger location = 0;
+    if (!IWSTextInsertion(command, subject, &text, &location)) return nil;
+    return make(text, [text storage], location);
+}
+
+static id IWSMakeCharacter(NSCreateCommand *command, id subject, unichar character)
+{
+    return IWSMakeInText(command, subject, ^id(id text, id storage, NSUInteger location) {
+        IWSReplaceText(storage, NSMakeRange(location, 0), [NSString stringWithCharacters:&character length:1]);
+        return [IWSTextRange(text, NSMakeRange(location, 1)) objectSpecifier];
+    });
+}
+
+static id IWSMakeField(NSCreateCommand *command, id subject, NSString *class)
+{
+    return IWSMakeInText(command, subject, ^id(id text, id storage, NSUInteger location) {
+        id root = IWSDocumentRoot(storage);
+        id attachment = [[NSClassFromString(class) alloc] initWithContext:[root context]];
+        id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:NSMakeRange(location, 0)];
+        IWSEnqueue(root, [[NSClassFromString(@"TSWPInsertAttachmentCommand") alloc] initWithStorage:storage selection:selection attachment:attachment dolcContext:nil]);
+        return [IWSTextRange(text, NSMakeRange(location, 1)) objectSpecifier];
+    });
+}
+
+static id IWSMakeSection(NSCreateCommand *command, id subject)
+{
+    return IWSMakeInText(command, subject, ^id(id text, id storage, NSUInteger location) {
+        id root = IWSDocumentRoot(storage);
+        if (storage != [root bodyStorage]) return IWSFail(errAEEventFailed, @"A section begins in the body text of a document.");
+        NSUInteger count = [[root sections] count];
+        id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:NSMakeRange(location, 0)];
+        IWSEnqueue(root, [[NSClassFromString(@"TPInsertSectionBreakCommand") alloc] initWithStorage:storage selection:selection replaceParagraphBreak:NO]);
+        if ([[root sections] count] == count) return IWSFail(errAEEventFailed, @"A section can’t begin there.");
+        // The break ends the section it is put in; the new one comes after.
+        id section = [storage sectionAtCharIndex:MIN(location + 1, [storage length] - 1) effectiveRange:NULL];
+        return [section objectSpecifier];
+    });
+}
+
+@interface IWSPages : NSObject
+@end
+
+@implementation IWSPages
+
++ (void)load
+{
+    if (!IWSIsPages()) return;
+    IWSCopyMethods("IWSPagesDocument", "TPMacDocument");
+    IWSCopyMethods("IWSPagesSection", "TPSection");
+    IWSAddMethods("IWSPagesDocumentItems", "TPMacDocument");
+    IWSCopyMethods("IWSPagesItem", "TMAScriptInfoProxy");
+    IWSRegisterCreator('cPBk', ^id(NSCreateCommand *command, id container) { return IWSMakeCharacter(command, container, 0x0005); });
+    IWSRegisterCreator('cCBk', ^id(NSCreateCommand *command, id container) { return IWSMakeCharacter(command, container, 0x000C); });
+    IWSRegisterCreator('cPgN', ^id(NSCreateCommand *command, id container) { return IWSMakeField(command, container, @"TSWPPageNumberAttachment"); });
+    IWSRegisterCreator('cPgC', ^id(NSCreateCommand *command, id container) { return IWSMakeField(command, container, @"TSWPPageCountAttachment"); });
+    IWSRegisterCreator('cSec', ^id(NSCreateCommand *command, id container) { return IWSMakeSection(command, container); });
+}
+
+@end

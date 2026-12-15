@@ -492,6 +492,8 @@ static NSUInteger IWSTextIndex(id text)
     // tell document 1 to make new paragraph style, with properties {…}
     for (Class class in @[[IWSParagraphStyle class], [IWSCharacterStyle class], [IWSListStyle class]]) {
         IWSRegisterCreator([class classCode], ^id(NSCreateCommand *command, id container) {
+            // `at end of paragraph styles of document 1` gives a style of the document.
+            if ([container isKindOfClass:[IWSStyle class]]) container = IWSDocumentForRoot([container documentRoot]);
             if (![container isKindOfClass:[NSDocument class]]) return nil;
             IWSStyle *style = [[class alloc] init];
             IWSApplyProperties(command, style);

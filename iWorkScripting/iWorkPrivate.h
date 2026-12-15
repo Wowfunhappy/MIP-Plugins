@@ -254,8 +254,38 @@ typedef struct {
 - (NSUInteger)paragraphIndexAtCharIndex:(NSUInteger)index;
 - (NSUInteger)paragraphLevelAtCharIndex:(NSUInteger)index;
 - (NSUInteger)paragraphCount;
+- (id)sectionAtCharIndex:(NSUInteger)index effectiveRange:(NSRange *)range;
+- (BOOL)highlightsAllowed;
+- (id)firstHighlightForSelectionRange:(NSRange)range outRange:(NSRange *)outRange;
+- (NSRange)rangeForHighlight:(id)highlight;
+- (id)changeAtCharIndex:(NSUInteger)index outRange:(NSRange *)range;
+- (NSRange)rangeForChange:(id)change;
+- (NSUInteger)attachmentCount;
+- (id)attachmentAtAttachmentIndex:(NSUInteger)index outCharIndex:(NSUInteger *)charIndex;
+- (NSUInteger)footnoteCount;
+- (id)footnoteAtFootnoteIndex:(NSUInteger)index outCharIndex:(NSUInteger *)charIndex;
+// TSWPHighlight
+- (id)author;
+- (id)storage;
+// TSWPChange
+- (BOOL)isDeletion;
+- (id)parentStorage;
+// TSWPFootnoteReferenceAttachment
+- (id)containedStorage;
+// TSWPAttachment, TSWPDrawableAttachment
+- (NSUInteger)findCharIndex;
+- (id)drawable;
+// TSWPApplyHighlightTextCommand, TSDCommentStorageApplyCommand,
+// TSWPApplyChangesInRangeCommand
+- (id)initWithStorage:(id)storage addTextCommentSelection:(id)selection showComment:(BOOL)show author:(id)author;
+- (id)initWithStorage:(id)storage removeHighlightSelection:(id)selection;
+- (id)initWithContext:(id)context commentStorage:(id)commentStorage commentString:(NSString *)string;
+- (id)initWithStorage:(id)storage range:(NSRange)range selectionRange:(NSRange)selectionRange accept:(BOOL)accept forceAll:(BOOL)forceAll;
 // TSWPSelection
 - (id)initWithRange:(NSRange)range;
+// TSWPPageNumberAttachment, TSWPPageCountAttachment, TSWPInsertAttachmentCommand
+- (id)initWithContext:(id)context;
+- (id)initWithStorage:(id)storage selection:(id)selection attachment:(id)attachment dolcContext:(id)dolcContext;
 // TSWPParagraphStyleCommand, TSWPCharacterStyleCommand, TSWPListStyleCommand,
 // TSWPSetParagraphLevelCommand, TSWPStyleRenameCommand
 - (id)initWithStorage:(id)storage selection:(id)selection paragraphStyle:(id)style stripCharacterStyles:(BOOL)strip;
@@ -277,6 +307,9 @@ typedef struct {
 
 @interface NSObject (TSDrawables)
 // TSDDrawableInfo
+- (BOOL)isInlineWithText;
+- (BOOL)isAnchoredToText;
+- (id)owningAttachment;
 - (id)geometry;
 - (void)setGeometry:(id)geometry;
 - (id)parentInfo;
@@ -532,6 +565,48 @@ typedef struct {
 - (id)initWithSheet:(id)sheet context:(id)context;
 @end
 
+@interface NSObject (TPages)
+// TPDocumentRoot
+- (CGSize)pageSize;
+- (double)valueForMargin:(int)margin;
+- (id)settings;
+- (NSArray *)sections;
+- (id)bodyStorage;
+- (BOOL)isChangeTrackingEnabled;
+- (BOOL)hasTrackedChanges;
+// TPCanvasEditor
+- (BOOL)canSetObjectPlacementType:(int)type forInfos:(NSArray *)infos;
+- (void)setObjectPlacementType:(int)type forInfos:(NSArray *)infos;
+- (BOOL)canSetTextWrapType:(int)type forInfos:(NSArray *)infos;
+- (void)setTextWrapType:(int)type forInfos:(NSArray *)infos;
+- (NSInteger)textWrapTypeForInfos:(NSArray *)infos;
+- (BOOL)canSetTextWrapMarginForInfos:(NSArray *)infos;
+- (void)setTextWrapMargin:(double)margin forInfos:(NSArray *)infos;
+- (double)textWrapMarginForInfos:(NSArray *)infos;
+// TPDocumentSettings
+- (BOOL)hasHeaders;
+- (BOOL)hasFooters;
+// TPSection
+- (id)pageMasterForType:(int)type;
+- (BOOL)pageMasterFirstPageHidesHeaderFooter;
+- (BOOL)inheritPreviousHeaderFooter;
+- (unsigned int)sectionPageNumberKind;
+- (unsigned int)sectionPageNumberStart;
+// TPPageMaster
+- (id)headerFooter:(int)type fragmentAtIndex:(int)index;
+// TPChangeDocumentPrinterOptionsCommand, TPChangeMarginCommand,
+// TPChangeHeaderFooterVisibilityCommand, TPChangeSectionPropertyCommand,
+// TPInsertSectionBreakCommand
+- (id)initWithContext:(id)context pageSize:(CGSize)size paperID:(id)paperID;
+- (id)initWithContext:(id)context margin:(int)margin value:(double)value coalesceable:(BOOL)coalesceable;
+- (id)initWithContext:(id)context type:(int)type visible:(BOOL)visible coalesceable:(BOOL)coalesceable;
+- (id)initWithDocumentRoot:(id)root sectionIndex:(NSUInteger)index sectionProperty:(NSString *)property sectionValue:(id)value;
+- (id)initWithStorage:(id)storage selection:(id)selection replaceParagraphBreak:(BOOL)replace;
+// TPTrackChangesCommand, TPInsertFootnoteCommand
+- (id)initWithDocumentRoot:(id)root trackChanges:(BOOL)track;
+- (id)initWithStorage:(id)storage selection:(id)selection;
+@end
+
 @interface NSObject (TMAScriptingTables)
 // TMAScriptTableInfoProxy
 - (id)tableInfo;
@@ -605,13 +680,29 @@ typedef struct {
 - (void)setOpacity:(CGFloat)opacity;
 @end
 
+@protocol TSWPHighlight
+- (NSDate *)date;
+@end
+
+@protocol TSWPChange
+- (id)session;
+- (NSDate *)date;
+@end
+
 @protocol TSWPLineSpacing
 - (int)mode;
 - (CGFloat)amount;
 @end
 
 // What text objects and style objects both implement (Text.m, Styles.m).
+@interface NSObject (TPagesScripting)
+// TPMacDocument, TPSection
+- (id)scriptBodyText;
+@end
+
 @interface NSObject (IWSFormattable)
+- (NSArray *)scriptComments;
+- (NSArray *)scriptFootnotes;
 - (id)iwsDocumentRoot;
 - (NSValue *)iwsRangeValue;
 - (id)iwsValueForProperty:(int)property;
