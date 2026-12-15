@@ -694,6 +694,22 @@ typedef struct {
 - (unsigned short)numberOfHeaderRows;
 - (unsigned short)numberOfHeaderColumns;
 - (unsigned short)numberOfFooterRows;
+- (IWSCellRange)minPopulatedCellRange;
+// TSTConfiguration
++ (id)sharedTableConfiguration;
+- (BOOL)disableImplicitNaming;
+- (void)setDisableImplicitNaming:(BOOL)flag;
+// TSTTableInfo, TSTTableModel, TSTTableSortRule: sorting
+- (IWSCellRange)bodyRowRange;
+- (id)mappingForSortWithRules:(NSArray *)rules inRowRange:(NSRange)rows;
++ (id)ruleWithColumnIndex:(unsigned char)column direction:(int)direction;
+// TSTTableInfo, TSTCommandPaste: pasting the cells of a copy of a part of a table
+- (id)editingState;
+- (id)initWithContext:(id)context fromSourceInfo:(id)tableInfo cellRegion:(id)region carrySelection:(BOOL)carry waitForCalcEngine:(BOOL)wait;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection fromSource:(id)source sourceDescription:(id)description styleMapper:(id)mapper pasteType:(int)type pasteSource:(int)pasteSource originalRangeForMove:(IWSCellRange)range;
+// TSTCommandSort, TSTCommandFillCells
+- (id)initWithTableInfo:(id)tableInfo mapping:(id)mapping;
+- (id)initWithTableInfo:(id)tableInfo sourceSelection:(id)source targetSelection:(id)target fillDirection:(int)direction context:(id)context styleMapper:(id)mapper;
 // TSTCellRegion
 + (id)regionFromRange:(IWSCellRange)range;
 + (id)region:(id)region addingRange:(IWSCellRange)range;
@@ -747,6 +763,7 @@ typedef struct {
 - (double)numberAtIndex:(NSUInteger)index;
 - (BOOL)booleanAtIndex:(NSUInteger)index;
 - (NSDate *)dateAtIndex:(NSUInteger)index;
+- (id)initWithItems:(NSArray *)items context:(id)context;
 // The commands
 - (id)initWithTableInfo:(id)tableInfo newCell:(id)cell cellID:(IWSCellID)cellID;
 - (id)initWithTableInfo:(id)tableInfo selection:(id)selection desiredAutomaticState:(BOOL)automatic;
@@ -1054,6 +1071,9 @@ typedef struct {
 - (IWSCellRange)cellRange;
 - (id)p_textStyle;
 - (int)p_formatTypeForScriptFormatValue:(id)value;
+- (id)scriptAddRowAboveCommand:(NSScriptCommand *)command;
+- (id)scriptAddRowBelowCommand:(NSScriptCommand *)command;
+- (id)scriptAddColumnBeforeCommand:(NSScriptCommand *)command;
 // TMAScriptCellWrapper
 - (id)initWithTableInfoProxy:(id)proxy cellID:(IWSCellID)cellID;
 - (int)p_getCell:(id *)cell;
@@ -1096,6 +1116,13 @@ typedef struct {
 + (id)scriptingDocumentWindowControllerForDocumentRoot:(id)documentRoot;
 + (BOOL)getPoint:(CGPoint *)point forScriptValue:(id)value;
 + (id)scriptValueForPoint:(CGPoint)point;
+// Cocoa Scripting: NSScriptTypeDescription and NSScriptListTypeDescription
+// (the type of a key), NSScriptObjectSpecifier (the type of what it names)
+- (BOOL)isList;
+- (id)initWithElementTypeDescription:(id)type;
+- (id)elementTypeDescription;
+- (id)_typeDescription;
+- (id)_moreCompleteVariantOfTypeDescription:(id)type;
 @end
 
 // Methods whose names system frameworks also use, with other types. Cast to

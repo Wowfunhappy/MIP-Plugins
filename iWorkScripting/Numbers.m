@@ -7,7 +7,9 @@
 //  settings of a sheet.
 //
 //  It adds the selection of a document: the cells, the items or the text
-//  that are selected in its window, to read and to set.
+//  that are selected in its window, to read and to set. And it keeps the
+//  window on its sheet, with its selection, when a script sets the size of
+//  an item of another sheet.
 //
 //  It also adds the rules of a table's filter, which only Numbers has: they
 //  can be read, switched on and off and deleted, a rule of the Quick Filter's
@@ -486,9 +488,63 @@ static BOOL IWSCollectSelection(id value, NSMutableArray *ranges, NSMutableArray
     else IWSFail(errAEEventFailed, @"Cells, text and items can't be selected together.");
 }
 
+// set width of chart 1 of sheet 3 of document 1 to 300
+// iWork sets the size of an item, and its rotation and lock, on the item as
+// the window lays it out: it shows the item's sheet and selects the item
+// first. When that was another sheet than the one the window was showing,
+// the sheet and the selection that the window had are put back once the
+// item is changed. ("set properties of" is left alone: it runs in an undo
+// group, and the changes are lost if the sheet is changed back before the
+// group closes.)
+static id IWSSheetOfItem(id proxy)
+{
+    id info = [proxy respondsToSelector:@selector(info)] ? [proxy info] : nil;
+    while (info && ![info isKindOfClass:NSClassFromString(@"TNSheet")]) {
+        info = [info respondsToSelector:@selector(parentInfo)] ? [info parentInfo] : nil;
+    }
+    return info;
+}
+
+static BOOL IWSSetOffTheActiveSheet(NSSetCommand *command)
+{
+    static BOOL setting;
+    if (setting) return NO;
+    if (![@[@"scriptPosition", @"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptLocked"] containsObject:[[command keySpecifier] key] ?: @""]) return NO;
+    id receivers = [command evaluatedReceivers];
+    id item = [receivers isKindOfClass:[NSArray class]] ? [receivers firstObject] : receivers;
+    if (![item isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return NO;
+    id sheet = IWSSheetOfItem(item);
+    id document = nil, documentRoot = sheet ? IWSDocumentRoot(sheet) : nil;
+    for (NSDocument *each in [NSApp orderedDocuments]) {
+        if ([each respondsToSelector:@selector(documentRoot)] && [(id)each documentRoot] == documentRoot) document = each;
+    }
+    id controller = [document p_scriptingDocumentWindowController];
+    id shown = [controller activeSheet];
+    if (!sheet || !shown || shown == sheet) return NO;
+    id selection = [document scriptSelection];
+    setting = YES;
+    @try {
+        [command performDefaultImplementation];
+    }
+    @finally {
+        setting = NO;
+    }
+    if ([controller activeSheet] != shown) {
+        NSUInteger index = [IWSSheets(document) indexOfObject:shown];
+        if (index != NSNotFound) {
+            [document setScriptActiveSheet:[[document scriptAllSheets] objectAtIndex:index]];
+            [document setScriptSelection:selection];
+        }
+    }
+    return YES;
+}
+
 + (void)load
 {
     IWSAddMethods("IWSNumbersDocument", "TNMacDocument");
+    IWSRegisterCommandHandler([NSSetCommand class], ^BOOL (id command) {
+        return IWSSetOffTheActiveSheet(command);
+    });
 }
 
 @end

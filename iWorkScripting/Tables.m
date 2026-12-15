@@ -5,7 +5,8 @@
 //  The apps' own dictionary has tables, ranges, cells, rows and columns with
 //  the basic properties. This adds:
 //  - formulas that can be set, and values that keep their type (dates,
-//    booleans);
+//    booleans) and leave the format of their cell alone;
+//  - formulas with their references written as coordinates;
 //  - value, formula and formatted value of a whole range, row or column as
 //    lists, read or written in one event and undone in one step;
 //  - bold, italic, underline and strikethrough of cells;
@@ -15,7 +16,9 @@
 //  - hidden rows and columns, merged ranges, comments on cells;
 //  - whether a table shows its name and has alternating rows;
 //  - "make new row" and "make new column" with properties, with data, and
-//    outside a tell block.
+//    outside a tell block;
+//  - Autofill ("fill down" and the others), "paste style", and "sort" by
+//    several columns.
 //
 //  iWork's scripting objects for the cells of a table (TMAScriptCellWrapper
 //  and the others, all TMAScriptCellRangeWrapper) hold the table's proxy and
@@ -58,6 +61,15 @@ static id IWSSelection(id range)
 static void IWSPerform(id tableInfo, id command)
 {
     if (command) IWSEnqueue(IWSDocumentRoot(tableInfo), command);
+}
+
+// Some of iWork's commands leave the cells that they changed selected. This
+// runs a block and puts the selection of the table back as it was.
+static void IWSKeepingSelection(id tableInfo, void (^block)(void))
+{
+    id editingState = [tableInfo editingState], selection = [editingState selection];
+    block();
+    if (selection && ![selection isEqual:[editingState selection]]) [(id)editingState setSelection:selection];
 }
 
 static BOOL IWSCanChange(id range)
@@ -250,6 +262,16 @@ static NSUInteger IWSPopUpMenuIndexOfItem(id model, id value)
     return NSNotFound;
 }
 
+// Chooses an item of the cell's menu. cell is a copy of the one in the table.
+static void IWSChoosePopUpMenuIndex(id cellWrapper, id cell, NSUInteger index)
+{
+    IWSCellFields *fields = IWSFields(cell);
+    fields->valueType = IWSCellValueNumber;
+    fields->value.number = index;
+    id tableInfo = IWSTableInfo(cellWrapper);
+    IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetCell") alloc] initWithTableInfo:tableInfo newCell:cell cellID:[cellWrapper cellRange].origin]);
+}
+
 #pragma mark Values
 
 static id IWSCellValue(id cell)
@@ -274,13 +296,64 @@ static id IWSCellValue(id cell)
     return nil;
 }
 
-static NSString *IWSCellFormula(id cellWrapper)
+static BOOL IWSWritingCoordinates;
+
+// The formula as the formula bar has it, where a cell is called by the
+// headers of its column and row if they have text ("Rent Jan"); or with
+// every cell called by its coordinates ("B2", "Costs::B2"), which is what the
+// formula bar would show if no header had any text. Both can be given back
+// to a cell as its formula.
+static NSString *IWSCellFormulaText(id cellWrapper, BOOL coordinates)
 {
     id cell = IWSCell(cellWrapper);
     if (!cell || !IWSFields(cell)->formula) return nil;
     id formula = [NSClassFromString(@"TSTFormula") formulaForCell:cell atCellID:[cellWrapper cellRange].origin inTable:IWSTableInfo(cellWrapper)];
-    NSString *text = [formula formulaDetokenizedText];
+    // References are named after headers unless the configuration of
+    // tables, which is the app's and not a document's, says otherwise.
+    id configuration = [NSClassFromString(@"TSTConfiguration") sharedTableConfiguration];
+    BOOL wasDisabled = [configuration disableImplicitNaming];
+    NSString *text = nil;
+    @try {
+        if (coordinates) [configuration setDisableImplicitNaming:YES];
+        IWSWritingCoordinates = coordinates;
+        text = [formula formulaDetokenizedText];
+    }
+    @finally {
+        IWSWritingCoordinates = NO;
+        [configuration setDisableImplicitNaming:wasDisabled];
+    }
     return text ? [@"=" stringByAppendingString:text] : nil;
+}
+
+// Without header names a reference to a whole row is written as the number
+// of the row, "2", which typed into a formula is the number 2. "2:2" is the
+// row.
+@interface IWSReferenceNode : NSObject
+@end
+
+@implementation IWSReferenceNode
+
+- (id)formulaPlainText
+{
+    NSString *text = ZKOrig(id);
+    if (!IWSWritingCoordinates || ![text length]) return text;
+    IWSRangeReference reference = [self rangeReference];
+    if (reference.topLeft.column != 0xff || reference.topLeft.row == 0xffff) return text;
+    NSRange table = [text rangeOfString:@"::" options:NSBackwardsSearch];
+    NSString *rows = table.length ? [text substringFromIndex:NSMaxRange(table)] : text;
+    return [rows rangeOfString:@":"].length ? text : [NSString stringWithFormat:@"%@:%@", text, rows];
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSReferenceNode", "TSTReferenceNode");
+}
+
+@end
+
+static NSString *IWSCellFormula(id cellWrapper)
+{
+    return IWSCellFormulaText(cellWrapper, NO);
 }
 
 // What the text would become if it were typed into the cell.
@@ -289,6 +362,53 @@ static id IWSCellFromText(id cellWrapper, NSString *text)
     id cell = [[NSClassFromString(@"TSTCell") alloc] init];
     NSAttributedString *string = [[NSAttributedString alloc] initWithString:text];
     [IWSTableInfo(cellWrapper) updateCell:cell atCellID:[cellWrapper cellRange].origin fromAttributedString:string andTextTableBlock:nil pasteSource:0 pasteAsPlainTextRules:NO];
+    return cell;
+}
+
+// A number as it would be typed into a cell: with as many digits as it
+// takes to tell it from every other number, and the decimal separator of
+// the user's locale.
+static NSString *IWSTextForNumber(NSNumber *number)
+{
+    double value = [number doubleValue];
+    NSString *text = nil;
+    for (int digits = 15; digits <= 17; digits++) {
+        text = [NSString stringWithFormat:@"%.*g", digits, value];
+        if ([text doubleValue] == value) break;
+    }
+    NSString *separator = [[NSLocale currentLocale] objectForKey:NSLocaleDecimalSeparator];
+    return separator ? [text stringByReplacingOccurrencesOfString:@"." withString:separator] : text;
+}
+
+// The format that the cell was given, as against one it has taken from its
+// content (TSUFormatType; automatic for the latter).
+static int IWSExplicitFormatType(id cell)
+{
+    enum { IWSCurrentFormatIsExplicit = 0x10 };
+    IWSCellFields *fields = cell ? IWSFields(cell) : NULL;
+    return fields && (fields->explicitFormatFlags & IWSCurrentFormatIsExplicit) ? fields->currentFormat.type : IWSFormatTypeAutomatic;
+}
+
+// A cell with the currency format keeps it when a number is typed into it,
+// and so does one with the duration format. iWork's setter gives the number
+// the automatic format instead. Here the cell is made as typing would leave
+// it, a copy of the one in the table, and is then given the exact number and
+// the format the cell had. A duration is a number of seconds. Returns nil if
+// the copy didn't come out as a number.
+static id IWSCellWithNumber(id cellWrapper, id cell, double number)
+{
+    IWSCellFields *fields = IWSFields(cell);
+    IWSCellFormat format = fields->currentFormat;
+    unsigned int formatID = fields->currentFormatID, explicitFlags = fields->explicitFormatFlags;
+    // Typing over the copy rids it of a formula and of what came with it.
+    NSAttributedString *zero = [[NSAttributedString alloc] initWithString:@"0"];
+    [IWSTableInfo(cellWrapper) updateCell:cell atCellID:[cellWrapper cellRange].origin fromAttributedString:zero andTextTableBlock:nil pasteSource:0 pasteAsPlainTextRules:NO];
+    if (fields->formula || (fields->valueType != IWSCellValueNumber && fields->valueType != IWSCellValueDuration)) return nil;
+    fields->valueType = format.type == IWSFormatTypeDuration ? IWSCellValueDuration : IWSCellValueNumber;
+    fields->value.number = number;
+    fields->currentFormat = format;
+    fields->currentFormatID = formatID;
+    fields->explicitFormatFlags = explicitFlags;
     return cell;
 }
 
@@ -699,6 +819,30 @@ static BOOL IWSFormatCellsOfType(id range, int type, NSString *name, id (^comman
     return found;
 }
 
+// The cells of the range that hold a duration, as a TSTCellRegion; nil if
+// there are none. Only the cells that have something in them are looked at.
+static id IWSDurationCells(id range)
+{
+    IWSCellRange cellRange = [range cellRange], populated = [IWSTableModel(range) minPopulatedCellRange];
+    if (populated.origin.row == 0xffff || populated.origin.column == 0xff) return nil;
+    NSUInteger top = MAX(cellRange.origin.row, populated.origin.row), left = MAX(cellRange.origin.column, populated.origin.column);
+    NSUInteger bottom = MIN(cellRange.origin.row + cellRange.size.rows, populated.origin.row + populated.size.rows);
+    NSUInteger right = MIN(cellRange.origin.column + cellRange.size.columns, populated.origin.column + populated.size.columns);
+    id proxy = [range tableInfoProxy], region = nil;
+    for (NSUInteger row = top; row < bottom; row++) {
+        for (NSUInteger column = left; column < right; column++) {
+            @autoreleasepool {
+                id cell = IWSCell(IWSCellWrapper(proxy, row, column));
+                if (!cell || IWSFields(cell)->valueType != IWSCellValueDuration) continue;
+                IWSCellRange one = { { (unsigned short)row, (unsigned char)column, 0 }, { 1, 1 } };
+                Class regions = NSClassFromString(@"TSTCellRegion");
+                region = region ? [regions region:region addingRange:one] : [regions regionFromRange:one];
+            }
+        }
+    }
+    return region;
+}
+
 enum { IWSDecimalPlacesAutomatic = 253 };
 
 static const FourCharCode IWSNegativeStyleCodes[] = { 'NSmi', 'NSrd', 'NSpa', 'NSrp' };
@@ -758,6 +902,11 @@ static id IWSMergedRanges(id tableModel)
 - (id)scriptFormula
 {
     return IWSCollect(self, ^id (id cellWrapper) { return IWSCellFormula(cellWrapper); });
+}
+
+- (id)scriptCoordinateFormula
+{
+    return IWSCollect(self, ^id (id cellWrapper) { return IWSCellFormulaText(cellWrapper, YES); });
 }
 
 // missing value in the list leaves a cell as it is, so that the formulas
@@ -852,6 +1001,29 @@ static id IWSMergedRanges(id tableModel)
     // Sliders, checkboxes and the other controls are for Numbers alone.
     // (iWork's setter says as much, after selecting the cells.)
     if (type == IWSFormatTypeInvalid) { IWSFail(errAEEventFailed, @"The cells of this table can’t have that format."); return; }
+    if (!IWSCanChange(self)) return;
+    // A duration takes no format but number, text and pop-up menu: the
+    // command for any other leaves it as it is. As a number (of days, which
+    // is what the number format makes of it) it takes them all, and so the
+    // durations are made numbers first, in the same step for Undo.
+    BOOL takesDurations = type == IWSFormatTypeAutomatic || type == IWSFormatTypeNumber || type == IWSFormatTypeText || type == IWSFormatTypePopUpMenu || type == IWSFormatTypeDuration;
+    id durations = takesDurations ? nil : IWSDurationCells(self);
+    if (durations && type == IWSFormatTypeDateTime) {
+        IWSFail(errAEEventFailed, @"A duration can’t have the date and time format.");
+        return;
+    }
+    id tableInfo = IWSTableInfo(self);
+    IWSPerformGrouped(IWSDocumentRoot(tableInfo), ^{
+        if (durations) {
+            id selection = [[NSClassFromString(@"TSTTableSelection") alloc] initWithTableModel:[tableInfo tableModel] cellRegion:durations];
+            IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandCoerceMultipleCells") alloc] initWithTableInfo:tableInfo selection:selection desiredFormatType:IWSFormatTypeNumber desiredFormatIsGenericNumber:NO forceExplicit:YES]);
+        }
+        [self iwsSetFormatType:type];
+    });
+}
+
+- (void)iwsSetFormatType:(int)type
+{
     IWSFormatCells(self, ^id (id tableInfo, id selection) {
         if (type == IWSFormatTypeAutomatic) {
             return [[NSClassFromString(@"TSTCommandSetAutomaticFormat") alloc] initWithTableInfo:tableInfo selection:selection desiredAutomaticState:YES];
@@ -1168,6 +1340,136 @@ static id IWSMergedRanges(id tableModel)
     return cell ? IWSDescriptor(IWSPopUpMenuItems(IWSPopUpMenuModel(cell))) : nil;
 }
 
+// The menu of the first cell, with new items, for every cell of the range.
+// A menu that has an empty first item, for a cell with nothing chosen, keeps
+// it. A cell keeps its value if that is still an item, and otherwise gets
+// the first item.
+- (void)setScriptPopUpMenuItems:(id)value
+{
+    if (!IWSCanChange(self)) return;
+    NSArray *items = [value isKindOfClass:[NSAppleEventDescriptor class]] ? IWSObjectForDescriptor(value) : value;
+    BOOL valid = [items isKindOfClass:[NSArray class]] && [items count] > 0 && [items count] <= 250 && [[NSSet setWithArray:items] count] == [items count];
+    for (id item in valid ? items : nil) {
+        if (![item isKindOfClass:[NSString class]] || ![item length]) valid = NO;
+    }
+    if (!valid) {
+        IWSFail(errAECoercionFail, @"The items of a pop-up menu are a list of 1 to 250 different texts, none of them empty.");
+        return;
+    }
+    __block IWSCellFormat format = IWSFormat(self);
+    if (format.type != IWSFormatTypePopUpMenu) {
+        IWSFail(errAEEventFailed, @"Set the format of the cells to pop up menu first.");
+        return;
+    }
+    id oldModel = format.multipleChoiceList.data;
+    BOOL hasEmptyItem = [[oldModel choices] count] && [oldModel valueTypeOfItemAtIndex:0] == IWSPopUpItemNone;
+    NSMutableArray *choices = [NSMutableArray array];
+    if (hasEmptyItem) [choices addObject:[[NSClassFromString(@"TSCENilCellValue") alloc] init]];
+    for (NSString *item in items) [choices addObject:[[NSClassFromString(@"TSCEStringCellValue") alloc] initWithString:item]];
+    id tableInfo = IWSTableInfo(self);
+    id model = [[NSClassFromString(@"TSTPopUpMenuModel") alloc] initWithItems:choices context:[tableInfo context]];
+    // What each cell has now, to choose again from the new menu.
+    IWSCellRange cellRange = [self cellRange];
+    id proxy = [self tableInfoProxy];
+    NSMutableArray *chosen = [NSMutableArray array];
+    for (NSUInteger row = 0; row < cellRange.size.rows; row++) {
+        for (NSUInteger column = 0; column < cellRange.size.columns; column++) {
+            id cell = IWSCell(IWSCellWrapper(proxy, cellRange.origin.row + row, cellRange.origin.column + column));
+            [chosen addObject:(cell && IWSPopUpMenuModel(cell) ? IWSCellValue(cell) : nil) ?: [NSNull null]];
+        }
+    }
+    format.multipleChoiceList.data = model;
+    format.multipleChoiceList.formatID = 0;
+    IWSPerformGrouped(IWSDocumentRoot(tableInfo), ^{
+        IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetExplicitFormat") alloc] initWithTableInfo:tableInfo selection:IWSSelection(self) cellFormat:format]);
+        NSUInteger each = 0;
+        for (NSUInteger row = 0; row < cellRange.size.rows; row++) {
+            for (NSUInteger column = 0; column < cellRange.size.columns; column++) {
+                id wrapper = IWSCellWrapper(proxy, cellRange.origin.row + row, cellRange.origin.column + column);
+                id cell = IWSCell(wrapper), was = chosen[each++];
+                id menu = cell ? IWSPopUpMenuModel(cell) : nil;
+                if (!menu) continue;
+                NSUInteger index = was == [NSNull null] && hasEmptyItem ? 0 : IWSPopUpMenuIndexOfItem(menu, was);
+                if (index == NSNotFound) index = hasEmptyItem ? 1 : 0;
+                IWSCellFields *fields = IWSFields(cell);
+                if (fields->valueType == IWSCellValueNumber && fields->value.number == index) continue;
+                IWSChoosePopUpMenuIndex(wrapper, cell, index);
+            }
+        }
+    });
+}
+
+- (id)scriptTable
+{
+    return [self tableInfoProxy];
+}
+
+#pragma mark Autofill
+
+// fill down range "C2:C10" of table 1
+// Table > Autofill Cells > Autofill Down and the others: the cells of the
+// first row of the range (the last, to fill up; the first or last column,
+// to fill right or left) are copied into the rest of it, as dragging the
+// fill handle of those cells over the range would. (That goes on with a
+// series where it sees one: below "a" comes "b".)
+enum { IWSFillDown = 1, IWSFillUp, IWSFillRight, IWSFillLeft };
+
+- (id)iwsFill:(int)direction
+{
+    if (!IWSCanChange(self)) return nil;
+    IWSCellRange target = [self cellRange], source = target;
+    BOOL vertical = direction == IWSFillDown || direction == IWSFillUp;
+    if ((vertical ? target.size.rows : target.size.columns) < 2) {
+        return IWSFail(errAEEventFailed, vertical ? @"A range must have two rows or more to be filled down or up." : @"A range must have two columns or more to be filled right or left.");
+    }
+    if (direction == IWSFillUp) source.origin.row += target.size.rows - 1;
+    if (direction == IWSFillLeft) source.origin.column += target.size.columns - 1;
+    if (vertical) source.size.rows = 1;
+    else source.size.columns = 1;
+    id tableInfo = IWSTableInfo(self);
+    IWSKeepingSelection(tableInfo, ^{
+        IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandFillCells") alloc] initWithTableInfo:tableInfo sourceSelection:IWSSelectionForRange(tableInfo, source) targetSelection:IWSSelection(self) fillDirection:direction context:nil styleMapper:nil]);
+    });
+    return nil;
+}
+
+// paste style range "B2:D9" of table 1 from cell "B1" of table 1
+// Format > Copy Style on some cells and Paste Style on others, without the
+// clipboard: the cells get the format, fill, borders, font and alignment of
+// the others, and keep what is in them. Paste Style takes its cells from a
+// table on the clipboard; here that table is a copy of the cells to take the
+// style from, which belongs to no sheet.
+- (id)handlePasteStyleScriptCommand:(NSScriptCommand *)command
+{
+    enum { IWSPasteTypeStyle = 8 };
+    if (!IWSCanChange(self)) return nil;
+    id source = [[command evaluatedArguments] objectForKey:@"Source"];
+    if ([source isKindOfClass:[NSScriptObjectSpecifier class]]) source = [source objectsByEvaluatingSpecifier];
+    if (![source isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")]) {
+        return IWSFail(errAEParamMissed, @"Give the cells to take the style from: paste style (some cells) from (a cell or range).");
+    }
+    id tableInfo = IWSTableInfo(self), sourceInfo = IWSTableInfo(source);
+    if (IWSDocumentRoot(sourceInfo) != IWSDocumentRoot(tableInfo)) {
+        return IWSFail(errAEEventFailed, @"The cells to take the style from must be in the same document.");
+    }
+    id region = [NSClassFromString(@"TSTCellRegion") regionFromRange:[source cellRange]];
+    // No range that the cells are moved from: this isn't a move.
+    IWSCellRange nowhere = { { 0xffff, 0xff, 0 }, { 0, 0 } };
+    // Copying and pasting leave the cells they were about selected.
+    IWSKeepingSelection(sourceInfo, ^{
+        id copy = [[NSClassFromString(@"TSTTableInfo") alloc] initWithContext:[tableInfo context] fromSourceInfo:sourceInfo cellRegion:region carrySelection:NO waitForCalcEngine:YES];
+        IWSKeepingSelection(tableInfo, ^{
+            IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandPaste") alloc] initWithTableInfo:tableInfo selection:IWSSelection(self) fromSource:copy sourceDescription:nil styleMapper:nil pasteType:IWSPasteTypeStyle pasteSource:0 originalRangeForMove:nowhere]);
+        });
+    });
+    return nil;
+}
+
+- (id)handleFillDownScriptCommand:(NSScriptCommand *)command { return [self iwsFill:IWSFillDown]; }
+- (id)handleFillUpScriptCommand:(NSScriptCommand *)command { return [self iwsFill:IWSFillUp]; }
+- (id)handleFillRightScriptCommand:(NSScriptCommand *)command { return [self iwsFill:IWSFillRight]; }
+- (id)handleFillLeftScriptCommand:(NSScriptCommand *)command { return [self iwsFill:IWSFillLeft]; }
+
 - (id)scriptCustomFormatName
 {
     IWSCellFormat format = IWSFormat(self);
@@ -1226,16 +1528,23 @@ static id IWSMergedRanges(id tableModel)
         // iWork's setter makes a boolean of any number if the cell holds a
         // boolean now, and a number otherwise. The other way goes as text.
         BOOL cellIsBoolean = cell && IWSFields(cell)->valueType == IWSCellValueBoolean;
-        BOOL cellIsCheckbox = cell && IWSFields(cell)->currentFormat.type == IWSFormatTypeCheckbox;
+        int format = cell ? IWSFields(cell)->currentFormat.type : IWSFormatTypeAutomatic;
+        BOOL cellIsCheckbox = format == IWSFormatTypeCheckbox;
+        if (!IWSIsBoolean(value) && (format == IWSFormatTypeCurrency || format == IWSFormatTypeDuration)) {
+            id newCell = IWSCellWithNumber(self, cell, [value doubleValue]);
+            id tableInfo = IWSTableInfo(self);
+            if (newCell) {
+                IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetCell") alloc] initWithTableInfo:tableInfo newCell:newCell cellID:[self cellRange].origin]);
+                return;
+            }
+        }
+        // In a cell with the text format a number is text, as if typed.
+        if (!IWSIsBoolean(value) && IWSExplicitFormatType(cell) == IWSFormatTypeText) value = IWSTextForNumber(value);
         if (IWSIsBoolean(value) && !cellIsBoolean) {
             NSString *word = [value boolValue] ? @"TRUE" : @"FALSE";
             value = [[NSBundle mainBundle] localizedStringForKey:word value:word table:@"TSTables"];
-        } else if (!IWSIsBoolean(value) && cellIsBoolean && !cellIsCheckbox) {
-            NSNumberFormatter *formatter = [[NSNumberFormatter alloc] init];
-            [formatter setNumberStyle:NSNumberFormatterDecimalStyle];
-            [formatter setUsesGroupingSeparator:NO];
-            [formatter setMaximumFractionDigits:15];
-            value = [formatter stringFromNumber:value];
+        } else if ([value isKindOfClass:[NSNumber class]] && !IWSIsBoolean(value) && cellIsBoolean && !cellIsCheckbox) {
+            value = IWSTextForNumber(value);
         }
     }
     ZKOrig(void, value);
@@ -1249,11 +1558,7 @@ static id IWSMergedRanges(id tableModel)
         IWSFail(errAEEventFailed, @"The pop-up menu of the cell has no such item.");
         return;
     }
-    IWSCellFields *fields = IWSFields(cell);
-    fields->valueType = IWSCellValueNumber;
-    fields->value.number = index;
-    id tableInfo = IWSTableInfo(self);
-    IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetCell") alloc] initWithTableInfo:tableInfo newCell:cell cellID:[self cellRange].origin]);
+    IWSChoosePopUpMenuIndex(self, cell, index);
 }
 
 - (id)scriptFormula
@@ -1278,6 +1583,11 @@ static id IWSMergedRanges(id tableModel)
         return;
     }
     [self setScriptValue:formula];
+}
+
+- (id)scriptCoordinateFormula
+{
+    return IWSCellFormulaText(self, YES);
 }
 
 // What is wrong isn't kept in the cell: the red triangle in the cell works
@@ -1506,6 +1816,97 @@ static void IWSResize(id rowOrColumn, int direction, double size)
     [self iwsResize:IWSRows toSize:height];
 }
 
+// make new row at end of rows, at beginning of rows: iWork adds a row below
+// the last row or above the first, as Add Row Below and Add Row Above do
+// with that row selected, and so a table with footer rows gets one more
+// footer row, and one with header rows one more header row. A row at the
+// end or the beginning is added to the body instead: below its last row or
+// above its first. The same goes for a column at the beginning of a table
+// with header columns. (before and after a row or column stay as they are,
+// what Add Row Above and the others do with that row or column selected.)
+- (id)iwsMakeInBody:(NSCreateCommand *)command made:(BOOL *)made
+{
+    NSPositionalSpecifier *location = [[command evaluatedArguments] objectForKey:@"Location"];
+    if (![location isKindOfClass:[NSPositionalSpecifier class]]) return nil;
+    [location setInsertionClassDescription:[command createClassDescription]];
+    [location evaluate];
+    NSInsertionPosition position = [location position];
+    if ([location insertionContainer] != self || (position != NSPositionBeginning && position != NSPositionEnd)) return nil;
+    id model = [[self tableInfo] tableModel];
+    FourCharCode code = [[command createClassDescription] appleEventCode];
+    if (code == 'NMRw') {
+        NSUInteger headers = [model numberOfHeaderRows], footers = [model numberOfFooterRows], count = [self countOfScriptRows];
+        if (headers + footers >= count) return nil;
+        if (position == NSPositionEnd && footers) {
+            *made = YES;
+            return [[self objectInScriptRowsAtIndex:count - footers - 1] scriptAddRowBelowCommand:command];
+        }
+        if (position == NSPositionBeginning && headers) {
+            *made = YES;
+            return [[self objectInScriptRowsAtIndex:headers] scriptAddRowAboveCommand:command];
+        }
+    } else if (code == 'NMCo') {
+        NSUInteger headers = [model numberOfHeaderColumns];
+        if (position == NSPositionBeginning && headers && headers < [self countOfScriptColumns]) {
+            *made = YES;
+            return [[self objectInScriptColumnsAtIndex:headers] scriptAddColumnBeforeCommand:command];
+        }
+    }
+    return nil;
+}
+
+// iWork refuses a count that it can't make with "Invalid row count" and no
+// more. It removes rows from the end of the body, as long as they are empty,
+// and columns from the right likewise. Its setters also keep only the last
+// 16 bits of the count, which makes 65537 rows 1 and 100000 rows 34464: a
+// count above what a table can have is refused before it gets there.
+- (BOOL)iwsCanSetCount:(NSUInteger)count direction:(int)direction
+{
+    id configuration = [NSClassFromString(@"TSTConfiguration") sharedTableConfiguration];
+    NSUInteger most = [[configuration valueForKey:direction == IWSRows ? @"maxNumberOfRows" : @"maxNumberOfColumns"] unsignedIntegerValue];
+    if (count <= most) return YES;
+    IWSFail(errAEEventFailed, @"%@", direction == IWSRows ? @"Invalid row count" : @"Invalid column count");
+    [self iwsExplainCount:count direction:direction];
+    return NO;
+}
+
+- (void)iwsExplainCount:(NSUInteger)count direction:(int)direction
+{
+    NSScriptCommand *command = [NSScriptCommand currentCommand];
+    if ([command scriptErrorNumber] == noErr) return;
+    id model = [[self tableInfo] tableModel];
+    IWSCellRange populated = [model minPopulatedCellRange];
+    BOOL empty = populated.origin.row == 0xffff || populated.origin.column == 0xff;
+    id configuration = [NSClassFromString(@"TSTConfiguration") sharedTableConfiguration];
+    NSUInteger least, most;
+    if (direction == IWSRows) {
+        least = (empty ? 0 : populated.origin.row + populated.size.rows) + [model numberOfFooterRows];
+        least = MAX(least, (NSUInteger)[model numberOfHeaderRows] + [model numberOfFooterRows] + 1);
+        most = [[configuration valueForKey:@"maxNumberOfRows"] unsignedIntegerValue];
+    } else {
+        least = empty ? 0 : populated.origin.column + populated.size.columns;
+        least = MAX(least, (NSUInteger)[model numberOfHeaderColumns] + 1);
+        most = [[configuration valueForKey:@"maxNumberOfColumns"] unsignedIntegerValue];
+    }
+    if (count >= least && count <= most) return;
+    NSString *format = direction == IWSRows ? @"The row count of this table can be from %lu to %lu: only empty rows at the end of its body can be removed." : @"The column count of this table can be from %lu to %lu: only empty columns at its right can be removed.";
+    [command setScriptErrorString:[NSString stringWithFormat:format, (unsigned long)least, (unsigned long)most]];
+}
+
+- (void)setScriptRowCount:(NSUInteger)count
+{
+    if (![self iwsCanSetCount:count direction:IWSRows]) return;
+    ZKOrig(void, count);
+    [self iwsExplainCount:count direction:IWSRows];
+}
+
+- (void)setScriptColumnCount:(NSUInteger)count
+{
+    if (![self iwsCanSetCount:count direction:IWSColumns]) return;
+    ZKOrig(void, count);
+    [self iwsExplainCount:count direction:IWSColumns];
+}
+
 // make new row/column: iWork's own handler adds the row. It takes no notice
 // of "with properties" and "with data" (a list of values for the cells).
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command
@@ -1514,7 +1915,9 @@ static void IWSResize(id rowOrColumn, int direction, double size)
     NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
     id data = [[command evaluatedArguments] objectForKey:@"ObjectData"];
     IWSOpenGroup(documentRoot);
-    id result = ZKOrig(id, command);
+    BOOL made = NO;
+    id result = [self iwsMakeInBody:(NSCreateCommand *)command made:&made];
+    if (!made) result = ZKOrig(id, command);
     id created = [result isKindOfClass:[NSScriptObjectSpecifier class]] ? [result objectsByEvaluatingSpecifier] : nil;
     if ([created isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")]) {
         if (data) [created setScriptValue:data];
@@ -1529,6 +1932,71 @@ static void IWSResize(id rowOrColumn, int direction, double size)
     return result;
 }
 
+#pragma mark Sorting
+
+// sort table 1 by {column 3 of table 1, column 1 of table 1} direction {descending, ascending}
+// iWork's sort takes one column. With a list of columns the rows are sorted
+// by the first, those alike in it by the second, and so on, as with several
+// rules in the Sort pane; a direction goes with each column, or one with all
+// of them. (iWork's own, for one column, selects the rows it sorts. This
+// doesn't.)
+- (id)scriptSortCommand:(NSScriptCommand *)command
+{
+    NSAppleEventDescriptor *by = [[command appleEvent] paramDescriptorForKeyword:'NMsb'];
+    if ([by descriptorType] != typeAEList) return ZKOrig(id, command);
+    if ([self isLocked]) return IWSFail(errAEEventFailed, @"The table is locked.");
+    NSAppleEventDescriptor *directions = [[command appleEvent] paramDescriptorForKeyword:'NMsd'];
+    BOOL eachHasDirection = [directions descriptorType] == typeAEList;
+    if (eachHasDirection && [directions numberOfItems] != [by numberOfItems]) {
+        return IWSFail(errAEEventFailed, @"Give one direction, or a list with a direction for every column.");
+    }
+    id tableInfo = [self tableInfo], model = [tableInfo tableModel];
+    NSMutableArray *rules = [NSMutableArray array];
+    NSMutableIndexSet *columns = [NSMutableIndexSet indexSet];
+    for (NSInteger index = 1; index <= [by numberOfItems]; index++) {
+        id column = [[NSScriptObjectSpecifier objectSpecifierWithDescriptor:[by descriptorAtIndex:index]] objectsByEvaluatingSpecifier];
+        if (!IWSIsColumn(column) || [[column tableInfoProxy] tableInfo] != tableInfo || [columns containsIndex:[column cellRange].origin.column]) {
+            return IWSFail(errAEEventFailed, @"The columns to sort by must be different columns of the table.");
+        }
+        NSAppleEventDescriptor *direction = eachHasDirection ? [directions descriptorAtIndex:index] : directions;
+        FourCharCode code = direction ? [direction enumCodeValue] : 'ascn';
+        if (code != 'ascn' && code != 'dscn') return IWSFail(errAECoercionFail, @"A direction is ascending or descending.");
+        [columns addIndex:[column cellRange].origin.column];
+        [rules addObject:[NSClassFromString(@"TSTTableSortRule") ruleWithColumnIndex:[column cellRange].origin.column direction:code == 'dscn']];
+    }
+    if (![rules count]) return IWSFail(errAEEventFailed, @"Give a column to sort by.");
+    IWSCellRange body = [model bodyRowRange], rows = body;
+    id inRows = [[command evaluatedArguments] objectForKey:@"inRows"];
+    if (inRows) {
+        if (![inRows isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")] || [[inRows tableInfoProxy] tableInfo] != tableInfo) {
+            return IWSFail(errAEEventFailed, @"The rows to sort must be a range of the table.");
+        }
+        rows = [inRows cellRange];
+        if (rows.origin.row < body.origin.row || rows.origin.row + rows.size.rows > body.origin.row + body.size.rows) {
+            return IWSFail(errAEEventFailed, @"Only rows of the body of the table can be sorted.");
+        }
+    }
+    id mapping = [tableInfo mappingForSortWithRules:rules inRowRange:NSMakeRange(rows.origin.row, rows.size.rows)];
+    if (!mapping) return IWSFail(errAEEventFailed, @"The rows can’t be sorted.");
+    IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSort") alloc] initWithTableInfo:tableInfo mapping:mapping]);
+    return nil;
+}
+
+// range "A1:Z99" of a table that has fewer cells: iWork says only that "The
+// range value cannot be retrieved". Without that error Cocoa reports that
+// it can't get the range, and names it, as it does for a cell.
+- (id)valueInScriptRangesWithName:(NSString *)name
+{
+    NSScriptCommand *command = [NSScriptCommand currentCommand];
+    BOOL hadError = [command scriptErrorNumber] != noErr;
+    id range = ZKOrig(id, name);
+    if (!range && !hadError && [command scriptErrorNumber] == errAEEventFailed) {
+        [command setScriptErrorNumber:noErr];
+        [command setScriptErrorString:nil];
+    }
+    return range;
+}
+
 - (NSArray *)scriptMergedRanges
 {
     NSMutableArray *ranges = [NSMutableArray array];
@@ -1540,6 +2008,117 @@ static void IWSResize(id rowOrColumn, int direction, double size)
 + (void)load
 {
     IWSAddMethods("IWSTable", "TMAScriptTableInfoProxy");
+    // delete row 99 of a table with fewer rows: Cocoa finds nothing to
+    // delete, and reports that it can't get the document. The error is made
+    // the one that reading such a row gives, and names the row.
+    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL (id command) {
+        NSScriptObjectSpecifier *key = [command keySpecifier];
+        if (![@[@"scriptRows", @"scriptColumns", @"scriptCells", @"scriptRanges"] containsObject:[key key] ?: @""]) return NO;
+        id receivers = [command evaluatedReceivers];
+        if (!receivers || [key objectsByEvaluatingWithContainers:receivers]) return NO;
+        [command setScriptErrorNumber:[key isKindOfClass:[NSNameSpecifier class]] ? errAENoSuchObject : errAEIllegalIndex];
+        [command setScriptErrorOffendingObjectDescriptor:[[command appleEvent] paramDescriptorForKeyword:keyDirectObject]];
+        return YES;
+    });
+}
+
+@end
+
+#pragma mark - Properties that are lists of objects
+
+// name of merged ranges of table 1, item 2 of merged ranges of table 1
+// To Cocoa, a property whose value is a list of objects (merged ranges, and
+// any other) has a type with no class, so a script can't ask for a property
+// of the objects in it, or for one of them: "Can't make name of merged
+// ranges of table 1 into type specifier." The type of such a list is given
+// the class of its objects. A property of them is answered with a list, as
+// it is for several elements ("name of every range"): Cocoa works out the
+// type of an answer from the specifiers it goes through, and a property
+// that is a list is counted as one that stands for several objects. And an
+// item of the list is taken from the list (Cocoa would count the list as
+// one item).
+@interface IWSScriptListTypeDescription : NSObject
+@end
+
+@implementation IWSScriptListTypeDescription
+
+- (NSClassDescription *)classDescription
+{
+    return ZKOrig(NSClassDescription *) ?: [[self elementTypeDescription] classDescription];
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSScriptListTypeDescription", "NSScriptListTypeDescription");
+}
+
+@end
+
+@interface IWSPropertySpecifier : NSObject
+@end
+
+@implementation IWSPropertySpecifier
+
+- (id)_moreCompleteVariantOfTypeDescription:(id)type
+{
+    id ownType = [self _typeDescription];
+    if ([ownType isList] && type != ownType) type = [[NSClassFromString(@"NSScriptListTypeDescription") alloc] initWithElementTypeDescription:type];
+    return ZKOrig(id, type);
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSPropertySpecifier", "NSPropertySpecifier");
+}
+
+@end
+
+@interface IWSIndexSpecifier : NSObject
+@end
+
+@implementation IWSIndexSpecifier
+
+static BOOL IWSIsItemOfListProperty(NSScriptObjectSpecifier *specifier)
+{
+    NSScriptObjectSpecifier *container = [specifier containerSpecifier];
+    return ![[specifier key] length] && [container isKindOfClass:[NSPropertySpecifier class]] && [[container _typeDescription] isList];
+}
+
+- (id)objectsByEvaluatingWithContainers:(id)containers
+{
+    NSIndexSpecifier *specifier = (NSIndexSpecifier *)self;
+    if (!IWSIsItemOfListProperty(specifier) || ![containers isKindOfClass:[NSArray class]]) return ZKOrig(id, containers);
+    NSInteger index = [specifier index], count = [containers count];
+    if (index < 0) index += count;
+    if (index < 0 || index >= count) {
+        [specifier setEvaluationErrorNumber:NSInvalidIndexSpecifierError];
+        NSScriptCommand *command = [NSScriptCommand currentCommand];
+        [command setScriptErrorNumber:errAEIllegalIndex];
+        [command setScriptErrorOffendingObjectDescriptor:[specifier descriptor]];
+        return nil;
+    }
+    return [containers objectAtIndex:index];
+}
+
+- (id)_typeDescription
+{
+    NSScriptObjectSpecifier *specifier = (NSScriptObjectSpecifier *)self;
+    if (!IWSIsItemOfListProperty(specifier)) return ZKOrig(id);
+    return [[[specifier containerSpecifier] _typeDescription] elementTypeDescription];
+}
+
+- (id)_moreCompleteVariantOfTypeDescription:(id)type
+{
+    NSScriptObjectSpecifier *specifier = (NSScriptObjectSpecifier *)self;
+    if (!IWSIsItemOfListProperty(specifier)) return ZKOrig(id, type);
+    // One item: the list it is in doesn't make it several.
+    NSScriptObjectSpecifier *owner = [[specifier containerSpecifier] containerSpecifier];
+    return owner ? [owner _moreCompleteVariantOfTypeDescription:type] : type;
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSIndexSpecifier", "NSIndexSpecifier");
 }
 
 @end

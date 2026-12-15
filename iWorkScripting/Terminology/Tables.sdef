@@ -37,6 +37,41 @@
             <enumerator name="long unit labels" code="DSlg" description="1 hour 30 minutes"/>
         </enumeration>
 
+        <command name="sort" code="NmTbSORT" description="Sort the rows of the table. With a list of columns the rows are sorted by the first of them, rows that are alike in it by the second, and so on.">
+            <direct-parameter type="table"/>
+            <parameter name="by" code="NMsb" description="The column to sort by, or a list of columns.">
+                <type type="column"/>
+                <type type="column" list="yes"/>
+                <cocoa key="by"/>
+            </parameter>
+            <parameter name="direction" code="NMsd" optional="yes" description="Ascending if omitted. With a list of columns, one direction for all of them or a list with a direction for each.">
+                <type type="NMSD"/>
+                <type type="NMSD" list="yes"/>
+                <cocoa key="direction"/>
+            </parameter>
+            <parameter name="in rows" code="NMCr" type="range" optional="yes" description="Limit the sort to the specified rows.">
+                <cocoa key="inRows"/>
+            </parameter>
+        </command>
+        <command name="paste style" code="IWtbPsSt" description="Give cells the look of other cells, as Format &gt; Copy Style and Paste Style do, without using the clipboard: their format, fill, borders, font and alignment. What is in the cells stays.">
+            <direct-parameter type="range" description="The cells that get the style."/>
+            <parameter name="from" code="TbSf" type="range" description="The cell or range to take the style from. The style of one cell goes to every cell; that of a range is repeated over the cells as Paste Style repeats it.">
+                <cocoa key="Source"/>
+            </parameter>
+        </command>
+        <command name="fill down" code="IWtbFlDn" description="Copy the first row of a range into the rows below it, as Table &gt; Autofill Cells &gt; Autofill Down does: values and formats are copied, and formulas with their references to other cells moved along. (Like the fill handle, it continues a series where it sees one: “a” is followed by “b”.)">
+            <direct-parameter type="range" description="The range to fill. Its first row is what is copied."/>
+        </command>
+        <command name="fill up" code="IWtbFlUp" description="Copy the last row of a range into the rows above it, as Autofill Up does.">
+            <direct-parameter type="range" description="The range to fill. Its last row is what is copied."/>
+        </command>
+        <command name="fill right" code="IWtbFlRt" description="Copy the first column of a range into the columns to its right, as Autofill Right does.">
+            <direct-parameter type="range" description="The range to fill. Its first column is what is copied."/>
+        </command>
+        <command name="fill left" code="IWtbFlLt" description="Copy the last column of a range into the columns to its left, as Autofill Left does.">
+            <direct-parameter type="range" description="The range to fill. Its last column is what is copied."/>
+        </command>
+
         <record-type name="border" code="TbBd" description="A line at an edge of a cell.">
             <property name="stroke color" code="pSKC" type="color" description="The color of the line.">
                 <cocoa key="strokeColor"/>
@@ -63,6 +98,24 @@
         </class-extension>
 
         <class-extension extends="range">
+            <responds-to command="paste style">
+                <cocoa method="handlePasteStyleScriptCommand:"/>
+            </responds-to>
+            <responds-to command="fill down">
+                <cocoa method="handleFillDownScriptCommand:"/>
+            </responds-to>
+            <responds-to command="fill up">
+                <cocoa method="handleFillUpScriptCommand:"/>
+            </responds-to>
+            <responds-to command="fill right">
+                <cocoa method="handleFillRightScriptCommand:"/>
+            </responds-to>
+            <responds-to command="fill left">
+                <cocoa method="handleFillLeftScriptCommand:"/>
+            </responds-to>
+            <property name="table" code="NmTb" type="table" access="r" description="The table that the cells are in.">
+                <cocoa key="scriptTable"/>
+            </property>
             <property name="value" code="NMCv" description="The values of the cells: for a row or a column a list with a value for each cell, for another range a list of rows, each a list. To set it, give such a list (missing value empties a cell; cells beyond the end of the list are left alone) or one value for every cell. All the cells change in one step.">
                 <type type="any"/>
                 <cocoa key="scriptValue"/>
@@ -74,6 +127,10 @@
             <property name="formula" code="NMCf" description="The formulas of the cells, each text that begins with “=” or missing value for a cell without a formula, in lists like those of value. When setting it, missing value leaves a cell as it is.">
                 <type type="any"/>
                 <cocoa key="scriptFormula"/>
+            </property>
+            <property name="coordinate formula" code="TbFC" access="r" description="The formulas of the cells with every reference written as coordinates, in lists like those of formula.">
+                <type type="any"/>
+                <cocoa key="scriptCoordinateFormula"/>
             </property>
 
             <property name="bold" code="pBld" type="boolean" description="Is the text of the cells bold?">
@@ -125,6 +182,11 @@
                 <cocoa key="scriptInnerVerticalBorder"/>
             </property>
 
+            <property name="format" code="NMCT" description="The format of the cells: automatic if they have none of their own, as when it comes from what was typed in them (“$5”, “1h 30m”). The formats number and text are given as the classes of those names, which is what a script compiles the words to, so that “format of cell 1 is number” holds. Setting it keeps the values of the cells, but a duration given a format for numbers (number, currency, percent, a slider and so on) becomes that many days; a duration can’t have the date and time format.">
+                <type type="NMCT"/>
+                <type type="any" hidden="yes"/>
+                <cocoa key="scriptFormat"/>
+            </property>
             <property name="decimal places" code="TbDP" description="The number of decimal places that numbers, currencies and percentages are shown with, or missing value for as many as needed.">
                 <type type="integer"/>
                 <type type="missing value"/>
@@ -199,7 +261,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptIncrement"/>
             </property>
-            <property name="pop up menu items" code="TbPI" access="r" description="The items of a pop-up menu cell (a list of text, numbers, dates or booleans), or missing value for other cells. The value of the cell is one of them.">
+            <property name="pop up menu items" code="TbPI" description="The items of a pop-up menu cell (a list of text, numbers, dates or booleans), or missing value for other cells. The value of the cell is one of them. Setting it to a list of text gives every cell of the range a menu of those items: a cell keeps its value if that is still an item, and gets the first item otherwise. (Set the format of the cells to pop up menu first.)">
                 <type type="any"/>
                 <cocoa key="scriptPopUpMenuItems"/>
             </property>
@@ -211,10 +273,23 @@
         </class-extension>
 
         <class-extension extends="cell">
+            <property name="value" code="NMCv" description="The value of the cell: a number, text, a date or a boolean, or missing value if the cell is empty. A duration is a number of seconds. Text is taken as if it were typed into the cell, so “12%” is a number, “1h 30m” a duration and “=A1+1” a formula. A new value leaves the format of the cell as it is: a number set in a currency cell is a currency, in a duration cell a duration of that many seconds, in a cell with the text format text, and a slider, stepper, star rating or checkbox stays one. (A value that the format can’t show, like a date in a currency cell, gets the automatic format, as it does when typed. Giving a duration one of the number formats turns it into a number of days.)">
+                <type type="number"/>
+                <type type="date"/>
+                <type type="text"/>
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptValue"/>
+            </property>
             <property name="formula" code="NMCf" description="The formula of the cell, as text that begins with “=”, or missing value if the cell has none.">
                 <type type="text"/>
                 <type type="missing value"/>
                 <cocoa key="scriptFormula"/>
+            </property>
+            <property name="coordinate formula" code="TbFC" access="r" description="The formula of the cell with every reference written as coordinates (“=B2×Costs::$C$4”), where formula names cells by their headers as the formula bar does (“=Rent Jan×Rate”); or missing value if the cell has no formula. It can be set as the formula of a cell.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCoordinateFormula"/>
             </property>
             <property name="formula error" code="TbFE" access="r" description="What is wrong, if the formula of the cell has an error (its value is then missing value); otherwise missing value.">
                 <type type="text"/>

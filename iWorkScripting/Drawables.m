@@ -211,19 +211,28 @@ static BOOL IWSGetLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *ge
     return IWSGetGeometryOfLayout([canvas layoutForInfo:[proxy info]], forRotation, geometry);
 }
 
-// In Keynote the window lays out one slide. An item of another slide, or of
-// a master slide, whose geometry the model doesn't have is laid out with its
-// slide on a canvas made for the purpose, which shows nothing.
+// In Keynote the window lays out one slide, and in Numbers one sheet. An
+// item of another slide or sheet, or of a master slide, whose geometry the
+// model doesn't have is laid out on a canvas made for the purpose, which
+// shows nothing: with its slide in Keynote, and by itself (or with the
+// group it is in) in Numbers, where nothing on a sheet depends on what else
+// is there.
 static BOOL IWSGetTemporaryLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
 {
-    id info = [proxy info], slide = [info parentInfo];
-    while ([slide isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]) slide = [slide parentInfo];
-    if (![slide isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) return NO;
+    id info = [proxy info], outermost = info, slide = [info parentInfo];
+    while ([slide isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]) {
+        outermost = slide;
+        slide = [slide parentInfo];
+    }
+    NSArray *infos = nil;
+    if ([slide isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) infos = [slide infosToDisplay];
+    else if ([slide isKindOfClass:NSClassFromString(@"TNSheet")]) infos = @[outermost];
+    else return NO;
     id canvas = [[NSClassFromString(@"TSDCanvas") alloc] initForTemporaryLayout];
     BOOL found = NO;
     // A canvas has to be torn down before it goes, whatever happens.
     @try {
-        [canvas setInfosToDisplay:[slide infosToDisplay]];
+        [canvas setInfosToDisplay:infos];
         [canvas layoutIfNeeded];
         found = IWSGetGeometryOfLayout([[canvas layoutController] layoutForInfo:info], forRotation, geometry);
     }

@@ -193,6 +193,46 @@ tell application "Numbers"
 				if n is 9999 then error message
 			end try
 			set locked of theShape to false
+			
+			-- Reading where an item of another sheet is, or setting it, leaves the window as it is.
+			tell sheet "Two" of D
+				set farText to make new text item with properties {object text:"Far away", position:{100, 120}}
+				set farShape to make new shape with properties {position:{300, 300}, width:120, height:80}
+				set farChart to make new chart with properties {position:{400, 50}}
+			end tell
+			set shownGeometry to {position of farText, width of farText, height of farText, rotation of farText, position of farChart, width of farChart, height of farChart}
+			set selection of D to range "B2:B3" of T
+			set hiddenGeometry to {position of farText, width of farText, height of farText, rotation of farText, position of farChart, width of farChart, height of farChart}
+			set p to properties of farText
+			set p to properties of farChart
+			my check("geometry of items that aren't showing", hiddenGeometry, shownGeometry)
+			my check("reading geometry keeps the sheet and the selection", {name of active sheet of D, selection of D}, {"One", get range "B2:B3" of T})
+			set width of farText to 200
+			set rotation of farText to 30
+			set width of farChart to 300
+			set height of farChart to 250
+			set position of farChart to {410, 60}
+			set width of farShape to 130
+			set height of farShape to 90
+			set locked of farShape to true
+			my check("setting geometry keeps the sheet and the selection", {name of active sheet of D, selection of D}, {"One", get range "B2:B3" of T})
+			my check("geometry set where it isn't showing", {width of farText, rotation of farText, width of farChart, height of farChart, position of farChart, width of farShape, height of farShape, locked of farShape}, {200, 30, 300, 250, {410, 60}, 130, 90, true})
+			set locked of farShape to false
+			set selection of D to {}
+			set width of farShape to 140
+			my check("with nothing selected", {name of active sheet of D, selection of D, width of farShape}, {"One", {}, 140})
+			
+			-- A formula's references to another sheet, as coordinates.
+			set name of table 1 of sheet "Two" of D to "Rates"
+			set value of range "A1:B2" of table "Rates" of sheet "Two" of D to {{"Item", "Rate"}, {"Tax", 0.5}}
+			tell sheet "Three" of D to set name of table 1 to "Rates"
+			set value of cell "B2" of table "Rates" of sheet "Three" of D to 0.25
+			set row count of T to 8
+			set formula of cell "C7" of T to "=B2*Two::Rates::B$2+Three::Rates::$B2"
+			my check("formula across sheets", {coordinate formula of cell "C7" of T, value of cell "C7" of T}, {"=B2×Two::Rates::B$2+Three::Rates::$B2", 0.75})
+			my check("its cells by their headers", formula of cell "C7" of T contains "Rate $Tax", true)
+			set formula of cell "C8" of T to (get coordinate formula of cell "C7" of T)
+			my check("coordinate formula across sheets, set back", {coordinate formula of cell "C8" of T, formula of cell "C8" of T, value of cell "C8" of T}, {"=B2×Two::Rates::B$2+Three::Rates::$B2", formula of cell "C7" of T, 0.75})
 			my check("not brought to the front", frontmost, false)
 		on error message number n
 			close D saving no

@@ -521,6 +521,7 @@ on testGeometry(theDocument)
 			my check("the group grows around its items", height of theGroup > 250, true)
 			
 			-- Reading is the same, and changes nothing, when the sheet isn't the one in the window.
+			tell theSheet to make new chart with properties {position:{500, 400}}
 			set shown to my geometryOf(theSheet)
 			set active sheet of theDocument to firstSheet
 			set sizeOfTable to {width of table 1 of theSheet, height of table 1 of theSheet, position of table 1 of theSheet}
