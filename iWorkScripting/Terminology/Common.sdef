@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="iWork Scripting Terminology">
+    <suite name="iWork Text Additions" code="iWtx" description="Additional properties of text.">
+        <class-extension extends="rich text">
+            <property name="properties" code="pALL" type="record" access="r" description="All of the text's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="bold" code="pBld" type="boolean" description="Is the text bold?">
+                <cocoa key="scriptBold"/>
+            </property>
+            <property name="italic" code="pItl" type="boolean" description="Is the text italic?">
+                <cocoa key="scriptItalic"/>
+            </property>
+        </class-extension>
+    </suite>
+</dictionary>
