@@ -27,6 +27,23 @@
             <enumerator name="no ligatures" code="noLG" description="No ligatures."/>
             <enumerator name="all ligatures" code="alll" description="Every ligature the font has."/>
         </enumeration>
+        <enumeration name="tab alignment" code="tTbA">
+            <enumerator name="left" code="alft" description="Text begins at the tab stop."/>
+            <enumerator name="center" code="actr" description="Text is centered on the tab stop."/>
+            <enumerator name="right" code="arit" description="Text ends at the tab stop."/>
+            <enumerator name="decimal" code="aDcm" description="The decimal point of a number is at the tab stop."/>
+        </enumeration>
+        <record-type name="tab stop info" code="cTbS" description="A tab stop of a paragraph, as an item of its tab stops.">
+            <property name="position" code="sipo" type="real" description="The distance of the tab stop from the left edge of the text, in points.">
+                <cocoa key="tabPosition"/>
+            </property>
+            <property name="alignment" code="texA" type="tab alignment" description="What is lined up at the tab stop. Left, if it isn’t given.">
+                <cocoa key="tabAlignment"/>
+            </property>
+            <property name="leader" code="pTbL" type="text" description="The characters that fill the space before the tab stop, like “.” for a dotted line. A tab stop without a leader has no such property.">
+                <cocoa key="tabLeader"/>
+            </property>
+        </record-type>
         <enumeration name="line spacing kind" code="tLST">
             <enumerator name="relative" code="rltv" description="A multiple of the height of a line: 1 is single spacing, 2 double."/>
             <enumerator name="at least" code="smin" description="At least a number of points from one line to the next."/>
@@ -147,6 +164,10 @@
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptParagraphBackgroundColor"/>
+            </property>
+            <property name="tab stops" code="pTbS" description="The tab stops of paragraphs in the style, from left to right: a list of records like {position:400, alignment:right, leader:&quot;.&quot;}. Set the whole list at once.">
+                <type type="tab stop info" list="yes"/>
+                <cocoa key="scriptTabStops"/>
             </property>
             <property name="following paragraph style" code="pFPS" description="The style of the paragraph begun by pressing Return in this one, or missing value for the same style.">
                 <type type="paragraph style"/>
@@ -406,6 +427,10 @@
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptParagraphBackgroundColor"/>
+            </property>
+            <property name="tab stops" code="pTbS" description="The tab stops of the paragraphs, from left to right: a list of records like {position:400, alignment:right, leader:&quot;.&quot;}. Set the whole list at once.">
+                <type type="tab stop info" list="yes"/>
+                <cocoa key="scriptTabStops"/>
             </property>
         </class-extension>
     </suite>

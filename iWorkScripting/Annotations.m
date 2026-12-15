@@ -212,8 +212,10 @@ static BOOL IWSDeleteComments(NSDeleteCommand *command)
 {
     id storage = [_text storage];
     NSRange range = [storage rangeForChange:_change];
-    // Accepted or rejected already, by an earlier command or by hand.
-    if (range.location == NSNotFound || [_change parentStorage] != storage) return;
+    // Accepted or rejected already, by an earlier command or by hand: the
+    // storage has no range for it then. (The change can't be asked what
+    // storage it is in: one that was read from a file doesn't know.)
+    if (range.location == NSNotFound) return;
     id command = [[NSClassFromString(@"TSWPApplyChangesInRangeCommand") alloc] initWithStorage:storage range:range selectionRange:range accept:accept forceAll:YES];
     IWSEnqueue(IWSDocumentRoot(storage), command);
 }

@@ -49,6 +49,23 @@ static BOOL IWSHandle(Class commandClass, id command)
     return NO;
 }
 
+BOOL IWSOfferCommand(Class commandClass, id command)
+{
+    return IWSHandle(commandClass, command);
+}
+
+static char IWSCommandResultKey;
+
+void IWSSetCommandResult(NSScriptCommand *command, id result)
+{
+    objc_setAssociatedObject(command, &IWSCommandResultKey, result, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+id IWSCommandResult(NSScriptCommand *command)
+{
+    return objc_getAssociatedObject(command, &IWSCommandResultKey);
+}
+
 // The object a command was sent to from inside a tell block, when it isn't
 // the direct parameter: `tell document 1 to make new …`.
 id IWSCommandSubject(NSScriptCommand *command)

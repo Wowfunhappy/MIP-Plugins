@@ -58,3 +58,6 @@ NSString *IWSStringFromScriptValue(id value);
 // in, and the place in its storage. subject is what the command was sent
 // to, for a command without `at`. NO if the place isn't in text.
 BOOL IWSTextInsertion(NSCreateCommand *command, id subject, id *text, NSUInteger *location);
+
+// The same for a place that any command names (`to after paragraph 3 of …`).
+BOOL IWSTextPlace(id place, id subject, id *text, NSUInteger *location);

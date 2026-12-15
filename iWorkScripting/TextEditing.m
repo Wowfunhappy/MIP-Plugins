@@ -231,7 +231,12 @@ static BOOL IWSDeleteText(NSDeleteCommand *command)
 // `at`, the end of the object the command was sent to.
 BOOL IWSTextInsertion(NSCreateCommand *command, id subject, id *text, NSUInteger *location)
 {
-    NSPositionalSpecifier *position = [[command arguments] objectForKey:@"Location"];
+    return IWSTextPlace([[command arguments] objectForKey:@"Location"], subject, text, location);
+}
+
+BOOL IWSTextPlace(id place, id subject, id *text, NSUInteger *location)
+{
+    NSPositionalSpecifier *position = place;
     id object = subject;
     BOOL atStart = NO;
     if ([position isKindOfClass:[NSPositionalSpecifier class]]) {
@@ -303,8 +308,8 @@ static id IWSMakeText(NSCreateCommand *command, id subject)
     IWSAddMethods("IWSTextRangeValue", "TMAScriptTextStorage");
     IWSRegisterCommandHandler([NSSetCommand class], ^BOOL(id command) { return IWSSetText(command) || IWSGatherRange(command); });
     IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteText(command); });
-    const FourCharCode classes[] = { 'cpar', 'cwor', 'cha ', 'rtxt' };
-    for (int i = 0; i < 4; i++) {
+    const FourCharCode classes[] = { 'cpar', 'cwor', 'cha ', 'rtxt', 'catr' };
+    for (int i = 0; i < 5; i++) {
         IWSRegisterCreator(classes[i], ^id(NSCreateCommand *command, id container) { return IWSMakeText(command, container); });
     }
 }

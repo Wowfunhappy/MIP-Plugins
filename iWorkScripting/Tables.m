@@ -627,12 +627,76 @@ static void IWSFormatCells(id range, id (^command)(id tableInfo, id selection))
     IWSPerform(tableInfo, command(tableInfo, IWSSelection(range)));
 }
 
-// The format type a number format command should leave the cells with:
-// theirs if it is a kind of number, else plain number.
-static int IWSNumberFormatType(id range)
+// A detail of a format (its decimal places, its currency) is set in the
+// cells of a range that have that kind of format, each keeping its own: in a
+// column of amounts under a heading the amounts stay currency and the
+// heading stays text. kind answers what a cell is to the detail, or nil if
+// the detail isn't for it; the cells of a column that are the same to it,
+// one below another, get one command. NO if it was for none of the cells.
+static BOOL IWSFormatCellsOfKind(id range, id (^kind)(IWSCellFormat format, int valueType), id (^command)(id tableInfo, id selection, IWSCellFormat format, id kind))
 {
-    int type = IWSFormat(range).type;
-    return IWSFormatHasDecimals(type) ? type : IWSFormatTypeNumber;
+    if (!IWSCanChange(range)) return YES;
+    id tableInfo = IWSTableInfo(range), proxy = [range tableInfoProxy];
+    IWSCellRange cells = [range cellRange];
+    __block BOOL found = NO;
+    IWSPerformGrouped(IWSDocumentRoot(tableInfo), ^{
+        for (NSUInteger column = 0; column < cells.size.columns; column++) {
+            id runKind = nil;
+            IWSCellFormat runFormat;
+            NSUInteger start = 0;
+            for (NSUInteger row = 0; row <= cells.size.rows; row++) {
+                id cellKind = nil;
+                IWSCellFormat format;
+                bzero(&format, sizeof(format));
+                format.type = IWSFormatTypeAutomatic;
+                if (row < cells.size.rows) {
+                    id cell = IWSCell(IWSCellWrapper(proxy, cells.origin.row + row, cells.origin.column + column));
+                    if (cell) format = IWSFields(cell)->currentFormat;
+                    cellKind = kind(format, cell ? IWSFields(cell)->valueType : IWSCellValueEmpty);
+                }
+                if (runKind && ![runKind isEqual:cellKind]) {
+                    IWSCellRange run = { { (unsigned short)(cells.origin.row + start), (unsigned char)(cells.origin.column + column), 0 }, { 1, (unsigned short)(row - start) } };
+                    IWSPerform(tableInfo, command(tableInfo, IWSSelectionForRange(tableInfo, run), runFormat, runKind));
+                    found = YES;
+                    runKind = nil;
+                }
+                if (cellKind && !runKind) {
+                    runKind = cellKind;
+                    runFormat = format;
+                    start = row;
+                }
+            }
+        }
+    });
+    return found;
+}
+
+// The details of a number format are for the cells that have a format with
+// decimals, and for those with no format of their own that hold a number or
+// nothing, which get the plain number format.
+static BOOL IWSFormatNumberCells(id range, id (^command)(id tableInfo, id selection, int type))
+{
+    BOOL found = IWSFormatCellsOfKind(range, ^id(IWSCellFormat format, int valueType) {
+        if (IWSFormatHasDecimals(format.type)) return @(format.type);
+        BOOL holdsNumber = valueType == IWSCellValueEmpty || valueType == IWSCellValueNumber;
+        return (format.type == IWSFormatTypeAutomatic || format.type == 0) && holdsNumber ? @(IWSFormatTypeNumber) : nil;
+    }, ^id(id tableInfo, id selection, IWSCellFormat format, id kind) {
+        return command(tableInfo, selection, [kind intValue]);
+    });
+    if (!found) IWSFail(errAEEventFailed, @"None of the cells holds a number or has a number format.");
+    return found;
+}
+
+// The cells that have one type of format, or NO and an error.
+static BOOL IWSFormatCellsOfType(id range, int type, NSString *name, id (^command)(id tableInfo, id selection, IWSCellFormat format))
+{
+    BOOL found = IWSFormatCellsOfKind(range, ^id(IWSCellFormat format, int valueType) {
+        return format.type == type ? (id)[NSData dataWithBytes:&format length:sizeof(format)] : nil;
+    }, ^id(id tableInfo, id selection, IWSCellFormat format, id kind) {
+        return command(tableInfo, selection, format);
+    });
+    if (!found) IWSFail(errAEEventFailed, @"Set the format of the cells to %@ first.", name);
+    return found;
 }
 
 enum { IWSDecimalPlacesAutomatic = 253 };
@@ -841,8 +905,7 @@ static id IWSMergedRanges(id tableModel)
         IWSFail(errAECoercionFail, @"Decimal places must be a number between 0 and 30, or missing value for as many as needed.");
         return;
     }
-    int type = IWSNumberFormatType(self);
-    IWSFormatCells(self, ^(id tableInfo, id selection) {
+    IWSFormatNumberCells(self, ^(id tableInfo, id selection, int type) {
         return [[NSClassFromString(@"TSTCommandSetNumberOfDecimalPlaces") alloc] initWithTableInfo:tableInfo selection:selection numberOfDecimalPlaces:automatic ? IWSDecimalPlacesAutomatic : [places intValue] intendedFormatType:type];
     });
 }
@@ -855,8 +918,7 @@ static id IWSMergedRanges(id tableModel)
 
 - (void)setScriptThousandsSeparator:(BOOL)flag
 {
-    int type = IWSNumberFormatType(self);
-    IWSFormatCells(self, ^(id tableInfo, id selection) {
+    IWSFormatNumberCells(self, ^(id tableInfo, id selection, int type) {
         return [[NSClassFromString(@"TSTCommandSetShowThousandsSeparator") alloc] initWithTableInfo:tableInfo selection:selection showThousandsSeparator:flag intendedFormatType:type];
     });
 }
@@ -871,8 +933,7 @@ static id IWSMergedRanges(id tableModel)
 {
     int style = IWSValueForCode(code, IWSNegativeStyleCodes, 4);
     if (style < 0) { IWSFail(errAECoercionFail, @"Not a style for negative numbers."); return; }
-    int type = IWSNumberFormatType(self);
-    IWSFormatCells(self, ^(id tableInfo, id selection) {
+    IWSFormatNumberCells(self, ^(id tableInfo, id selection, int type) {
         return [[NSClassFromString(@"TSTCommandSetNegativeNumberStyle") alloc] initWithTableInfo:tableInfo selection:selection negativeNumberStyle:style intendedFormatType:type];
     });
 }
@@ -890,11 +951,7 @@ static id IWSMergedRanges(id tableModel)
         IWSFail(errAECoercionFail, @"The currency code must be the three letters of a currency, like “USD”.");
         return;
     }
-    if (IWSFormat(self).type != IWSFormatTypeCurrency) {
-        IWSFail(errAEEventFailed, @"Set the format of the cells to currency first.");
-        return;
-    }
-    IWSFormatCells(self, ^(id tableInfo, id selection) {
+    IWSFormatCellsOfType(self, IWSFormatTypeCurrency, @"currency", ^(id tableInfo, id selection, IWSCellFormat format) {
         return [[NSClassFromString(@"TSTCommandSetCurrencyCode") alloc] initWithTableInfo:tableInfo selection:selection currencyCode:[code uppercaseString]];
     });
 }
@@ -913,11 +970,7 @@ static id IWSMergedRanges(id tableModel)
 
 - (void)setScriptAccountingStyle:(BOOL)flag
 {
-    if (IWSFormat(self).type != IWSFormatTypeCurrency) {
-        IWSFail(errAEEventFailed, @"Set the format of the cells to currency first.");
-        return;
-    }
-    IWSFormatCells(self, ^(id tableInfo, id selection) {
+    IWSFormatCellsOfType(self, IWSFormatTypeCurrency, @"currency", ^(id tableInfo, id selection, IWSCellFormat format) {
         return [[NSClassFromString(@"TSTCommandSetUseAccountingStyle") alloc] initWithTableInfo:tableInfo selection:selection useAccountingStyle:flag];
     });
 }
@@ -935,11 +988,7 @@ static id IWSMergedRanges(id tableModel)
 {
     int index = IWSValueForCode(code, IWSFractionAccuracyCodes, 9);
     if (index < 0) { IWSFail(errAECoercionFail, @"Not a fraction accuracy."); return; }
-    if (IWSFormat(self).type != IWSFormatTypeFraction) {
-        IWSFail(errAEEventFailed, @"Set the format of the cells to fraction first.");
-        return;
-    }
-    IWSFormatCells(self, ^(id tableInfo, id selection) {
+    IWSFormatCellsOfType(self, IWSFormatTypeFraction, @"fraction", ^(id tableInfo, id selection, IWSCellFormat format) {
         return [[NSClassFromString(@"TSTCommandSetFractionAccuracy") alloc] initWithTableInfo:tableInfo selection:selection fractionAccuracy:(signed char)IWSFractionAccuracies[index]];
     });
 }
@@ -962,20 +1011,28 @@ static id IWSMergedRanges(id tableModel)
     return [pattern length] ? pattern : nil;
 }
 
-- (void)iwsSetDateFormat:(id)date timeFormat:(id)time
+// The command sets both halves of a date and time format. The half that
+// isn't being set stays as each cell has it. The format is for the cells
+// that have a date and time format or hold a date.
+- (void)iwsSetDateOrTimeFormat:(id)value time:(BOOL)isTime
 {
-    if ((!IWSIsMissingValue(date) && ![date isKindOfClass:[NSString class]]) || (!IWSIsMissingValue(time) && ![time isKindOfClass:[NSString class]])) {
+    if (!IWSIsMissingValue(value) && ![value isKindOfClass:[NSString class]]) {
         IWSFail(errAECoercionFail, @"A date or time format is a pattern like “M/d/yy” or “h:mm a”, or missing value for none.");
         return;
     }
-    NSString *datePattern = IWSIsMissingValue(date) ? @"" : date, *timePattern = IWSIsMissingValue(time) ? @"" : time;
-    IWSFormatCells(self, ^(id tableInfo, id selection) {
-        return [[NSClassFromString(@"TSTCommandSetDateTimeFormat") alloc] initWithTableInfo:tableInfo selection:selection dateFormatString:datePattern timeFormatString:timePattern];
+    NSString *pattern = IWSIsMissingValue(value) ? @"" : value;
+    BOOL found = IWSFormatCellsOfKind(self, ^id(IWSCellFormat format, int valueType) {
+        if (format.type != IWSFormatTypeDateTime) return valueType == IWSCellValueDate ? @"" : nil;
+        id object = IWSFormatObject(format);
+        return (isTime ? [object dateFormat] : [object timeFormat]) ?: @"";
+    }, ^id(id tableInfo, id selection, IWSCellFormat format, id other) {
+        return [[NSClassFromString(@"TSTCommandSetDateTimeFormat") alloc] initWithTableInfo:tableInfo selection:selection dateFormatString:(isTime ? other : pattern) timeFormatString:(isTime ? pattern : other)];
     });
+    if (!found) IWSFail(errAEEventFailed, @"None of the cells holds a date or has a date and time format.");
 }
 
-- (void)setScriptDateFormat:(id)pattern { [self iwsSetDateFormat:pattern timeFormat:[self scriptTimeFormat]]; }
-- (void)setScriptTimeFormat:(id)pattern { [self iwsSetDateFormat:[self scriptDateFormat] timeFormat:pattern]; }
+- (void)setScriptDateFormat:(id)pattern { [self iwsSetDateOrTimeFormat:pattern time:NO]; }
+- (void)setScriptTimeFormat:(id)pattern { [self iwsSetDateOrTimeFormat:pattern time:YES]; }
 
 - (id)scriptLargestDurationUnit
 {
@@ -1001,21 +1058,15 @@ static id IWSMergedRanges(id tableModel)
     return format.type == IWSFormatTypeDuration && format.duration.useAutomaticUnits;
 }
 
-// There is no command for one part of a duration format; the cells get the
-// whole format of the first, changed.
+// There is no command for one part of a duration format; each cell gets its
+// whole format, changed.
 - (void)iwsSetDurationFormat:(void (^)(IWSCellFormat *format))change
 {
-    __block IWSCellFormat format = IWSFormat(self);
-    if (format.type != IWSFormatTypeDuration) {
-        IWSFail(errAEEventFailed, @"Set the format of the cells to duration first.");
-        return;
-    }
-    change(&format);
-    if (format.duration.smallestUnit < format.duration.largestUnit) {
-        IWSFail(errAEEventFailed, @"The smallest duration unit can't be larger than the largest.");
-        return;
-    }
-    IWSFormatCells(self, ^(id tableInfo, id selection) {
+    IWSFormatCellsOfType(self, IWSFormatTypeDuration, @"duration", ^id(id tableInfo, id selection, IWSCellFormat format) {
+        change(&format);
+        if (format.duration.smallestUnit < format.duration.largestUnit) {
+            return IWSFail(errAEEventFailed, @"The smallest duration unit can't be larger than the largest.");
+        }
         return [[NSClassFromString(@"TSTCommandSetExplicitFormat") alloc] initWithTableInfo:tableInfo selection:selection cellFormat:format];
     });
 }
@@ -1074,18 +1125,16 @@ static id IWSMergedRanges(id tableModel)
 
 - (void)iwsSetControlValue:(id)value command:(NSString *)name make:(id (^)(id command, id tableInfo, id selection, double number, int type))make
 {
-    int type = IWSFormat(self).type;
-    if (!IWSFormatIsControl(type)) {
-        IWSFail(errAEEventFailed, @"Set the format of the cells to slider or stepper first.");
-        return;
-    }
     if (![value isKindOfClass:[NSNumber class]]) {
         IWSFail(errAECoercionFail, @"The value must be a number.");
         return;
     }
-    IWSFormatCells(self, ^(id tableInfo, id selection) {
-        return make([NSClassFromString(name) alloc], tableInfo, selection, [value doubleValue], type);
+    BOOL found = IWSFormatCellsOfKind(self, ^id(IWSCellFormat format, int valueType) {
+        return IWSFormatIsControl(format.type) ? @(format.type) : nil;
+    }, ^id(id tableInfo, id selection, IWSCellFormat format, id type) {
+        return make([NSClassFromString(name) alloc], tableInfo, selection, [value doubleValue], [type intValue]);
     });
+    if (!found) IWSFail(errAEEventFailed, @"Set the format of the cells to slider or stepper first.");
 }
 
 - (void)setScriptMinimumValue:(id)value
@@ -1231,11 +1280,24 @@ static id IWSMergedRanges(id tableModel)
     [self setScriptValue:formula];
 }
 
+// What is wrong isn't kept in the cell: the red triangle in the cell works
+// it out when it is clicked, by calculating the formula again. The view
+// controller of its popover does that for a cell without being shown. (It
+// loads its views to do it, so one is kept.)
 - (id)scriptFormulaError
 {
     id cell = IWSCell(self);
     if (!cell || IWSFields(cell)->valueType != IWSCellValueFormulaError) return nil;
-    NSString *message = [IWSFields(cell)->formulaError string];
+    static id popover;
+    if (!popover) popover = [[NSClassFromString(@"TSTCellErrorWarningViewController") alloc] initWithNibName:nil bundle:nil];
+    NSString *message = nil;
+    @try {
+        if ([popover reloadDataFromCell:[self cellRange].origin ofTableInfo:IWSTableInfo(self)]) message = [popover formulaError];
+    }
+    @catch (NSException *exception) {
+        message = nil;
+    }
+    if (![message length]) message = [IWSFields(cell)->formulaError string];
     return [message length] ? [message copy] : @"";
 }
 

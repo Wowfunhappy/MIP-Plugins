@@ -392,6 +392,53 @@ tell application "Pages"
 			delete table "Third" of D
 			my check("inline table deleted", {count of tables of D, name of table 1 of D}, {1, name of T})
 
+			-- The details of a format, set on a whole column: each cell keeps the kind of format it has.
+			tell page 1 of D to make new table with properties {position:{72, 400}, row count:5, column count:3, header column count:0, name:"Costs"}
+			tell table "Costs" of D
+				set value of range "A1:C4" to {{"Item", "Qty", "Cost"}, {"Paper", 10, 4500.5}, {"Ink", 2, 60}, {"Total", "=SUM(B2:B3)", "=SUM(C2:C3)"}}
+				set format of column "C" to currency
+				set thousands separator of column "C" to true
+				my check("thousands separator of a column", {formatted value of column "C", format of cell "C1", format of cell "C4"}, {{"Cost", "$4,500.50", "$60.00", "$4,560.50", missing value}, automatic, currency})
+				set decimal places of column "C" to 0
+				set negative style of column "C" to parentheses
+				set currency code of column "C" to "EUR"
+				my check("details of a currency column", {format of every cell of range "C2:C4", decimal places of cell "C4", negative style of cell "C4", currency code of cell "C4", thousands separator of cell "C4", value of cell "C1"}, {{currency, currency, currency}, 0, parentheses, "EUR", true, "Cost"})
+				-- Plain numbers get the number format, and text is left alone.
+				set decimal places of column "B" to 1
+				my check("decimal places of a column of numbers", {formatted value of column "B", format of cell "B1", format of cell "B2", format of cell "B4"}, {{"Qty", "10.0", "2.0", "12.0", missing value}, automatic, number, number})
+				try
+					set decimal places of range "A1:A4" to 1
+					error "Tables test, decimal places of text: no error" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				try
+					set currency code of column "B" to "EUR"
+					error "Tables test, currency code of numbers: no error" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				my check("formats after the refusals", {format of every cell of range "A1:B4"}, {{automatic, automatic, automatic, number, automatic, number, automatic, number}})
+				-- Dates and durations in one row, each with its own format.
+				set value of cell "A5" to aDate
+				set value of cell "B5" to "2h 30m"
+				set format of cell "B5" to duration
+				set date format of row 5 to "yyyy-MM-dd"
+				set time format of row 5 to missing value
+				set smallest duration unit of row 5 to duration minutes
+				my check("date and duration formats of a row", {formatted value of cell "A5", format of every cell of row 5, date format of cell "A5", time format of cell "A5", smallest duration unit of cell "B5"}, {"2014-01-02", {date and time, duration, currency}, "yyyy-MM-dd", missing value, duration minutes})
+				try
+					set date format of column "C" to "yyyy"
+					error "Tables test, date format of amounts: no error" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				-- What is wrong with a formula, as the cell's warning says it.
+				set value of cell "A2" to "=SUMM(B2:B3)"
+				set value of cell "A3" to "=1/0"
+				my check("formula errors", {value of cell "A2", formula of cell "A2", formula error of cell "A2" contains "SUMM", (length of (get formula error of cell "A3")) > 5, formula error of cell "A4"}, {missing value, "=SUMM(B2:B3)", true, true, missing value})
+			end tell
+
 		on error message number n
 			close D saving no
 			error message number n

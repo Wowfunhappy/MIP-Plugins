@@ -462,6 +462,31 @@ on testMaking(D)
 			-- In the middle of a paragraph, the new one splits it.
 			set p to make new paragraph at after word 1 of paragraph 12 of body text of D with data "Split"
 			my check("paragraph in the middle of one", {p as text, paragraphs 12 thru 14 of body text of D}, {"Split", {"From", "Split", " outside"}})
+			-- Tab stops, a list of records set all at once.
+			my check("no tab stops", tab stops of paragraph 1 of body text of D, {})
+			set tab stops of paragraph 1 of body text of D to {{position:100}, {position:400, alignment:right, leader:"."}, {position:250.5, alignment:decimal}}
+			my check("tab stops", {tab stops of paragraph 1 of body text of D, tab stops of paragraph 2 of body text of D}, {{{position:100.0, alignment:left}, {position:250.5, alignment:decimal}, {position:400.0, alignment:right, leader:"."}}, {}})
+			my check("tab stops in the properties", tab stops of (get properties of paragraph 1 of body text of D), {{position:100.0, alignment:left}, {position:250.5, alignment:decimal}, {position:400.0, alignment:right, leader:"."}})
+			set tab stops of paragraph 1 of body text of D to {{position:72, alignment:center}}
+			my check("tab stops replaced", tab stops of paragraph 1 of body text of D, {{position:72.0, alignment:center}})
+			try
+				set tab stops of paragraph 1 of body text of D to {{alignment:right}}
+				my refused("tab stop without a position")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set tab stops of paragraph 1 of body text of D to {}
+			my check("tab stops removed", tab stops of paragraph 1 of body text of D, {})
+			set tab stops of paragraph style "Body" of D to {{position:300, leader:"."}}
+			my check("tab stops of a style", {tab stops of paragraph style "Body" of D, tab stops of paragraph 2 of body text of D}, {{{position:300.0, alignment:left, leader:"."}}, {{position:300.0, alignment:left, leader:"."}}})
+			set tab stops of paragraph style "Body" of D to {}
+
+			-- An attribute run is made like a word: the text goes in as it is, with the properties given.
+			set n to count of paragraphs of body text of D
+			set r to make new attribute run at end of body text of D with data " and more" with properties {bold:true}
+			my check("attribute run at end", {r as text, last paragraph of body text of D as text, count of paragraphs of body text of D, bold of last word of body text of D, bold of word 1 of last paragraph of body text of D}, {" and more", " outside and more", n, true, false})
+			make new attribute run at before paragraph 1 of body text of D with data "Run: "
+			my check("attribute run at the beginning", {(paragraph 1 of body text of D as text) starts with "Run: ", word 1 of body text of D as text, count of paragraphs of body text of D}, {true, "Run", n})
 		end using terms from
 	end tell
 end testMaking

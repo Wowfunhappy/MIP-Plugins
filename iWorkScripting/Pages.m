@@ -1,7 +1,9 @@
 //
 //  Pages.m
 //  What is particular to Pages: the page and its margins, sections with
-//  their headers and footers, breaks, and page number fields.
+//  their headers and footers, the columns of the text, breaks, page number
+//  fields, tables of contents, and items made at, or moved to, a place in
+//  the text.
 //
 //  A Pages document has one page size and one set of margins (TPDocumentRoot)
 //  and one or more sections (TPSection, which is also the object scripts see
@@ -18,6 +20,9 @@
 enum { IWSMarginLeft, IWSMarginRight, IWSMarginTop, IWSMarginBottom, IWSMarginHeader, IWSMarginFooter };
 enum { IWSHeader, IWSFooter };
 enum { IWSPageMasterFirst, IWSPageMasterEven, IWSPageMasterOdd };
+
+#define IWSPageNumbersKey @"scriptPageNumbers"
+#define IWSPageCountsKey  @"scriptPageCounts"
 
 #pragma mark - The document
 
@@ -63,9 +68,12 @@ IWS_MARGIN(BottomMargin, IWSMarginBottom)
 IWS_MARGIN(HeaderMargin, IWSMarginHeader)
 IWS_MARGIN(FooterMargin, IWSMarginFooter)
 
+// The command turns the headers or footers on if they are off and off if
+// they are on, whatever it is told.
 static void IWSShowHeaderFooter(id document, int type, BOOL visible)
 {
-    id root = [document documentRoot];
+    id root = [document documentRoot], settings = [root settings];
+    if ((type == IWSHeader ? [settings hasHeaders] : [settings hasFooters]) == visible) return;
     IWSEnqueue(root, [[NSClassFromString(@"TPChangeHeaderFooterVisibilityCommand") alloc] initWithContext:[root context] type:type visible:visible coalesceable:NO]);
 }
 
@@ -117,7 +125,8 @@ static void IWSShowHeaderFooter(id document, int type, BOOL visible)
 // pages and the ones that are anchored in the text and move with it. One
 // that is inline, set in a line of the text like a big character, was left
 // out, and couldn't be reached at all. They come after the others here, in
-// the order they have in the text.
+// the order they have in the text. (A table of contents is inline too, but
+// is no item: it is an object of its own.)
 @interface IWSPagesDocumentItems : NSObject
 @end
 
@@ -130,7 +139,7 @@ static void IWSShowHeaderFooter(id document, int type, BOOL visible)
     NSMutableArray *inlineInfos = nil;
     for (NSUInteger index = 0; index < [storage attachmentCount]; index++) {
         id attachment = [storage attachmentAtAttachmentIndex:index outCharIndex:NULL];
-        if (![attachment respondsToSelector:@selector(drawable)]) continue;
+        if (![attachment respondsToSelector:@selector(drawable)] || [attachment isKindOfClass:NSClassFromString(@"TSWPTOCAttachment")]) continue;
         id info = [attachment drawable];
         if (!info || ![info isInlineWithText] || [infos containsObject:info]) continue;
         if (!inlineInfos) inlineInfos = [NSMutableArray array];
@@ -141,6 +150,60 @@ static void IWSShowHeaderFooter(id document, int type, BOOL visible)
 
 @end
 
+static id IWSDocumentForRoot(id root)
+{
+    for (id document in [[NSDocumentController sharedDocumentController] documents]) {
+        if ([document respondsToSelector:@selector(documentRoot)] && [document documentRoot] == root) return document;
+    }
+    return nil;
+}
+
+// Some of iWork's commands leave what they changed selected, as they do
+// when they come from a menu. What was selected before is selected again
+// after them: the items, or the text, which moves along if the block puts
+// text into the same storage before it, at location.
+static void IWSKeepingSelection(id document, id storage, NSUInteger location, void (^block)(void))
+{
+    id page = [[document scriptAllPages] firstObject];
+    id controller = page ? [document interactiveCanvasControllerForInfoProxy:page] : nil;
+    id textEditor = nil;
+    for (id editor in [[controller editorController] currentEditors]) {
+        if ([editor isKindOfClass:NSClassFromString(@"TSWPEditingController")]) textEditor = editor;
+    }
+    // The canvas editor edits the body text too; its selection is a text
+    // selection with no range when items, or nothing, are selected.
+    id editedStorage = [textEditor storage], textSelection = [textEditor selection];
+    id canvasSelection = [[controller canvasEditor] selection];
+    BOOL isText = editedStorage && [textSelection respondsToSelector:@selector(range)] && [textSelection range].location != NSNotFound;
+    NSUInteger length = [storage length];
+    block();
+    if (isText) {
+        NSRange range = [textSelection range];
+        if (editedStorage == storage && location != NSNotFound && location <= range.location && [storage length] > length) {
+            range.location += [storage length] - length;
+            textSelection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:range];
+        }
+        [controller setSelection:textSelection onModel:editedStorage withFlags:0];
+    } else if ([[canvasSelection infos] count]) {
+        [[controller canvasEditor] setSelectionToInfos:[canvasSelection infos]];
+    } else if (canvasSelection) {
+        [[controller canvasEditor] setSelection:canvasSelection];
+    }
+}
+
+// The document's scripting object for a model object, as what it is
+// ("table 2 of document 1" rather than "iWork item 5 of document 1").
+static id IWSDocumentItem(id document, id info)
+{
+    for (NSString *key in @[@"scriptAllShapes", @"scriptAllTextItems", @"scriptAllLines", @"scriptAllImages", @"scriptAllGroups", @"scriptAllMovies", @"scriptAllAudioClips", @"scriptAllCharts", @"scriptAllTables", @"scriptAllItems"]) {
+        if (![document respondsToSelector:NSSelectorFromString(key)]) continue;
+        for (id proxy in [document valueForKey:key]) {
+            if ([proxy info] == info) return proxy;
+        }
+    }
+    return nil;
+}
+
 // How an item sits in the text: where the Arrange inspector has Stay on Page
 // and Move with Text, and Text Wrap with its Inline with Text.
 @interface IWSPagesItem : NSObject
@@ -149,6 +212,11 @@ static void IWSShowHeaderFooter(id document, int type, BOOL visible)
 @implementation IWSPagesItem
 
 enum { IWSPlacementFixed = 'fixd', IWSPlacementMoving = 'move', IWSPlacementInline = 'inli' };
+
+// Set while an item is being made for a place in the text: its placement
+// waits until the item exists, or iWork would first anchor it where it saw
+// fit.
+static BOOL IWSPlacementDeferred;
 enum { IWSWrapAutomatic, IWSWrapAround, IWSWrapAboveAndBelow, IWSWrapInline, IWSWrapNone };
 
 static const unsigned int IWSWrapCodes[] = { IWSWrapAutomatic, 'wAut', IWSWrapAround, 'wArd', IWSWrapAboveAndBelow, 'wAbB', IWSWrapNone, 'wNon', IWSWrapInline, 'wNon' };
@@ -172,7 +240,7 @@ static id IWSPagesCanvasEditor(id proxy)
 {
     id info = [self info], editor = IWSPagesCanvasEditor(self);
     NSArray *infos = @[info];
-    if (placement == [self scriptPlacement]) return;
+    if (IWSPlacementDeferred || placement == [self scriptPlacement]) return;
     // Move with Text, for a table, is inline: text doesn't wrap around a
     // table that isn't fixed to its page.
     if (placement == IWSPlacementMoving && [info isKindOfClass:NSClassFromString(@"TSTTableInfo")]) {
@@ -245,18 +313,24 @@ static id IWSPagesCanvasEditor(id proxy)
 
 @end
 
-// iWork reads and sets the size of an item through the Arrange inspector's
-// idea of the selected item, which an inline item is no part of: its width
-// and height read as 0, and setting them does nothing. Here they are read
-// from the model and set with the command that resizes any item.
+// iWork sets the size of an item through the Arrange inspector's idea of the
+// selected item, which an inline item is no part of: setting its width or
+// height does nothing. Here they are set with the command that resizes any
+// item. The size a script sees is that of the item as it is laid out (a
+// chart with its labels and legend); the model's is changed by the
+// difference, and again until the two agree, as the labels and legend of a
+// chart change with its size. An inline item that isn't in the body text
+// (one in a text box) is measured by the model alone.
 @interface IWSPagesInlineItem : NSObject
 @end
 
 @implementation IWSPagesInlineItem
 
-static void IWSResizeInlineItem(id proxy, CGSize size)
+static void IWSResizeInlineItem(id proxy, CGSize change)
 {
     id info = [proxy info];
+    CGSize size = [(NSObject *)[info geometry] size];
+    size = CGSizeMake(size.width + change.width, size.height + change.height);
     if (size.width < 1 || size.height < 1) {
         IWSFail(errAECoercionFail, @"The width and height of an item are 1 point or more.");
         return;
@@ -268,33 +342,264 @@ static void IWSResizeInlineItem(id proxy, CGSize size)
 
 - (long long)scriptWidth
 {
+    long long width = ZKOrig(long long);
     id info = [self info];
-    if (![info isInlineWithText]) return ZKOrig(long long);
-    return llround([(NSObject *)[info geometry] size].width);
+    return width > 0 || ![info isInlineWithText] ? width : llround([(NSObject *)[info geometry] size].width);
 }
 
 - (long long)scriptHeight
 {
+    long long height = ZKOrig(long long);
     id info = [self info];
-    if (![info isInlineWithText]) return ZKOrig(long long);
-    return llround([(NSObject *)[info geometry] size].height);
+    return height > 0 || ![info isInlineWithText] ? height : llround([(NSObject *)[info geometry] size].height);
+}
+
+- (void)iws_resizeInline:(long long)length height:(BOOL)isHeight
+{
+    if (length < 1) {
+        IWSFail(errAECoercionFail, @"The width and height of an item are 1 point or more.");
+        return;
+    }
+    IWSPerformGrouped(IWSDocumentRoot([self info]), ^{
+        long long before = 0;
+        for (int round = 0; round < 12; round++) {
+            long long now = isHeight ? [self scriptHeight] : [self scriptWidth];
+            if (now == length || now == before || [[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) break;
+            before = now;
+            IWSResizeInlineItem(self, isHeight ? CGSizeMake(0, length - now) : CGSizeMake(length - now, 0));
+        }
+    });
 }
 
 - (void)setScriptWidth:(long long)width
 {
-    id info = [self info];
-    if (![info isInlineWithText]) ZKOrig(void, width);
-    else IWSResizeInlineItem(self, CGSizeMake(width, [(NSObject *)[info geometry] size].height));
+    if (![[self info] isInlineWithText]) ZKOrig(void, width);
+    else [self iws_resizeInline:width height:NO];
 }
 
 - (void)setScriptHeight:(long long)height
 {
+    if (![[self info] isInlineWithText]) ZKOrig(void, height);
+    else [self iws_resizeInline:height height:YES];
+}
+
+// An item is addressed as one of its page. One that has since gone from the
+// page into the text (a new item that was made inline) is addressed as an
+// item of the document.
+- (NSScriptObjectSpecifier *)objectSpecifier
+{
+    NSScriptObjectSpecifier *specifier = ZKOrig(NSScriptObjectSpecifier *);
+    if (specifier || ![[self container] isKindOfClass:NSClassFromString(@"TPPageScriptInfoProxy")]) return specifier;
     id info = [self info];
-    if (![info isInlineWithText]) ZKOrig(void, height);
-    else IWSResizeInlineItem(self, CGSizeMake([(NSObject *)[info geometry] size].width, height));
+    return [IWSDocumentItem(IWSDocumentForRoot(IWSDocumentRoot(info)), info) objectSpecifier];
 }
 
 @end
+
+#pragma mark - Items at places in the text
+
+// An item in the text is the drawable of an attachment (TSWPDrawableAttachment),
+// which is one character of the text. Where the item is drawn depends on its
+// text wrap: with none it is inline, set in the line like a character;
+// otherwise it floats at a distance from its anchor that the attachment
+// keeps, across from the edge of the column and down from the anchor's line
+// (or from the top of the page). TSWPAnchorAttachmentCommand, which ends the
+// dragging of an anchored item, moves an attachment to another character.
+// The place is counted in the text as it is before the move.
+static NSUInteger IWSMoveAttachment(id attachment, NSUInteger location)
+{
+    id storage = [attachment parentStorage];
+    NSUInteger index = [attachment findCharIndex];
+    // Before or after itself is where it is.
+    if (index == NSNotFound || location == index || location == index + 1) return index;
+    // An item that moves with the text goes level with its new line.
+    BOOL moving = [attachment isAnchored];
+    id command = [[NSClassFromString(@"TSWPAnchorAttachmentCommand") alloc] initWithStorage:storage attachment:attachment charIndex:location
+        hOffsetType:[attachment hOffsetType] hOffset:[attachment hOffset] vOffsetType:(moving ? 0 : [attachment vOffsetType]) vOffset:(moving ? 0 : [attachment vOffset]) dolcContext:nil];
+    IWSEnqueue(IWSDocumentRoot(storage), command);
+    return [attachment findCharIndex];
+}
+
+// Puts an item at a place in the body text, inline or moving with the text.
+// Answers where its anchor then is, or NSNotFound.
+static NSUInteger IWSPlaceItem(id proxy, NSUInteger location, FourCharCode placement)
+{
+    id info = [proxy info], root = IWSDocumentRoot(info);
+    BOOL wasInText = [info owningAttachmentNoRecurse] != nil;
+    if (placement != [proxy scriptPlacement]) {
+        [proxy setScriptPlacement:placement];
+        if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) return NSNotFound;
+    }
+    id attachment = [info owningAttachmentNoRecurse];
+    if (!attachment || [attachment parentStorage] != [root bodyStorage]) {
+        IWSFail(errAEEventFailed, @"This item can’t be put in the text.");
+        return NSNotFound;
+    }
+    // Becoming part of the text put it somewhere in the text already, and
+    // what comes after it a character further.
+    if (!wasInText && [attachment findCharIndex] <= location) location++;
+    return IWSMoveAttachment(attachment, location);
+}
+
+static FourCharCode IWSPlacementFromValue(id value, FourCharCode none)
+{
+    if ([value isKindOfClass:[NSAppleEventDescriptor class]]) return [value enumCodeValue];
+    return [value isKindOfClass:[NSNumber class]] ? [value unsignedIntValue] : none;
+}
+
+static BOOL IWSIsPlaceInText(id place)
+{
+    if ([place isKindOfClass:[NSPositionalSpecifier class]]) place = [place objectSpecifier];
+    if (![place isKindOfClass:[NSScriptObjectSpecifier class]]) return NO;
+    id object = [place objectsByEvaluatingSpecifier];
+    if ([object isKindOfClass:[NSArray class]]) object = [object firstObject];
+    return IWSIsText(object);
+}
+
+static void IWSReplyWithItems(id document, NSArray *infos)
+{
+    NSAppleEventDescriptor *list = [NSAppleEventDescriptor listDescriptor];
+    for (id info in infos) {
+        NSAppleEventDescriptor *descriptor = [[IWSDocumentItem(document, info) objectSpecifier] descriptor];
+        if (descriptor) [list insertDescriptor:descriptor atIndex:0];
+    }
+    NSAppleEventDescriptor *reply = [[NSAppleEventManager sharedAppleEventManager] currentReplyAppleEvent];
+    if ([list numberOfItems]) [reply setParamDescriptor:[list numberOfItems] == 1 ? [list descriptorAtIndex:1] : list forKeyword:keyDirectObject];
+}
+
+// move table 1 of document 1 to after paragraph 20 of body text of document 1
+// An item that is in the text already goes to the new place as it is, inline
+// or moving with the text; one that was fixed on its page becomes inline.
+static BOOL IWSMoveItemsIntoText(NSMoveCommand *command, NSArray *items)
+{
+    id text = nil;
+    __block NSUInteger location = 0;
+    id place = [[command arguments] objectForKey:@"ToLocation"];
+    if (!IWSIsPlaceInText(place) || !IWSTextPlace(place, nil, &text, &location)) {
+        [command setScriptErrorNumber:noErr];
+        return NO;
+    }
+    id storage = [text storage], root = IWSDocumentRoot(storage);
+    if (![root respondsToSelector:@selector(bodyStorage)] || storage != [root bodyStorage]) {
+        IWSFail(errAEEventFailed, @"An item is put in the text at a place in the body text of a document.");
+        return YES;
+    }
+    for (id item in items) {
+        if (![item canExecuteCommand:command]) return YES;
+    }
+    NSArray *infos = [items valueForKey:@"info"];
+    IWSPerformGrouped(root, ^{
+        for (id item in items) {
+            FourCharCode placement = [item scriptPlacement];
+            NSUInteger index = IWSPlaceItem(item, location, placement == IWSPlacementFixed ? IWSPlacementInline : placement);
+            if (index == NSNotFound) return;
+            // The next goes after it.
+            location = index + 1;
+        }
+    });
+    if ([command scriptErrorNumber] == noErr) IWSReplyWithItems(IWSDocumentForRoot(root), infos);
+    return YES;
+}
+
+// make new table at after paragraph 12 of body text of document 1
+// The item is made on the page where that place is, by iWork's own "make",
+// and then put in the text there: inline, unless its placement is given.
+// (Not in one group of commands: iWork sets the size of a new item as the
+// Arrange inspector would, which an open group gets in the way of. Undo
+// takes the item out of the text first, and then takes it away.)
+static BOOL IWSMakeItemInText(NSCreateCommand *command)
+{
+    id place = [[command arguments] objectForKey:@"Location"], text = nil;
+    NSUInteger location = 0;
+    if (!IWSIsPlaceInText(place) || !IWSTextPlace(place, nil, &text, &location)) {
+        [command setScriptErrorNumber:noErr];
+        return NO;
+    }
+    id storage = [text storage], root = IWSDocumentRoot(storage), document = IWSDocumentForRoot(root);
+    if (![root respondsToSelector:@selector(bodyStorage)] || storage != [root bodyStorage]) {
+        IWSFail(errAEEventFailed, @"An item is put in the text at a place in the body text of a document.");
+        return YES;
+    }
+    FourCharCode placement = IWSPlacementFromValue([[command resolvedKeyDictionary] objectForKey:@"scriptPlacement"], IWSPlacementInline);
+    BOOL isTable = [[[command createClassDescription] implementationClassName] isEqualToString:@"TMAScriptTableInfoProxy"];
+    if (isTable && placement == IWSPlacementMoving) {
+        IWSFail(errAEEventFailed, @"A table is fixed or inline.");
+        return YES;
+    }
+    NSUInteger length = [storage length];
+    NSUInteger pageIndex = [[root paginatedPageController] pageIndexForCharIndex:(location < length || !length ? location : length - 1) forceLayout:YES];
+    NSArray *pages = [document scriptAllPages];
+    if (pageIndex >= [pages count]) {
+        IWSFail(errAEEventFailed, @"An item can’t be put there.");
+        return YES;
+    }
+    id made = nil;
+    IWSPlacementDeferred = YES;
+    @try {
+        made = [[pages objectAtIndex:pageIndex] scriptHandleCreateCommand:command];
+    }
+    @finally {
+        IWSPlacementDeferred = NO;
+    }
+    id proxy = [made isKindOfClass:[NSScriptObjectSpecifier class]] ? [made objectsByEvaluatingSpecifier] : nil;
+    if (![proxy isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] || [command scriptErrorNumber] != noErr) return YES;
+    id info = [proxy info];
+    if (placement != IWSPlacementFixed) {
+        IWSPerformGrouped(root, ^{ IWSPlaceItem(proxy, location, placement); });
+    }
+    IWSSetCommandResult(command, [IWSDocumentItem(document, info) objectSpecifier]);
+    return YES;
+}
+
+// The drawable attachments in a range of a storage.
+static NSArray *IWSItemAttachments(id storage, NSRange range)
+{
+    NSMutableArray *attachments = [NSMutableArray array];
+    for (NSUInteger index = 0; index < [storage attachmentCount]; index++) {
+        NSUInteger place = NSNotFound;
+        id attachment = [storage attachmentAtAttachmentIndex:index outCharIndex:&place];
+        if (NSLocationInRange(place, range) && [attachment isKindOfClass:NSClassFromString(@"TSWPDrawableAttachment")]) [attachments addObject:attachment];
+    }
+    return attachments;
+}
+
+// Cocoa moves text by making it anew at the place and deleting it where it
+// was, which loses an item that is in it. The character that is an item's
+// anchor is moved as the item is; other text with items in it isn't moved.
+static BOOL IWSMoveTextWithItems(NSMoveCommand *command, NSArray *texts)
+{
+    id storage = [[texts objectAtIndex:0] storage];
+    NSRange range = [[texts objectAtIndex:0] storageRange];
+    for (id text in texts) {
+        if ([text storage] != storage) return NO;
+        range = NSUnionRange(range, [text storageRange]);
+    }
+    NSArray *attachments = IWSItemAttachments(storage, range);
+    if (![attachments count]) return NO;
+    id text = nil;
+    NSUInteger location = 0;
+    id place = [[command arguments] objectForKey:@"ToLocation"];
+    if (range.length != 1 || !IWSIsPlaceInText(place) || !IWSTextPlace(place, nil, &text, &location) || [text storage] != storage) {
+        IWSFail(errAEEventFailed, @"Text that has items anchored in it can’t be moved. Move the items, and the text without them.");
+        return YES;
+    }
+    IWSMoveAttachment([attachments objectAtIndex:0], location);
+    return YES;
+}
+
+static BOOL IWSMoveInText(NSMoveCommand *command)
+{
+    id moved = [[command keySpecifier] objectsByEvaluatingWithContainers:[command evaluatedReceivers]];
+    if (moved && ![moved isKindOfClass:[NSArray class]]) moved = @[moved];
+    if (![moved count]) return NO;
+    BOOL items = YES, texts = YES;
+    for (id object in moved) {
+        if (![object isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] || [object isKindOfClass:NSClassFromString(@"TPPageScriptInfoProxy")]) items = NO;
+        if (!IWSIsText(object)) texts = NO;
+    }
+    if (items) return IWSMoveItemsIntoText(command, moved);
+    return texts && IWSMoveTextWithItems(command, moved);
+}
 
 #pragma mark - Sections
 
@@ -443,6 +748,117 @@ static id IWSMakeField(NSCreateCommand *command, id subject, NSString *class)
         return [IWSTextRange(text, NSMakeRange(location, 1)) objectSpecifier];
     });
 }
+
+// The fields of some text are its elements, each a text object for the one
+// character that the field is.
+@interface IWSTextFields : NSObject
+@end
+
+@implementation IWSTextFields
+
+static NSArray *IWSFieldsOfText(id text, NSString *class, NSString *key, FourCharCode code)
+{
+    id storage = [text storage];
+    NSRange whole = [text storageRange];
+    NSMutableArray *fields = [NSMutableArray array];
+    for (NSUInteger index = 0; index < [storage attachmentCount]; index++) {
+        NSUInteger place = NSNotFound;
+        id attachment = [storage attachmentAtAttachmentIndex:index outCharIndex:&place];
+        if (![attachment isMemberOfClass:NSClassFromString(class)] || !NSLocationInRange(place, whole)) continue;
+        [fields addObject:IWSTextElementObject(text, storage, key, NSMakeRange(place, 1), [fields count], code)];
+    }
+    return fields;
+}
+
+- (NSArray *)scriptPageNumbers { return IWSFieldsOfText(self, @"TSWPPageNumberAttachment", IWSPageNumbersKey, 'cPgN'); }
+- (NSArray *)scriptPageCounts { return IWSFieldsOfText(self, @"TSWPPageCountAttachment", IWSPageCountsKey, 'cPgC'); }
+
+@end
+
+static BOOL IWSDeleteFields(NSDeleteCommand *command)
+{
+    NSString *key = [[command keySpecifier] key];
+    if (![key isEqualToString:IWSPageNumbersKey] && ![key isEqualToString:IWSPageCountsKey]) return NO;
+    id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    id fields = [[command keySpecifier] objectsByEvaluatingWithContainers:text];
+    if (fields && ![fields isKindOfClass:[NSArray class]]) fields = @[fields];
+    for (id field in [fields reverseObjectEnumerator]) IWSReplaceText([field storage], [field storageRange], @"");
+    return YES;
+}
+
+// The columns of body text (the Layout inspector) are a value of the text,
+// a TSWPColumns, set like its formatting but kept for a whole section: set
+// for any of its text, they change for all of it.
+@interface IWSTextColumns : NSObject
+@end
+
+@implementation IWSTextColumns
+
+- (NSInteger)scriptTextColumnCount
+{
+    id columns = [self iwsValueForProperty:TSWPColumns];
+    return [columns respondsToSelector:@selector(columnCount)] ? [columns columnCount] : 1;
+}
+
+- (id)iws_columnsToChange
+{
+    id storage = [self storage];
+    if (![storage supportsColumnStyles]) return IWSFail(errAEEventFailed, @"The columns of text in a shape are the shape’s. Body text has columns of its own.");
+    return [[self iwsValueForProperty:TSWPColumns] copy] ?: [[NSClassFromString(@"TSWPColumns") alloc] init];
+}
+
+// The command that changes the columns leaves the text it was for selected.
+- (void)iws_setColumns:(id)columns
+{
+    IWSKeepingSelection(IWSDocumentForRoot(IWSDocumentRoot([self storage])), nil, NSNotFound, ^{
+        [self iwsSetValue:columns forProperty:TSWPColumns];
+    });
+}
+
+- (void)setScriptTextColumnCount:(NSInteger)count
+{
+    if (count < 1 || count > 10) {
+        IWSFail(errAECoercionFail, @"Column count must be a number between 1 and 10.");
+        return;
+    }
+    id columns = [self iws_columnsToChange];
+    if (!columns) return;
+    [columns setColumnCount:count];
+    [self iws_setColumns:columns];
+}
+
+// The space between two columns; the columns Pages makes are equally wide
+// and equally far apart.
+- (id)scriptColumnGutter
+{
+    id columns = [self iwsValueForProperty:TSWPColumns];
+    id root = IWSDocumentRoot([self storage]);
+    if (![columns respondsToSelector:@selector(columnCount)] || [columns columnCount] < 2 || ![root respondsToSelector:@selector(bodyWidth)]) return nil;
+    return @(round([columns gapForColumnIndex:0 bodyWidth:[root bodyWidth]] * 100) / 100);
+}
+
+- (void)setScriptColumnGutter:(id)gutter
+{
+    id root = IWSDocumentRoot([self storage]);
+    if (![gutter isKindOfClass:[NSNumber class]] || [gutter doubleValue] < 0) {
+        IWSFail(errAECoercionFail, @"The gutter between columns is a number of points, 0 or more.");
+        return;
+    }
+    id columns = [self iws_columnsToChange];
+    if (!columns) return;
+    if ([columns columnCount] < 2 || ![root respondsToSelector:@selector(bodyWidth)]) {
+        IWSFail(errAEEventFailed, @"Text in one column has no gutter. Set its column count first.");
+        return;
+    }
+    if ([gutter doubleValue] * ([columns columnCount] - 1) >= [root bodyWidth]) {
+        IWSFail(errAECoercionFail, @"That leaves no room for the columns.");
+        return;
+    }
+    for (NSUInteger index = 0; index + 1 < [columns columnCount]; index++) [columns setGap:[gutter doubleValue] forColumnIndex:index bodyWidth:[root bodyWidth]];
+    [self iws_setColumns:columns];
+}
+
+@end
 
 // A section break put in the middle of a paragraph splits it. Between two
 // paragraphs it takes the place of the paragraph break (as it does when
@@ -605,6 +1021,140 @@ static BOOL IWSDeletePageItems(NSDeleteCommand *command)
     return YES;
 }
 
+#pragma mark - Tables of contents
+
+// A table of contents is a character of the body text, an attachment
+// (TSWPTOCAttachment) whose drawable lists the headings: the paragraphs
+// whose styles its settings show, with their page numbers.
+@interface IWSTableOfContents : NSObject
+@property (strong) id document;
+@property (strong) id attachment;
+@end
+
+@implementation IWSTableOfContents
+
+// The scope of Insert > Table of Contents > Document.
+enum { IWSTOCScopeDocument = 1 };
+
+static NSArray *IWSTOCAttachments(id root)
+{
+    id storage = [root bodyStorage];
+    NSMutableArray *attachments = [NSMutableArray array];
+    for (NSUInteger index = 0; index < [storage attachmentCount]; index++) {
+        id attachment = [storage attachmentAtAttachmentIndex:index outCharIndex:NULL];
+        if ([attachment isKindOfClass:NSClassFromString(@"TSWPTOCAttachment")]) [attachments addObject:attachment];
+    }
+    return attachments;
+}
+
+static NSArray *IWSTablesOfContents(id document)
+{
+    NSMutableArray *tables = [NSMutableArray array];
+    for (id attachment in IWSTOCAttachments([document documentRoot])) {
+        IWSTableOfContents *table = [[IWSTableOfContents alloc] init];
+        table.document = document;
+        table.attachment = attachment;
+        [tables addObject:table];
+    }
+    return tables;
+}
+
+- (NSScriptObjectSpecifier *)objectSpecifier
+{
+    NSUInteger index = [IWSTOCAttachments([_document documentRoot]) indexOfObjectIdenticalTo:_attachment];
+    if (index == NSNotFound) return nil;
+    NSScriptClassDescription *description = [NSScriptClassDescription classDescriptionForClass:[_document class]];
+    return [[NSIndexSpecifier alloc] initWithContainerClassDescription:description containerSpecifier:[_document objectSpecifier] key:@"scriptTablesOfContents" index:index];
+}
+
+- (id)scriptCharacterOffset
+{
+    NSUInteger index = [_attachment findCharIndex];
+    return index == NSNotFound ? nil : @(index + 1);
+}
+
+// Pages lists the headings again a moment after the pages have been laid
+// out; a script that has just changed the text, or made the table, gets
+// the list as it is going to be.
+- (NSArray *)scriptEntries
+{
+    id root = [_document documentRoot], controller = [root tocController];
+    [[root paginatedPageController] layoutThroughPageIndex:NSIntegerMax];
+    if ([controller enabled]) {
+        [[root accessController] performWrite:^{
+            @synchronized (controller) {
+                [controller p_buildTOCData];
+            }
+        }];
+    }
+    NSMutableArray *entries = [NSMutableArray array];
+    for (id entry in [[_attachment tocInfo] tocEntries]) [entries addObject:[entry heading] ?: @""];
+    return entries;
+}
+
+@end
+
+@interface IWSPagesTablesOfContents : NSObject
+@end
+
+@implementation IWSPagesTablesOfContents
+
+- (NSArray *)scriptTablesOfContents
+{
+    return IWSTablesOfContents(self);
+}
+
+@end
+
+// make new table of contents at before paragraph 1 of body text of document 1
+// As with the Insert menu, a page break follows it.
+static id IWSMakeTableOfContents(NSCreateCommand *command, id subject)
+{
+    id text = nil;
+    NSUInteger location = 0;
+    BOOL inText = IWSTextInsertion(command, subject, &text, &location);
+    if ([command scriptErrorNumber] != noErr) return nil;
+    id storage = [text storage], root = IWSDocumentRoot(storage);
+    if (!inText || ![root respondsToSelector:@selector(bodyStorage)] || storage != [root bodyStorage]) {
+        return IWSFail(errAEEventFailed, @"A table of contents is made at a place in the body text: make new table of contents at before paragraph 1 of body text of document 1.");
+    }
+    id settings = [[[root theme] presetsOfKind:@"TSSTOCSettingsPresetKind"] firstObject];
+    if (!settings) {
+        settings = [[NSClassFromString(@"TSWPTOCSettings") alloc] initWithContext:[root context]];
+        [settings setScope:IWSTOCScopeDocument];
+    }
+    // The command selects what it put in.
+    id document = IWSDocumentForRoot(root);
+    IWSKeepingSelection(document, storage, location, ^{
+        id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:NSMakeRange(location, 0)];
+        IWSEnqueue(root, [[NSClassFromString(@"TSWPInsertTOCCommand") alloc] initWithStorage:storage selection:selection tocSettings:settings withScope:IWSTOCScopeDocument]);
+    });
+    for (IWSTableOfContents *table in IWSTablesOfContents(document)) {
+        if ([table.attachment findCharIndex] == location) return [table objectSpecifier];
+    }
+    return IWSFail(errAEEventFailed, @"A table of contents can’t be made there.");
+}
+
+// Deleting one deletes its character; the page break after it stays.
+static BOOL IWSDeleteTablesOfContents(NSDeleteCommand *command)
+{
+    if (![[[command keySpecifier] key] isEqualToString:@"scriptTablesOfContents"]) return NO;
+    id document = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    id tables = [[command keySpecifier] objectsByEvaluatingWithContainers:document];
+    if (tables && ![tables isKindOfClass:[NSArray class]]) tables = @[tables];
+    NSMutableIndexSet *places = [NSMutableIndexSet indexSet];
+    for (IWSTableOfContents *table in tables) {
+        if ([table isKindOfClass:[IWSTableOfContents class]] && [table.attachment findCharIndex] != NSNotFound) [places addIndex:[table.attachment findCharIndex]];
+    }
+    id root = [document documentRoot], storage = [root bodyStorage];
+    IWSPerformGrouped(root, ^{
+        [places enumerateIndexesWithOptions:NSEnumerationReverse usingBlock:^(NSUInteger place, BOOL *stop) {
+            IWSReplaceText(storage, NSMakeRange(place, 1), @"");
+        }];
+    });
+    return YES;
+}
+
 @interface IWSPages : NSObject
 @end
 
@@ -623,8 +1173,14 @@ static BOOL IWSDeletePageItems(NSDeleteCommand *command)
     IWSRegisterCreator('cPgN', ^id(NSCreateCommand *command, id container) { return IWSMakeField(command, container, @"TSWPPageNumberAttachment"); });
     IWSRegisterCreator('cPgC', ^id(NSCreateCommand *command, id container) { return IWSMakeField(command, container, @"TSWPPageCountAttachment"); });
     IWSRegisterCreator('cSec', ^id(NSCreateCommand *command, id container) { return IWSMakeSection(command, container); });
-    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteSections(command) || IWSDeletePages(command) || IWSDeletePageItems(command); });
+    IWSCopyMethods("IWSTextFields", "TMAScriptTextStorage");
+    IWSCopyMethods("IWSTextColumns", "TMAScriptTextStorage");
+    IWSCopyMethods("IWSPagesTablesOfContents", "TPMacDocument");
+    IWSRegisterCreator('cTOC', ^id(NSCreateCommand *command, id container) { return IWSMakeTableOfContents(command, container); });
+    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteSections(command) || IWSDeletePages(command) || IWSDeletePageItems(command) || IWSDeleteFields(command) || IWSDeleteTablesOfContents(command); });
     IWSRegisterCreator('cPag', ^id(NSCreateCommand *command, id container) { return IWSMakePage(command, container); });
+    IWSRegisterCommandHandler([NSCreateCommand class], ^BOOL(id command) { return IWSMakeItemInText(command); });
+    IWSRegisterCommandHandler([NSMoveCommand class], ^BOOL(id command) { return IWSMoveInText(command); });
 }
 
 @end

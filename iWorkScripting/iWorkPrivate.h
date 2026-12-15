@@ -207,6 +207,9 @@ typedef struct {
 - (id)referencedStylesOfClass:(Class)styleClass;
 - (id)stylesheet;
 - (id)theme;
+- (id)accessController;
+// TSKAccessController
+- (void)performWrite:(void (^)(void))block;
 // TSKFindReplaceController
 - (void)invalidateSearchResults;
 - (id)annotationAuthorStorage;
@@ -342,6 +345,12 @@ typedef struct {
 // TSWPColumns
 - (NSUInteger)columnCount;
 - (void)setColumnCount:(NSUInteger)count;
+- (double)gapForColumnIndex:(NSUInteger)index bodyWidth:(double)width;
+- (void)setGap:(double)gap forColumnIndex:(NSUInteger)index bodyWidth:(double)width;
+// TSWPTabs, TSWPTab
++ (id)tabs;
+- (void)insertTab:(id)tab;
+- (id)initWithPosition:(double)position alignment:(int)alignment leader:(NSString *)leader;
 @end
 
 @interface NSObject (TSDrawables)
@@ -384,6 +393,10 @@ typedef struct {
 - (BOOL)supportsInspectorPositioning;
 - (BOOL)supportsRotation;
 - (CGAffineTransform)transformInRoot;
+- (CGAffineTransform)pureTransformInRoot;
+- (CGPoint)headPoint;
+- (CGPoint)tailPoint;
+- (NSArray *)children;
 // TSDLayoutGeometry
 - (id)initWithInfoGeometry:(id)geometry;
 - (id)geometryByTransformingBy:(CGAffineTransform)transform;
@@ -513,6 +526,8 @@ typedef struct {
 - (void)cancel;
 - (NSError *)error;
 - (BOOL)isAudioOnly;
+// TSDImageReplaceCommand
+- (id)initWithImageInfo:(id)info imageData:(id)data originalImageData:(id)original instantAlphaPath:(id)path naturalSizeForIAPath:(CGSize)size;
 // TSWPCommentInfo, TSDCommentStorage
 + (id)commentInfoWithContext:(id)context size:(CGSize)size storage:(id)storage;
 - (id)commentStorage;
@@ -722,6 +737,9 @@ typedef struct {
 - (NSString *)formulaDetokenizedText;
 // TSTRichTextPayload
 - (id)storage;
+// TSTCellErrorWarningViewController
+- (BOOL)reloadDataFromCell:(IWSCellID)cellID ofTableInfo:(id)tableInfo;
+- (NSString *)formulaError;
 // TSTPopUpMenuModel
 - (NSArray *)choices;
 - (NSString *)displayStringAtIndex:(NSUInteger)index;
@@ -875,8 +893,14 @@ typedef struct {
 - (void)layoutThroughPageIndex:(NSUInteger)index;
 - (NSUInteger)sectionIndexForPageIndex:(NSUInteger)index forceLayout:(BOOL)force;
 - (CGPoint)pageOriginForPageIndex:(NSUInteger)index;
+- (NSUInteger)pageCount;
+- (NSUInteger)pageIndexForCharIndex:(NSUInteger)index forceLayout:(BOOL)force;
+- (NSUInteger)pageIndexForAnchoredCharIndex:(NSUInteger)index forceLayout:(BOOL)force;
+- (void)withPageLayoutAtIndex:(NSUInteger)index executeBlock:(void (^)(id pageLayout))block;
 // TSWPStorage, in Pages
 - (NSUInteger)sectionIndexForCharIndex:(NSUInteger)index;
+- (BOOL)supportsColumnStyles;
+- (double)bodyWidth;
 // TPCanvasEditor
 - (BOOL)canSetObjectPlacementType:(int)type forInfos:(NSArray *)infos;
 - (void)setObjectPlacementType:(int)type forInfos:(NSArray *)infos;
@@ -892,6 +916,12 @@ typedef struct {
 // TSWPDrawableAttachment
 - (BOOL)isAnchored;
 - (BOOL)isPartitioned;
+- (int)hOffsetType;
+- (double)hOffset;
+- (int)vOffsetType;
+- (double)vOffset;
+// TSWPAnchorAttachmentCommand
+- (id)initWithStorage:(id)storage attachment:(id)attachment charIndex:(NSUInteger)index hOffsetType:(int)hOffsetType hOffset:(double)hOffset vOffsetType:(int)vOffsetType vOffset:(double)vOffset dolcContext:(id)dolcContext;
 // TPDocumentSettings
 - (BOOL)hasBody;
 - (BOOL)hasHeaders;
@@ -925,6 +955,17 @@ typedef struct {
 // TPTrackChangesCommand, TPInsertFootnoteCommand
 - (id)initWithDocumentRoot:(id)root trackChanges:(BOOL)track;
 - (id)initWithStorage:(id)storage selection:(id)selection;
+// TPDocumentRoot, TPTOCController
+- (id)tocController;
+- (BOOL)enabled;
+- (void)p_buildTOCData;
+// TSWPInsertTOCCommand, TSWPTOCSettings, TSWPTOCAttachment, TSWPTOCInfo,
+// TSWPTOCEntryData
+- (id)initWithStorage:(id)storage selection:(id)selection tocSettings:(id)settings withScope:(int)scope;
+- (void)setScope:(int)scope;
+- (id)tocInfo;
+- (NSArray *)tocEntries;
+- (NSString *)heading;
 @end
 
 @interface NSObject (TKeynote)
@@ -1125,6 +1166,12 @@ typedef struct {
 - (double)delay;
 @end
 
+@protocol TSWPTab
+- (double)position;
+- (int)alignment;
+- (NSString *)leader;
+@end
+
 @protocol TSWPLineSpacing
 - (int)mode;
 - (CGFloat)amount;
@@ -1137,6 +1184,8 @@ typedef struct {
 @end
 
 @interface NSObject (IWSFormattable)
+- (FourCharCode)scriptPlacement;
+- (void)setScriptPlacement:(FourCharCode)placement;
 - (NSArray *)scriptComments;
 - (NSArray *)scriptFootnotes;
 - (id)iwsDocumentRoot;

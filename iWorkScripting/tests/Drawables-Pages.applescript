@@ -45,8 +45,162 @@ on run
 		end try
 		close theDocument saving no
 	end tell
+	my testLaterPages(true)
+	my testLaterPages(false)
+	my testMakingFails()
 	return "OK"
 end run
+
+-- Every kind of item made on the first and on the third page, of a document
+-- with body text and of one without: each is where it was put, read through
+-- its page or through the document, also after the document has been saved,
+-- closed and opened again, when no page but the first has been shown.
+on testLaterPages(hasBody)
+	set f to POSIX path of (path to temporary items) & "Drawables Test Pages.pages"
+	do shell script "rm -rf " & quoted form of f
+	set theFile to POSIX file f
+	set theImage to POSIX file imagePath
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set D to make new document
+			try
+				if hasBody then
+					set t to ""
+					repeat with i from 1 to 120
+						set t to t & "Paragraph " & i & " of the text, long enough to fill some of the line." & linefeed
+					end repeat
+					set body text of D to t
+				else
+					set document body of D to false
+					make new page at end of pages of D
+					make new page at end of pages of D
+				end if
+				my check("three pages", (count of pages of D) ≥ 3, true)
+				repeat with n in {1, 3}
+					tell page n of D
+						make new shape with properties {position:{100, 100}, width:60, height:40}
+						make new text item with properties {position:{200, 100}, width:120, height:50, object text:"Hi"}
+						make new line with properties {start point:{50, 250}, end point:{150, 250}}
+						make new image with properties {file:theImage, position:{330, 100}, width:80}
+						make new table with properties {position:{72, 300}, row count:2, column count:2}
+						make new chart with properties {position:{72, 400}, width:300, height:200}
+						set s1 to make new shape with properties {position:{400, 400}, width:60, height:40}
+						set s2 to make new shape with properties {position:{480, 420}, width:60, height:40}
+						make new group with data {s1, s2}
+					end tell
+					my checkPage("made on page " & n, page n of D)
+				end repeat
+				my check("items of the document", {count of shapes of D, count of tables of D, count of charts of D, count of groups of D}, {2, 2, 2, 2})
+				my check("the table of the third page, by the document", {position of table 2 of D, width of table 2 of D}, {{72, 300}, width of table 1 of page 3 of D})
+
+				-- Geometry set on a page that the window isn't showing.
+				tell page 3 of D
+					set position of table 1 to {80, 310}
+					set position of chart 1 to {80, 420}
+					set position of shape 1 to {120, 130}
+					set rotation of shape 1 to 90
+					my check("moved on the third page", {position of table 1, position of chart 1, rotation of shape 1, width of shape 1, height of shape 1}, {{80, 310}, {80, 420}, 90, 60, 40})
+					set rotation of shape 1 to 0
+					set position of shape 1 to {100, 100}
+					set position of table 1 to {72, 300}
+					set position of chart 1 to {72, 400}
+				end tell
+
+				save D in theFile
+				close document 1 saving no
+				set D to open theFile
+				-- From the last page to the first, before anything has been shown.
+				my checkPage("read on page 3 after opening", page 3 of D)
+				my checkPage("read on page 1 after opening", page 1 of D)
+				if hasBody then
+					-- In the text, an item is measured where the text has put it.
+					set placement of chart 1 of page 3 of D to inline
+					set c to last chart of D
+					my check("chart made inline", {placement of c, width of c, height of c, class of (get character offset of c)}, {inline, 300, 200, integer})
+					set spot to position of c
+					my check("position of an inline chart", {(item 1 of spot) ≥ 72, (item 2 of spot) ≥ 72}, {true, true})
+					set width of c to 360
+					set height of c to 240
+					my check("inline chart resized", {width of c, height of c}, {360, 240})
+				end if
+			on error message number errorNumber
+				close document 1 saving no
+				do shell script "rm -rf " & quoted form of f
+				error message number errorNumber
+			end try
+			close document 1 saving no
+		end using terms from
+	end tell
+	do shell script "rm -rf " & quoted form of f
+end testLaterPages
+
+on checkPage(what, thePage)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			tell thePage
+				my check(what & ": count", {count of shapes, count of text items, count of lines, count of images, count of tables, count of charts, count of groups}, {1, 1, 1, 1, 1, 1, 1})
+				my check(what & ": shape", {position of shape 1, width of shape 1, height of shape 1, rotation of shape 1}, {{100, 100}, 60, 40, 0})
+				my check(what & ": text item", {position of text item 1, width of text item 1}, {{200, 100}, 120})
+				my check(what & ": line", {start point of line 1, end point of line 1, position of line 1, width of line 1}, {{50, 250}, {150, 250}, {50, 250}, 100})
+				my check(what & ": image", {position of image 1, width of image 1}, {{330, 100}, 80})
+				my check(what & ": table", {position of table 1, (width of table 1) > 100, (height of table 1) > 20}, {{72, 300}, true, true})
+				my check(what & ": chart", {position of chart 1, width of chart 1, height of chart 1}, {{72, 400}, 300, 200})
+				my check(what & ": group", {position of group 1, width of group 1, height of group 1, position of shape 1 of group 1, position of shape 2 of group 1}, {{400, 400}, 140, 60, {400, 400}, {480, 420}})
+			end tell
+		end using terms from
+	end tell
+end checkPage
+
+-- A "make" that can't make its item says so, and an image's file can be replaced.
+on testMakingFails()
+	set theImage to POSIX file imagePath
+	set otherPath to POSIX path of (path to temporary items) & "Drawables Test 2.jpg"
+	do shell script "sips -s format jpeg -Z 300 '/Library/Desktop Pictures/Beach.jpg' --out " & quoted form of otherPath
+	set otherImage to POSIX file otherPath
+	set noImage to POSIX file "/nonexistent/Drawables Test.png"
+	set notAnImage to POSIX file "/etc/hosts"
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set D to make new document
+			try
+				repeat with aFile in {noImage, notAnImage}
+					try
+						tell page 1 of D to make new image with properties {file:aFile}
+						error "Drawables test failed: image made from " & POSIX path of aFile number 9999
+					on error message number errorNumber
+						if errorNumber is 9999 then error message
+						my check("the error names the file", message contains POSIX path of aFile, true)
+					end try
+				end repeat
+				try
+					tell page 1 of D to make new image
+					error "Drawables test failed: image made from nothing" number 9999
+				on error message number errorNumber
+					if errorNumber is 9999 then error message
+				end try
+				my check("no image made", count of images of D, 0)
+
+				tell page 1 of D to set theImage1 to make new image with properties {file:theImage, position:{100, 100}, width:200}
+				set h to height of theImage1
+				my check("file name of a new image", file name of theImage1, "Drawables Test.jpg")
+				set file name of theImage1 to otherImage
+				my check("image replaced", {file name of theImage1, position of theImage1, width of theImage1, height of theImage1, count of images of D}, {"Drawables Test 2.jpg", {100, 100}, 200, h, 1})
+				try
+					set file name of theImage1 to noImage
+					error "Drawables test failed: image replaced by a file that isn't there" number 9999
+				on error message number errorNumber
+					if errorNumber is 9999 then error message
+				end try
+				my check("image kept", file name of theImage1, "Drawables Test 2.jpg")
+			on error message number errorNumber
+				close D saving no
+				error message number errorNumber
+			end try
+			close D saving no
+		end using terms from
+	end tell
+	do shell script "rm -f " & quoted form of otherPath
+end testMakingFails
 
 on testItems(theDocument)
 	tell application "Pages"

@@ -606,4 +606,44 @@ static const unsigned int IWSLineSpacingModes[] = { 0, 'rltv', 1, 'smin', 2, 'sE
     [self iwsSetValue:[[NSClassFromString(@"TSWPLineSpacing") alloc] initWithMode:mode amount:amount] forProperty:TSWPLineSpacing];
 }
 
+// Tab stops are one value too, a TSWPTabs of TSWPTab objects: how far from
+// the left edge of the text the stop is, what is lined up there, and the
+// characters that lead up to it (a dot, for a dotted line) if any. Scripts
+// have them as a list of records, and set them all at once.
+static const unsigned int IWSTabAlignments[] = { 0, 'alft', 1, 'actr', 2, 'arit', 3, 'aDcm' };
+
+- (NSArray *)scriptTabStops
+{
+    NSMutableArray *stops = [NSMutableArray array];
+    for (id <TSWPTab> tab in [self iwsValueForProperty:TSWPTabs]) {
+        NSMutableDictionary *stop = [NSMutableDictionary dictionary];
+        [stop setObject:@([tab position]) forKey:@"tabPosition"];
+        [stop setObject:@(IWSCodeForValue(IWSTabAlignments, 8, [tab alignment])) forKey:@"tabAlignment"];
+        // A stop without a leader has a space for one.
+        NSString *leader = [[tab leader] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if ([leader length]) [stop setObject:[tab leader] forKey:@"tabLeader"];
+        [stops addObject:stop];
+    }
+    return stops;
+}
+
+- (void)setScriptTabStops:(NSArray *)stops
+{
+    id tabs = [NSClassFromString(@"TSWPTabs") tabs];
+    if (![stops isKindOfClass:[NSArray class]]) stops = stops ? @[stops] : @[];
+    for (NSDictionary *stop in stops) {
+        id position = [stop isKindOfClass:[NSDictionary class]] ? [stop objectForKey:@"tabPosition"] : nil;
+        if (![position isKindOfClass:[NSNumber class]] || [position doubleValue] < 0) {
+            IWSFail(errAECoercionFail, @"A tab stop is a record with a position in points, and an alignment and a leader if it has them.");
+            return;
+        }
+        id alignment = [stop objectForKey:@"tabAlignment"], leader = [stop objectForKey:@"tabLeader"];
+        if ([alignment isKindOfClass:[NSAppleEventDescriptor class]]) alignment = @([alignment enumCodeValue]);
+        int value = [alignment isKindOfClass:[NSNumber class]] ? IWSValueForCode(IWSTabAlignments, 8, [alignment unsignedIntValue]) : 0;
+        if (![leader isKindOfClass:[NSString class]] || ![leader length]) leader = nil;
+        [tabs insertTab:[[NSClassFromString(@"TSWPTab") alloc] initWithPosition:[position doubleValue] alignment:value leader:leader]];
+    }
+    [self iwsSetValue:tabs forProperty:TSWPTabs];
+}
+
 @end

@@ -15,11 +15,11 @@
             <cocoa class="TMAScriptTextStorage"/>
             <type type="text"/>
         </class>
-        <class name="page number" code="cPgN" inherits="rich text" description="A field in text that shows the number of the page it is on. Make one at a place in text, usually in a header or footer.">
+        <class name="page number" code="cPgN" inherits="rich text" description="A field in text that shows the number of the page it is on. Make one at a place in text, usually in a header or footer. The page numbers of some text are its elements; as text each is a single character.">
             <cocoa class="TMAScriptTextStorage"/>
             <type type="text"/>
         </class>
-        <class name="page count" code="cPgC" inherits="rich text" description="A field in text that shows the number of pages in the document. Make one at a place in text, usually in a header or footer.">
+        <class name="page count" code="cPgC" inherits="rich text" description="A field in text that shows the number of pages in the document. Make one at a place in text, usually in a header or footer. The page counts of some text are its elements; as text each is a single character.">
             <cocoa class="TMAScriptTextStorage"/>
             <type type="text"/>
         </class>
@@ -66,10 +66,24 @@
             <type type="text"/>
         </class>
 
+        <class name="table of contents" plural="tables of contents" code="cTOC" description="A table of contents in the body text: the headings of the document with the numbers of their pages, kept up to date by Pages. Make one at a place in the body text (make new table of contents at before paragraph 1 of body text of document 1); as with Insert ▸ Table of Contents ▸ Document, a page break follows it. In the text it is one character; deleting it leaves the page break.">
+            <cocoa class="IWSTableOfContents"/>
+            <property name="character offset" code="ofse" type="integer" access="r" description="The position in the body text where the table of contents is, counting from 1.">
+                <cocoa key="scriptCharacterOffset"/>
+            </property>
+            <property name="entries" code="pTCE" access="r" description="The headings that the table of contents lists, in order, without their page numbers.">
+                <type type="text" list="yes"/>
+                <cocoa key="scriptEntries"/>
+            </property>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the table of contents’s properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+        </class>
+
         <enumeration name="placement kind" code="tDwP">
             <enumerator name="fixed" code="fixd" description="The item stays where it is on its page."/>
             <enumerator name="moving" code="move" description="The item is anchored in the text and moves with it."/>
-            <enumerator name="inline" code="inli" description="The item is in a line of the text, like a character."/>
+            <enumerator name="inline" code="inli" description="The item is in a line of the text, like a character. Its position is where the text puts it, and can’t be set."/>
         </enumeration>
         <enumeration name="wrap kind" code="tWFT">
             <enumerator name="automatic wrap" code="wAut" description="Text goes around the item on the side that has more room."/>
@@ -78,7 +92,7 @@
             <enumerator name="no wrap" code="wNon" description="Text takes no notice of the item."/>
         </enumeration>
 
-        <class-extension extends="iWork item" description="How the item sits in the text of the document. The items of a document include the ones that are inline in its text.">
+        <class-extension extends="iWork item" description="How the item sits in the text of the document. The items of a document include the ones that are inline in its text. Make an item at a place in the body text (make new table at after paragraph 3 of body text of document 1) and it is inline there, or anchored there if its placement is given as moving. Move an item to a place in the body text to anchor it there; an item that was fixed becomes inline.">
             <property name="placement" code="pDwP" type="placement kind" description="Whether the item stays on its page, moves with the text, or is inline in it.">
                 <cocoa key="scriptPlacement"/>
             </property>
@@ -88,7 +102,7 @@
             <property name="extra space" code="pWES" type="real" description="The space kept between the item and text that wraps around it, in points.">
                 <cocoa key="scriptExtraSpace"/>
             </property>
-            <property name="character offset" code="ofse" access="r" description="For an item that moves with the text or is inline: the position in the body text where it is anchored, counting from 1. Otherwise missing value.">
+            <property name="character offset" code="ofse" access="r" description="For an item that moves with the text or is inline: the position in the body text where it is anchored, counting from 1. Otherwise missing value. The character there stands for the item: deleting it deletes the item, and moving it moves the item’s anchor.">
                 <type type="integer"/>
                 <type type="missing value"/>
                 <cocoa key="scriptCharacterOffset"/>
@@ -112,19 +126,36 @@
             </property>
         </class-extension>
 
-        <class-extension extends="rich text" description="The footnotes and tracked changes in the text.">
+        <class-extension extends="rich text" description="The footnotes, fields and tracked changes in the text.">
             <element type="footnote">
                 <cocoa key="scriptFootnotes"/>
+            </element>
+            <element type="page number">
+                <cocoa key="scriptPageNumbers"/>
+            </element>
+            <element type="page count">
+                <cocoa key="scriptPageCounts"/>
             </element>
             <element type="change" access="r">
                 <cocoa key="scriptChanges"/>
             </element>
+            <property name="column count" code="NmTc" type="integer" description="The number of columns the text is set in. The columns of body text are those of a section: set for any text of a section, they change for all of it. (A column break in the text goes on to the next column.)">
+                <cocoa key="scriptTextColumnCount"/>
+            </property>
+            <property name="column gutter" code="pCGt" description="The space between the columns, in points, or missing value for text in one column.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptColumnGutter"/>
+            </property>
             <property name="deleted" code="pDlt" type="boolean" access="r" description="Is the text a tracked deletion? Text removed while changes are tracked stays in the text, and in what a script reads, until the change is accepted. Attribute runs end where tracked changes do.">
                 <cocoa key="scriptDeleted"/>
             </property>
         </class-extension>
 
-        <class-extension extends="document" description="The pages of the document.">
+        <class-extension extends="document" description="The pages of the document, and its tables of contents.">
+            <element type="table of contents">
+                <cocoa key="scriptTablesOfContents"/>
+            </element>
             <property name="selection" code="sele" type="any" description="What is selected in the document's window: a reference to the selected text; the place of the insertion point (as in &quot;make … at&quot;) if no text is selected; the range of selected table cells; a list of the selected items; or an empty list. Set it to any of those to select it.">
                 <cocoa key="scriptSelection"/>
             </property>

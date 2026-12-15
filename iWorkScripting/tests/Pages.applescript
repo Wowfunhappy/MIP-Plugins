@@ -1,5 +1,6 @@
 -- Pages: the page and its margins, sections with their headers and footers, breaks and page number fields,
--- footnotes, tracked changes, how items sit in the text, and documents without body text.
+-- footnotes, tracked changes, how items sit in the text, items made at and moved to places in the text,
+-- documents without body text, and tables of contents.
 -- Makes its documents, checks everything of Pages.sdef, closes them without saving.
 -- Returns "OK", or fails with an error that names the check.
 
@@ -33,7 +34,7 @@ end refused
 
 -- Each part has a document of its own.
 on run
-	repeat with part from 1 to 7
+	repeat with part from 1 to 11
 		tell application "Pages" to set D to make new document
 		try
 			if part is 1 then my testPage(D)
@@ -43,6 +44,10 @@ on run
 			if part is 5 then my testChanges(D)
 			if part is 6 then my testPlacement(D)
 			if part is 7 then my testPageLayout(D)
+			if part is 8 then my testItemsInText(D)
+			if part is 9 then my testFieldElements(D)
+			if part is 10 then my testSavedChanges(D)
+			if part is 11 then my testTablesOfContents(D)
 		on error message number n
 			tell application "Pages" to close D saving no
 			error message number n
@@ -59,6 +64,18 @@ on testPage(D)
 			set body text of D to "Some text"
 			my check("page at first", {page width, page height, top margin, bottom margin, left margin, right margin, header margin, header showing, footer showing, document body} of D, {612.0, 792.0, 72.0, 72.0, 72.0, 72.0, 36.0, true, true, true})
 			my near("footer margin at first", footer margin of D, 43.2)
+			-- Setting them to what they are changes nothing.
+			set header showing of D to true
+			set footer showing of D to true
+			my check("headers and footers set to what they are", {header showing of D, footer showing of D}, {true, true})
+			set header showing of D to false
+			set header showing of D to false
+			set footer showing of D to false
+			set footer showing of D to false
+			my check("headers and footers off, twice", {header showing of D, footer showing of D}, {false, false})
+			set header showing of D to true
+			set footer showing of D to true
+			my check("headers and footers on again", {header showing of D, footer showing of D}, {true, true})
 			set page width of D to 595
 			set page height of D to 842
 			my check("page size", {page width of D, page height of D}, {595.0, 842.0})
@@ -500,3 +517,272 @@ on testPageLayout(D)
 		end using terms from
 	end tell
 end testPageLayout
+
+-- Items made at a place in the body text, and moved to one.
+on testItemsInText(D)
+	set imagePath to POSIX path of (path to temporary items) & "Pages Test.jpg"
+	do shell script "sips -s format jpeg -Z 200 '/Library/Desktop Pictures/Zebras.jpg' --out " & quoted form of imagePath
+	set theImage to POSIX file imagePath
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set t to ""
+			repeat with i from 1 to 60
+				set t to t & "Paragraph " & i & " of the text, long enough to fill some of the line." & linefeed
+			end repeat
+			set body text of D to t
+			set n to length of body text of D
+			my check("two pages of text", count of pages of D, 2)
+
+			-- Inline at the place, unless the placement says otherwise.
+			set tb to make new table at after paragraph 12 of body text of D with properties {row count:2, column count:2, name:"In text"}
+			my check("table made in the text", {class of tb, placement of tb, name of tb, count of tables of D, length of body text of D}, {table, inline, "In text", 1, n + 1})
+			my check("table after paragraph 12", (character offset of tb) + 2, character offset of paragraph 13 of body text of D)
+			set sh to make new shape at before paragraph 3 of body text of D with properties {width:30, height:20}
+			my check("shape made in the text", {class of sh, placement of sh, width of sh, height of sh}, {shape, inline, 30, 20})
+			my check("shape before paragraph 3", character offset of sh, character offset of paragraph 3 of body text of D)
+			set ti to make new text item at after paragraph 50 of body text of D with properties {object text:"Box", width:100, placement:moving}
+			my check("text item anchored in the text", {class of ti, placement of ti, object text of ti as text}, {text item, moving, "Box"})
+			my check("text item after paragraph 50", (character offset of ti) + 2, character offset of paragraph 51 of body text of D)
+			set ch to make new chart at end of body text of D with properties {width:240, height:160}
+			my check("chart made in the text", {class of ch, placement of ch, character offset of ch, width of ch, height of ch}, {chart, inline, length of body text of D, 240, 160})
+			set ln to make new line at after word 2 of paragraph 5 of body text of D
+			my check("line made in the text", {class of ln, placement of ln}, {line, inline})
+			my check("line after a word", (character offset of ln) + 2, character offset of word 3 of paragraph 5 of body text of D)
+			my check("items of the document", {count of tables of D, count of shapes of D, count of text items of D, count of charts of D, count of lines of D, length of body text of D}, {1, 1, 1, 2 - 1, 1, n + 5})
+			try
+				make new table at after paragraph 5 of body text of D with properties {placement:moving}
+				my refused("moving table made in the text")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			try
+				make new shape at end of center header of section 1 of D
+				my refused("shape made in a header")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			my check("nothing made by the refusals", {count of tables of D, count of shapes of D}, {1, 1})
+
+			-- An inline item is where the text puts it, on whatever page that is.
+			set spot to position of tb
+			my check("position of an inline table", {class of spot, (item 1 of spot) ≥ 72, (item 2 of spot) > 72}, {list, true, true})
+			try
+				set position of tb to {10, 10}
+				my refused("position of an inline item")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			set width of ch to 300
+			my check("width of an inline chart", {width of ch, height of ch}, {300, 160})
+
+			-- Moving: an item in the text stays as it is, inline or moving.
+			set moved to move tb to after paragraph 20 of body text of D
+			my check("inline table moved", {class of moved, placement of moved, (character offset of moved) + 2, count of tables of D}, {table, inline, character offset of paragraph 21 of body text of D, 1})
+			move table 1 of D to before paragraph 2 of body text of D
+			my check("inline table moved back", character offset of table 1 of D, character offset of paragraph 2 of body text of D)
+			set moved to move ti to end of paragraph 30 of body text of D
+			my check("anchored text item moved", {placement of moved, (character offset of moved) + 2}, {moving, character offset of paragraph 31 of body text of D})
+			-- One that was fixed on its page becomes inline.
+			tell page 1 of D to set fx to make new shape with properties {position:{300, 500}, width:40, height:40}
+			my check("a fixed shape", {placement of fx, position of fx, character offset of fx}, {fixed, {300, 500}, missing value})
+			set moved to move fx to after word 2 of paragraph 8 of body text of D
+			my check("fixed shape moved into the text", {placement of moved, (character offset of moved) + 2, count of shapes of D}, {inline, character offset of word 3 of paragraph 8 of body text of D, 2})
+			try
+				move table 1 of D to end of center header of section 1 of D
+				my refused("table moved to a header")
+			on error message number m
+				if m is 9999 then error message
+			end try
+
+			-- The character that is the anchor: moving it moves the item, deleting it deletes the item.
+			set o to character offset of table 1 of D
+			move character o of body text of D to end of paragraph 1 of body text of D
+			my check("anchor character moved", {count of tables of D, (character offset of table 1 of D) + 2}, {1, character offset of paragraph 2 of body text of D})
+			try
+				move paragraph 1 of body text of D to end of paragraph 4 of body text of D
+				my refused("text moved with an item in it")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			my check("the item is still there", {count of tables of D, name of table 1 of D}, {1, "In text"})
+			set n to length of body text of D
+			delete character (character offset of table 1 of D) of body text of D
+			my check("anchor character deleted", {count of tables of D, length of body text of D}, {0, n - 1})
+			delete ti
+			my check("anchored item deleted", {count of text items of D, length of body text of D}, {0, n - 2})
+			delete line 1 of D
+			my check("inline item deleted", {count of lines of D, length of body text of D}, {0, n - 3})
+
+			-- A placement given to "make" on a page: the answer is the item where it now is.
+			tell page 1 of D to set tb to make new table with properties {row count:2, column count:2, name:"Made inline", placement:inline}
+			my check("table made inline on a page", {class of tb, placement of tb, name of tb}, {table, inline, "Made inline"})
+			tell page 1 of D to set sh to make new shape with properties {position:{300, 300}, width:20, height:20, placement:moving}
+			my check("shape made moving on a page", {class of sh, placement of sh, position of sh, width of sh, height of sh}, {shape, moving, {300, 300}, 20, 20})
+			tell page 1 of D to set sh to make new shape with properties {width:25, height:15, placement:inline}
+			my check("shape made inline on a page", {class of sh, placement of sh, width of sh, height of sh}, {shape, inline, 25, 15})
+
+			-- Images, inline and anchored.
+			set n to length of body text of D
+			set img to make new image at after paragraph 3 of body text of D with properties {file:theImage, width:60}
+			my check("image made in the text", {class of img, placement of img, width of img, (character offset of img) + 2, length of body text of D}, {image, inline, 60, character offset of paragraph 4 of body text of D, n + 1})
+			set img to make new image at before paragraph 7 of body text of D with properties {file:theImage, width:50, placement:moving}
+			my check("image anchored in the text", {class of img, placement of img, character offset of img, count of images of D}, {image, moving, character offset of paragraph 7 of body text of D, 2})
+			delete every image of D
+			my check("images deleted", {count of images of D, length of body text of D}, {0, n})
+		end using terms from
+	end tell
+	do shell script "rm -f " & quoted form of imagePath
+end testItemsInText
+
+-- Page numbers and page counts as elements of text.
+on testFieldElements(D)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set center footer of section 1 of D to "Page "
+			make new page number at end of center footer of section 1 of D
+			make new attribute run at end of center footer of section 1 of D with data " of "
+			make new page count at end of center footer of section 1 of D
+			tell center footer of section 1 of D
+				my check("fields of a footer", {count of page numbers, count of page counts, length}, {1, 1, 11})
+				my check("where the fields are", {character offset of page number 1, character offset of page count 1, class of page number 1, class of page count 1}, {6, 11, page number, page count})
+				delete page count 1
+				my check("page count deleted", {count of page numbers, count of page counts, length}, {1, 0, 10})
+				delete every page number
+				my check("page numbers deleted", {count of page numbers, it as text}, {0, "Page  of "})
+			end tell
+			my check("no fields in the body", {count of page numbers of body text of D, count of page counts of body text of D}, {0, 0})
+
+			-- The columns of the body text.
+			set body text of D to "One" & linefeed & "Two" & linefeed & "Three"
+			my check("one column", {column count of body text of D, column gutter of body text of D}, {1, missing value})
+			set selection of D to paragraph 1 of body text of D
+			set column count of paragraph 2 of body text of D to 3
+			set sel to selection of D
+			my check("the selection stays where it was", {character offset of sel, length of sel}, {1, 3})
+			my check("three columns, for the whole section", {column count of body text of D, column count of paragraph 1 of body text of D, class of (get column gutter of body text of D)}, {3, 3, real})
+			set column gutter of body text of D to 36
+			my near("gutter", column gutter of body text of D, 36)
+			make new column break at after paragraph 1 of body text of D
+			my check("column break", {count of pages of D, id of (character 4 of body text of D as text)}, {1, 12})
+			try
+				set column count of body text of D to 0
+				my refused("no columns")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			try
+				set column gutter of body text of D to 500
+				my refused("a gutter as wide as the page")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			set column count of body text of D to 1
+			my check("one column again", {column count of body text of D, column gutter of body text of D}, {1, missing value})
+			try
+				set column gutter of body text of D to 20
+				my refused("gutter of one column")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			tell page 1 of D to make new text item with properties {object text:"Box"}
+			my check("text in a text item", column count of object text of text item 1 of D, 1)
+			try
+				set column count of object text of text item 1 of D to 2
+				my refused("columns of the text of a text item")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			make new page number at end of body text of D
+			my check("a field in the body", {count of page numbers of body text of D, exists page number 1 of body text of D, exists page number 2 of body text of D}, {1, true, false})
+		end using terms from
+	end tell
+end testFieldElements
+
+-- Changes that were read from a file are accepted and rejected like any.
+on testSavedChanges(D)
+	set f to POSIX path of (path to temporary items) & "Pages Test Changes.pages"
+	do shell script "rm -rf " & quoted form of f
+	set theFile to POSIX file f
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			-- (In a document of its own: D is closed by the run handler.)
+			set E to make new document
+			set body text of E to "Hello brave new world" & linefeed & "Second paragraph here"
+			set change tracking of E to true
+			set word 2 of body text of E to "bold"
+			make new paragraph at end of body text of E with data "Added later"
+			my check("changes before saving", count of changes of body text of E, 3)
+			save E in theFile
+			-- Saved, it has another name; it is the front document.
+			close document 1 saving no
+			set D2 to open theFile
+			try
+				my check("changes after opening", {count of changes of body text of D2, kind of change 1 of body text of D2, changed text of change 1 of body text of D2 as text}, {3, deletion, "brave"})
+				accept change 1 of body text of D2
+				my check("change accepted", count of changes of body text of D2, 2)
+				reject every change of body text of D2
+				my check("changes rejected", {count of changes of body text of D2, body text of D2 as text}, {0, "Hello  new world" & linefeed & "Second paragraph here"})
+				set change tracking of D2 to false
+				my check("tracking off", change tracking of D2, false)
+			on error message number m
+				close D2 saving no
+				do shell script "rm -rf " & quoted form of f
+				error message number m
+			end try
+			close D2 saving no
+		end using terms from
+	end tell
+	do shell script "rm -rf " & quoted form of f
+end testSavedChanges
+
+-- Tables of contents.
+on testTablesOfContents(D)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set body text of D to "Intro" & linefeed & "Chapter One" & linefeed & "Text one." & linefeed & "Chapter Two" & linefeed & "Text two." & linefeed & "Chapter Three" & linefeed & "The end."
+			set paragraph style of paragraph 2 of body text of D to "Heading"
+			set paragraph style of paragraph 4 of body text of D to "Heading"
+			set paragraph style of paragraph 6 of body text of D to "Heading 2"
+			my check("no table of contents", count of tables of contents of D, 0)
+			set selection of D to word 2 of paragraph 4 of body text of D
+			set n to length of body text of D
+			set toc to make new table of contents at before paragraph 1 of body text of D
+			my check("made", {class of toc, count of tables of contents of D, character offset of toc}, {table of contents, 1, 1})
+			my check("its headings", entries of toc, {"Chapter One", "Chapter Two", "Chapter Three"})
+			-- One character for it, and a page break.
+			my check("in the text", {length of body text of D, id of (character 2 of body text of D as text)}, {n + 2, 5})
+			my check("not an item", {count of text items of D, count of iWork items of D}, {0, 0})
+			set sel to selection of D
+			my check("the selected word, moved along", {sel as text, character offset of sel}, {"Two", 39})
+			make new paragraph at end of body text of D with data "Chapter Four" with properties {paragraph style:"Heading"}
+			my check("a heading added", entries of table of contents 1 of D, {"Chapter One", "Chapter Two", "Chapter Three", "Chapter Four"})
+			my check("properties", properties of toc, {class:table of contents, character offset:1, entries:{"Chapter One", "Chapter Two", "Chapter Three", "Chapter Four"}})
+
+			tell page 1 of D to set theShape to make new shape with properties {position:{300, 600}, width:40, height:40}
+			set selection of D to {theShape}
+			make new table of contents at after paragraph 5 of body text of D
+			my check("a second one", {count of tables of contents of D, character offset of table of contents 2 of D}, {2, 42})
+			set sel to selection of D
+			my check("the shape stays selected", {count of sel, class of item 1 of sel}, {1, shape})
+			delete table of contents 2 of D
+			my check("deleted, with its page break left", {count of tables of contents of D, length of body text of D}, {1, n + 2 + 13 + 1})
+			try
+				make new table of contents at end of center header of section 1 of D
+				my refused("a table of contents in a header")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			tell page 1 of D to set theBox to make new text item with properties {object text:"Box"}
+			try
+				make new table of contents at end of object text of theBox
+				my refused("a table of contents in a text item")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			my check("nothing more made", count of tables of contents of D, 1)
+			make new table of contents at end of body text of D
+			delete every table of contents of D
+			my check("all deleted", count of tables of contents of D, 0)
+		end using terms from
+	end tell
+end testTablesOfContents

@@ -58,6 +58,10 @@ void IWSPerformGrouped(id documentRoot, void (^block)(void));
 // Commands.m wraps iWork's set, delete and make so that each is one step for
 // Undo. A handler registered for NSSetCommand or NSDeleteCommand is offered
 // every such command before iWork, and returns YES if it has dealt with it.
+// Handlers registered for another class of command (NSMoveCommand,
+// NSCreateCommand) get their turn when the file that implements the command
+// offers it to them with IWSOfferCommand. One that has an answer for the
+// script leaves it with IWSSetCommandResult.
 // A creator makes `make new <the class>` work: it is given the container
 // that `at` points into (`at end of slides of document 1` gives the
 // document), or the object `at` names if it isn't a container of such
@@ -67,6 +71,9 @@ void IWSPerformGrouped(id documentRoot, void (^block)(void));
 // for the class (comments are made in text, and in Keynote on slides), and
 // after the last to iWork.
 void IWSRegisterCommandHandler(Class commandClass, BOOL (^handler)(id command));
+BOOL IWSOfferCommand(Class commandClass, id command);
+void IWSSetCommandResult(NSScriptCommand *command, id result);
+id IWSCommandResult(NSScriptCommand *command);
 void IWSRegisterCreator(FourCharCode classCode, id (^creator)(NSCreateCommand *command, id container));
 id IWSCommandSubject(NSScriptCommand *command);
 

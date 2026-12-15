@@ -17,7 +17,9 @@
 //  iWork's own position, width, height and rotation of an item are read
 //  here without selecting it, and its position and rotation set with one
 //  command each; several of them given together (to "make", say) are set in
-//  an order that makes the item end up where the position says.
+//  an order that makes the item end up where the position says. In Pages
+//  they are read from the layout of the item's page, which any page has
+//  when asked, whether the window is showing it or not.
 //
 
 #import "iWorkScripting.h"
@@ -128,10 +130,12 @@ static NSArray *IWSItemsOfStandardCommand(id command)
 
 // The properties of an item that iWork's own setters set on the item as it
 // is laid out in the window, in the order to set several in: the position is
-// that of the box around the item, which a new size or rotation changes.
+// that of the box around the item, which a new size or rotation changes. (In
+// Pages an item goes into the text, if that is its placement, from where it
+// has been put on the page.)
 static NSArray *IWSLayoutKeys(void)
 {
-    return @[@"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptStartPoint", @"scriptEndPoint", @"scriptPosition", @"scriptLocked"];
+    return @[@"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptStartPoint", @"scriptEndPoint", @"scriptPosition", @"scriptPlacement", @"scriptLocked"];
 }
 
 // The canvas editor that edits the container of an item, after making the
@@ -302,8 +306,83 @@ static BOOL IWSGetModelGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geo
     return YES;
 }
 
+// In Pages the window has layouts for the pages it shows and no others, and
+// the pages follow one another down its canvas, while the position of an
+// item is a place on its page. The page controller lays out any page on
+// request, in the window or not, and the item's layout is looked for there.
+// An item is on the page that the model says it is fixed to, or on the one
+// where the text it is anchored in has got to.
+static NSUInteger IWSPageIndexOfInfo(id root, id info)
+{
+    while ([[info parentInfo] isKindOfClass:NSClassFromString(@"TSDGroupInfo")]) info = [info parentInfo];
+    id pages = [root paginatedPageController];
+    id attachment = [info owningAttachmentNoRecurse];
+    if (!attachment) return [[root floatingDrawables] pageIndexForDrawable:info];
+    NSUInteger index = [attachment findCharIndex];
+    if (index == NSNotFound || [attachment parentStorage] != [root bodyStorage]) return NSNotFound;
+    return [attachment isAnchored] ? [pages pageIndexForAnchoredCharIndex:index forceLayout:YES] : [pages pageIndexForCharIndex:index forceLayout:YES];
+}
+
+static id IWSLayoutOfInfo(id layout, id info)
+{
+    if ([layout respondsToSelector:@selector(info)] && [layout info] == info) return layout;
+    for (id child in [layout children]) {
+        id found = IWSLayoutOfInfo(child, info);
+        if (found) return found;
+    }
+    return nil;
+}
+
+// Hands a block the layout of an item of a Pages document, and where on the
+// canvas the item's page begins. NO if the item has no layout on a page.
+static BOOL IWSWithPageLayout(id info, void (^block)(id layout, CGPoint pageOrigin))
+{
+    id root = IWSDocumentRoot(info);
+    if (![root respondsToSelector:@selector(paginatedPageController)]) return NO;
+    id pages = [root paginatedPageController];
+    NSUInteger index = IWSPageIndexOfInfo(root, info);
+    if (index == NSNotFound) return NO;
+    [pages layoutThroughPageIndex:index];
+    if (index >= [pages pageCount]) return NO;
+    __block BOOL found = NO;
+    [pages withPageLayoutAtIndex:index executeBlock:^(id pageLayout) {
+        id layout = IWSLayoutOfInfo(pageLayout, info);
+        if (!layout) return;
+        CGAffineTransform page = [pageLayout transformInRoot];
+        block(layout, CGPointMake(page.tx, page.ty));
+        found = YES;
+    }];
+    return found;
+}
+
+static BOOL IWSGetPageGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
+{
+    __block BOOL found = NO;
+    IWSWithPageLayout([proxy info], ^(id layout, CGPoint pageOrigin) {
+        if (forRotation && ![layout supportsRotation]) return;
+        id parent = [layout parent];
+        geometry->containerTransform = parent ? [parent transformInRoot] : CGAffineTransformIdentity;
+        if ([layout isKindOfClass:NSClassFromString(@"TSTLayout")]) {
+            // The frame of the cells is known on the canvas.
+            if (!IWSGetTableFrame(layout, &geometry->frame)) return;
+            geometry->frame = CGRectOffset(geometry->frame, -pageOrigin.x, -pageOrigin.y);
+            geometry->size = geometry->frame.size;
+            geometry->angle = 0;
+            found = YES;
+            return;
+        }
+        // The inspector's geometry is on the page, for an item in a line of
+        // text too, though the inspector doesn't show it.
+        id layoutGeometry = [layout inspectorGeometry];
+        if (layoutGeometry) IWSSetGeometry(geometry, layoutGeometry);
+        found = layoutGeometry != nil;
+    });
+    return found;
+}
+
 static BOOL IWSGetItemGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
 {
+    if (IWSGetPageGeometry(proxy, forRotation, geometry)) return YES;
     return IWSGetLayoutGeometry(proxy, forRotation, geometry) || IWSGetModelGeometry(proxy, forRotation, geometry) || IWSGetTemporaryLayoutGeometry(proxy, forRotation, geometry);
 }
 
@@ -944,8 +1023,22 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
     return [NSClassFromString(@"TMAScriptUtilities") scriptValueForPoint:CGPointMake(point.x + direction * origin.x, point.y + direction * origin.y)];
 }
 
-- (id)scriptStartPoint { return [self iws_point:ZKOrig(id) movedBy:-1]; }
-- (id)scriptEndPoint { return [self iws_point:ZKOrig(id) movedBy:-1]; }
+// iWork also has the ends from the line's layout in the window, and {0, 0}
+// for a line on a page that the window isn't showing. The layout that the
+// page controller makes for any page has them.
+- (id)iws_endOnPage:(BOOL)head
+{
+    __block id value = nil;
+    IWSWithPageLayout([self info], ^(id layout, CGPoint pageOrigin) {
+        if (![layout respondsToSelector:@selector(tailPoint)]) return;
+        CGPoint point = CGPointApplyAffineTransform(head ? [layout headPoint] : [layout tailPoint], [layout pureTransformInRoot]);
+        value = [NSClassFromString(@"TMAScriptUtilities") scriptValueForPoint:CGPointMake(point.x - pageOrigin.x, point.y - pageOrigin.y)];
+    });
+    return value;
+}
+
+- (id)scriptStartPoint { return [self iws_endOnPage:NO] ?: [self iws_point:ZKOrig(id) movedBy:-1]; }
+- (id)scriptEndPoint { return [self iws_endOnPage:YES] ?: [self iws_point:ZKOrig(id) movedBy:-1]; }
 
 // iWork moves an end by dragging the line's handle, which is there to drag
 // only when the line is on the screen and has been selected for a while. A
@@ -1028,6 +1121,40 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
     return @[@(size.width), @(size.height)];
 }
 
+// The dictionary lets a script set the file name of an image, and iWork has
+// no method for it: nothing happened, and nothing said so. Setting it to a
+// file puts that file's image in the place of the old one, as dropping a
+// file on an image does. (The importer reads the file on a queue of its own.)
+- (void)setScriptFileName:(id)value
+{
+    NSURL *url = [value isKindOfClass:[NSURL class]] ? value : nil;
+    if ([value isKindOfClass:[NSString class]] && [value isAbsolutePath]) url = [NSURL fileURLWithPath:value];
+    if (!url) {
+        IWSFail(errAECoercionFail, @"The file name of an image is set to a file, whose image replaces it.");
+        return;
+    }
+    if (![url checkResourceIsReachableAndReturnError:NULL]) {
+        IWSFail(fnfErr, @"The file “%@” doesn’t exist.", [url path]);
+        return;
+    }
+    id info = [self info], root = IWSDocumentRoot(info);
+    id importer = [[NSClassFromString(@"TSDInfoImporter") alloc] initWithContext:[info context] URL:url theme:[root theme]];
+    __block BOOL finished = NO;
+    [importer importInfoWithCompletionHandler:^{ finished = YES; }];
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:60];
+    while (!finished && [limit timeIntervalSinceNow] > 0) {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    if (!finished) [importer cancel];
+    id imported = finished ? [importer info] : nil;
+    id data = [imported isKindOfClass:NSClassFromString(@"TSDImageInfo")] ? [imported imageData] : nil;
+    if (!data) {
+        IWSFail(errAEEventFailed, @"The file “%@” couldn’t be read as an image.", [url path]);
+        return;
+    }
+    IWSEnqueue(root, [[NSClassFromString(@"TSDImageReplaceCommand") alloc] initWithImageInfo:info imageData:data originalImageData:nil instantAlphaPath:nil naturalSizeForIAPath:CGSizeZero]);
+}
+
 + (void)load
 {
     IWSAddMethods("IWSImageItem", "TMAScriptImageInfoProxy");
@@ -1059,6 +1186,10 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
 {
     CGPoint position;
     id info = [self info];
+    if ([info isInlineWithText]) {
+        IWSFail(errAEEventFailed, @"An inline item is where its place in the text puts it.");
+        return;
+    }
     if (![NSClassFromString(@"TMAScriptUtilities") getPoint:&position forScriptValue:value] || [info owningAttachmentNoRecurse]) {
         ZKOrig(void, value);
         return;
@@ -1267,6 +1398,8 @@ static void IWSUngroup(id groupProxy)
 
 - (id)performDefaultImplementation
 {
+    // A move to a place in text is for Pages.m.
+    if (IWSOfferCommand([NSMoveCommand class], self)) return nil;
     NSArray *items = IWSItemsOfStandardCommand(self);
     if ([items count] == 0) return ZKOrig(id);
     NSScriptCommand *command = (NSScriptCommand *)self;
@@ -1363,6 +1496,15 @@ static void IWSInsertInfos(id container, NSArray *infos)
     [editor insertDrawables:infos withInsertionContext:[NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext]];
 }
 
+// iWork answers nothing, and reports nothing, when it can't make the item:
+// an image from a file that isn't one, for a start.
+static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
+{
+    if (made || [command scriptErrorNumber] != noErr) return made;
+    if ([file isKindOfClass:[NSURL class]]) return IWSFail(errAEEventFailed, @"The file “%@” couldn’t be read as an image.", [file path]);
+    return IWSFail(errAEEventFailed, @"The item couldn’t be made.");
+}
+
 @interface IWSItemContainer : NSObject
 @end
 
@@ -1389,7 +1531,16 @@ static void IWSInsertInfos(id container, NSArray *infos)
 {
     NSString *className = [[(NSCreateCommand *)command createClassDescription] implementationClassName];
     if ([className isEqualToString:@"TMAScriptGroupInfoProxy"]) return [self iws_makeGroup:command];
-    if (![className isEqualToString:@"TMAScriptLineInfoProxy"]) return ZKOrig(id, command);
+    if (![className isEqualToString:@"TMAScriptLineInfoProxy"]) {
+        NSURL *file = [(NSCreateCommand *)command resolvedKeyDictionary][@"sourceURL"];
+        if (!file && [className isEqualToString:@"TMAScriptImageInfoProxy"]) {
+            return IWSFail(errAEParamMissed, @"An image is made from a file: make new image with properties {file:…}.");
+        }
+        if ([file isKindOfClass:[NSURL class]] && ![file checkResourceIsReachableAndReturnError:NULL]) {
+            return IWSFail(fnfErr, @"The file “%@” doesn’t exist.", [file path]);
+        }
+        return IWSMadeOrError(command, file, ZKOrig(id, command));
+    }
 
     NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
     id root = IWSDocumentRootForScriptObject(self);
@@ -1445,6 +1596,8 @@ static void IWSInsertInfos(id container, NSArray *infos)
     BOOL isItem = [itemClass isSubclassOfClass:NSClassFromString(@"TMAScriptInfoProxy")]
         && (![itemClass isSubclassOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")] || itemClass == NSClassFromString(@"TMAScriptGroupInfoProxy"));
     if (!isItem) return ZKOrig(id);
+    // An item for a place in text is made by Pages.m.
+    if (IWSOfferCommand([NSCreateCommand class], self)) return IWSCommandResult(command);
     if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
         [location setInsertionClassDescription:[NSScriptClassDescription classDescriptionForClass:NSClassFromString(@"TMAScriptInfoProxy")]];
         [location evaluate];
