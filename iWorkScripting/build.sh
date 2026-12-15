@@ -13,7 +13,7 @@ BUNDLE="build/$NAME.bundle"
 rm -rf build
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp Info.plist "$BUNDLE/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(date +%Y.%m.%d)" "$BUNDLE/Contents/Info.plist" > /dev/null
+VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
 chmod 644 "$BUNDLE/Contents/Info.plist"
 
 FLAGS="-arch x86_64 -mmacosx-version-min=10.9 -Os -Wall -Wno-deprecated-declarations -I../ZKSwizzle"
@@ -74,7 +74,7 @@ SDEF
 	<key>CFBundleName</key>
 	<string>$LIBRARY</string>
 	<key>CFBundleShortVersionString</key>
-	<string>$(date +%Y.%m.%d)</string>
+	<string>$VERSION</string>
 	<key>OSAScriptingDefinition</key>
 	<string>$LIBRARY.sdef</string>
 </dict>
