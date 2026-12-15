@@ -406,16 +406,25 @@ static void IWSResizeInlineItem(id proxy, CGSize change)
 // (or from the top of the page). TSWPAnchorAttachmentCommand, which ends the
 // dragging of an anchored item, moves an attachment to another character.
 // The place is counted in the text as it is before the move.
+//
+// An item that moves with the text goes to the top of its new line, a point
+// down from it. Pages lays a page out wrongly when such an item, with text
+// wrapping around it, is level with the top of its line or less than a tenth
+// of a point above it, and the line before holds an inline item too wide to
+// sit beside it: the page is laid out with all of its text but drawn only
+// down to that line, and the rest of the page's text is lost. ("Move with
+// Text" on an item that was inserted inline puts it exactly there.)
+static const double IWSAnchoredItemDrop = 1;
+
 static NSUInteger IWSMoveAttachment(id attachment, NSUInteger location)
 {
     id storage = [attachment parentStorage];
     NSUInteger index = [attachment findCharIndex];
     // Before or after itself is where it is.
     if (index == NSNotFound || location == index || location == index + 1) return index;
-    // An item that moves with the text goes level with its new line.
     BOOL moving = [attachment isAnchored];
     id command = [[NSClassFromString(@"TSWPAnchorAttachmentCommand") alloc] initWithStorage:storage attachment:attachment charIndex:location
-        hOffsetType:[attachment hOffsetType] hOffset:[attachment hOffset] vOffsetType:(moving ? 0 : [attachment vOffsetType]) vOffset:(moving ? 0 : [attachment vOffset]) dolcContext:nil];
+        hOffsetType:[attachment hOffsetType] hOffset:[attachment hOffset] vOffsetType:(moving ? 0 : [attachment vOffsetType]) vOffset:(moving ? IWSAnchoredItemDrop : [attachment vOffset]) dolcContext:nil];
     IWSEnqueue(IWSDocumentRoot(storage), command);
     return [attachment findCharIndex];
 }

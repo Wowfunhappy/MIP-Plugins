@@ -34,7 +34,7 @@ end refused
 
 -- Each part has a document of its own.
 on run
-	repeat with part from 1 to 11
+	repeat with part from 1 to 12
 		tell application "Pages" to set D to make new document
 		try
 			if part is 1 then my testPage(D)
@@ -48,6 +48,7 @@ on run
 			if part is 9 then my testFieldElements(D)
 			if part is 10 then my testSavedChanges(D)
 			if part is 11 then my testTablesOfContents(D)
+			if part is 12 then my testItemsDrawn(D)
 		on error message number n
 			tell application "Pages" to close D saving no
 			error message number n
@@ -786,3 +787,32 @@ on testTablesOfContents(D)
 		end using terms from
 	end tell
 end testTablesOfContents
+
+-- An item that moves with the text, anchored just after a line too wide to sit beside it (a chart that a
+-- picture pushes onto the next page): every paragraph of that page is drawn, not only those down to the chart.
+on testItemsDrawn(D)
+	set imagePath to POSIX path of (path to temporary items) & "Pages Test Lake.jpg"
+	set pdfPath to POSIX path of (path to temporary items) & "Pages Test.pdf"
+	do shell script "sips -s format jpeg -Z 640 '/Library/Desktop Pictures/Lake.jpg' --out " & quoted form of imagePath
+	set theImage to POSIX file imagePath
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set t to ""
+			repeat with i from 1 to 30
+				set t to t & "Paragraph number " & i & " with some words in it."
+				if i < 30 then set t to t & linefeed
+			end repeat
+			set body text of D to t
+			set start new page of paragraph 12 of body text of D to true
+			make new image at after paragraph 3 of body text of D with properties {file:theImage, width:300}
+			set img to make new image at after paragraph 5 of body text of D with properties {file:theImage, width:120, placement:moving}
+			make new chart at after paragraph 4 of body text of D with properties {chart type:column chart, width:440, height:280, row names:{"2012", "2013"}, column names:{"Europe", "Asia", "Americas"}, data:{{120, 90, 200}, {150, 140, 210}}, title:"Revenue by region", title showing:true, legend showing:true}
+			my check("the moving picture", {placement of img, wrap of img}, {moving, automatic wrap})
+			export D to POSIX file pdfPath as PDF
+		end using terms from
+	end tell
+	set py to "import sys, Quartz; from Foundation import NSURL; d = Quartz.PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(sys.argv[1])); print sum(d.pageAtIndex_(i).string().count('some words') for i in range(d.pageCount()))"
+	set drawn to do shell script "/usr/bin/python -c " & quoted form of py & " " & quoted form of pdfPath
+	do shell script "rm -f " & quoted form of imagePath & " " & quoted form of pdfPath
+	my check("paragraphs drawn", drawn as integer, 30)
+end testItemsDrawn
