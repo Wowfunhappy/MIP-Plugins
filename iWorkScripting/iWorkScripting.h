@@ -28,6 +28,11 @@ BOOL IWSIsNumbers(void);
 // originals). Does nothing if the app has no class named target.
 void IWSAddMethods(const char *source, const char *target);
 
+// ZKSwizzle gives a source class to one target only. This copies the
+// instance methods of source to any number of classes, where they don't
+// have a method of that name already.
+void IWSCopyMethods(const char *source, const char *target);
+
 // Makes the current script command fail with this error number (iWork's own
 // scripting uses errAEEventFailed for most things; errAECoercionFail,
 // errAENoSuchObject and the like where they fit) and message. Returns nil, so
@@ -37,13 +42,44 @@ id IWSFail(int number, NSString *format, ...) NS_FORMAT_FUNCTION(2, 3);
 // The document root (TSKDocumentRoot subclass) that a model object belongs to.
 id IWSDocumentRoot(id modelObject);
 
+// The same, for an object of the scripting layer (a text object, a proxy for
+// something on a page, a document, or anything of ours that implements
+// -iwsDocumentRoot). nil if it can't tell.
+id IWSDocumentRootForScriptObject(id object);
+
 // Performs a TSKCommand on its document. Several commands enqueued between
-// IWSOpenGroup and IWSCloseGroup undo as one.
+// IWSOpenGroup and IWSCloseGroup undo as one; each is still performed as it
+// is enqueued. IWSPerformGrouped wraps a block in such a group.
 void IWSEnqueue(id documentRoot, id command);
 void IWSOpenGroup(id documentRoot);
 void IWSCloseGroup(id documentRoot);
+void IWSPerformGrouped(id documentRoot, void (^block)(void));
+
+// Commands.m wraps iWork's set, delete and make so that each is one step for
+// Undo. A handler registered for NSSetCommand or NSDeleteCommand is offered
+// every such command before iWork, and returns YES if it has dealt with it.
+// A creator makes `make new <the class>` work: it is given the object the
+// new one is to be made in (or the object named by `at`, such as a text
+// object; the command's Location argument has the details) and returns a
+// specifier for what it made, or nil to leave the command to iWork.
+void IWSRegisterCommandHandler(Class commandClass, BOOL (^handler)(id command));
+void IWSRegisterCreator(FourCharCode classCode, id (^creator)(NSCreateCommand *command, id container));
+id IWSCommandSubject(NSScriptCommand *command);
+
+// Sets the properties a `make` gave (with properties {…}) on a new object.
+void IWSApplyProperties(NSCreateCommand *command, id object);
 
 // Colors. Scripts see NSColor (a list of three 16-bit components, as
-// elsewhere in iWork); the model has TSUColor.
+// elsewhere in iWork); the model has TSUColor. A script's components are
+// sRGB values: IWSScriptColor and IWSDocumentColor relabel an NSColor from
+// one side for the other without changing its numbers.
 NSColor *IWSColorFromModel(id tsuColor);
 id IWSModelColor(NSColor *color);
+NSColor *IWSScriptColor(NSColor *documentColor);
+NSColor *IWSDocumentColor(NSColor *scriptColor);
+
+// A specifier that stands for one object that is already at hand. For giving
+// a command an object that no ordinary specifier evaluates to.
+@interface IWSObjectSpecifier : NSScriptObjectSpecifier
+- (id)initWithObject:(id)object;
+@end

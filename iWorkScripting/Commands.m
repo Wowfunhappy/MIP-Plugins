@@ -1,0 +1,149 @@
+//
+//  Commands.m
+//  iWork's set, delete and make, opened up to the rest of the plugin.
+//
+//  iWork handles the three with small subclasses of Cocoa's commands
+//  (TMAScriptSetCommand and so on). They are wrapped here so that
+//
+//  - everything one command changes is one step for Undo, however many
+//    objects it was sent to, and
+//  - the other files can take over the cases iWork has no answer for: they
+//    register a handler for set or delete, or a way to make a class.
+//
+
+#import "iWorkScripting.h"
+
+static NSMutableArray *IWSHandlers(Class commandClass)
+{
+    static NSMutableDictionary *handlers;
+    if (!handlers) handlers = [[NSMutableDictionary alloc] init];
+    NSString *key = NSStringFromClass(commandClass);
+    if (![handlers objectForKey:key]) [handlers setObject:[NSMutableArray array] forKey:key];
+    return [handlers objectForKey:key];
+}
+
+void IWSRegisterCommandHandler(Class commandClass, BOOL (^handler)(id command))
+{
+    [IWSHandlers(commandClass) addObject:[handler copy]];
+}
+
+static NSMutableDictionary *IWSCreators(void)
+{
+    static NSMutableDictionary *creators;
+    if (!creators) creators = [[NSMutableDictionary alloc] init];
+    return creators;
+}
+
+void IWSRegisterCreator(FourCharCode classCode, id (^creator)(NSCreateCommand *command, id container))
+{
+    [IWSCreators() setObject:[creator copy] forKey:@(classCode)];
+}
+
+static BOOL IWSHandle(Class commandClass, id command)
+{
+    for (BOOL (^handler)(id) in IWSHandlers(commandClass)) {
+        if (handler(command)) return YES;
+    }
+    return NO;
+}
+
+// The object a command was sent to from inside a tell block, when it isn't
+// the direct parameter: `tell document 1 to make new …`.
+id IWSCommandSubject(NSScriptCommand *command)
+{
+    NSAppleEventDescriptor *subject = [[command appleEvent] attributeDescriptorForKeyword:'subj'];
+    if (!subject || [subject descriptorType] == typeNull) return nil;
+    return [[NSScriptObjectSpecifier objectSpecifierWithDescriptor:subject] objectsByEvaluatingSpecifier];
+}
+
+// With the comments pane or the Find field in use, iWork counts matches in
+// the background, a piece of the document at a time. A document that changes
+// between two pieces (as it does under a script, which doesn't wait for the
+// count) makes the enumeration throw, and the app quit. Start the count again
+// instead.
+@interface IWSFindReplaceController : NSObject
+@end
+
+@implementation IWSFindReplaceController
+
+- (void)p_continueCountingHits
+{
+    @try {
+        ZKOrig(void);
+    }
+    @catch (NSException *exception) {
+        [self invalidateSearchResults];
+    }
+}
+
+@end
+
+@interface IWSSetCommand : NSSetCommand
+@end
+
+@implementation IWSSetCommand
+
+- (id)performDefaultImplementation
+{
+    __block id result = nil;
+    IWSPerformGrouped(IWSDocumentRootForScriptObject([self evaluatedReceivers]), ^{
+        if (!IWSHandle([NSSetCommand class], self)) result = ZKOrig(id);
+    });
+    return result;
+}
+
+@end
+
+@interface IWSDeleteCommand : NSDeleteCommand
+@end
+
+@implementation IWSDeleteCommand
+
+- (id)performDefaultImplementation
+{
+    __block id result = nil;
+    IWSPerformGrouped(IWSDocumentRootForScriptObject([self evaluatedReceivers]), ^{
+        if (!IWSHandle([NSDeleteCommand class], self)) result = ZKOrig(id);
+    });
+    return result;
+}
+
+@end
+
+@interface IWSCreateCommand : NSCreateCommand
+@end
+
+@implementation IWSCreateCommand
+
+- (id)performDefaultImplementation
+{
+    id (^creator)(NSCreateCommand *, id) = [IWSCreators() objectForKey:@([[self createClassDescription] appleEventCode])];
+    id container = nil;
+    if (creator) {
+        NSPositionalSpecifier *position = [[self arguments] objectForKey:@"Location"];
+        if ([position isKindOfClass:[NSPositionalSpecifier class]]) {
+            [position setInsertionClassDescription:[self createClassDescription]];
+            [position evaluate];
+            container = [position insertionContainer];
+        } else {
+            container = IWSCommandSubject(self);
+        }
+    }
+    __block id result = nil;
+    IWSPerformGrouped(IWSDocumentRootForScriptObject(container), ^{
+        if (creator) result = creator(self, container);
+        // A creator that neither makes the object nor says why leaves it to iWork.
+        if (!result && [self scriptErrorNumber] == noErr) result = ZKOrig(id);
+    });
+    return result;
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSFindReplaceController", "TSKFindReplaceController");
+    IWSAddMethods("IWSSetCommand", "TMAScriptSetCommand");
+    IWSAddMethods("IWSDeleteCommand", "TMAScriptDeleteCommand");
+    IWSAddMethods("IWSCreateCommand", "TMAScriptCreateCommand");
+}
+
+@end

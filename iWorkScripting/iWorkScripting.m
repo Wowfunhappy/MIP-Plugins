@@ -38,6 +38,18 @@ void IWSAddMethods(const char *source, const char *target)
     if (targetClass) _ZKSwizzle(objc_getClass(source), targetClass);
 }
 
+void IWSCopyMethods(const char *source, const char *target)
+{
+    Class targetClass = objc_getClass(target);
+    if (!targetClass) return;
+    unsigned int count = 0;
+    Method *methods = class_copyMethodList(objc_getClass(source), &count);
+    for (unsigned int i = 0; i < count; i++) {
+        class_addMethod(targetClass, method_getName(methods[i]), method_getImplementation(methods[i]), method_getTypeEncoding(methods[i]));
+    }
+    free(methods);
+}
+
 id IWSFail(int number, NSString *format, ...)
 {
     va_list arguments;
@@ -55,14 +67,44 @@ id IWSDocumentRoot(id modelObject)
     return [[modelObject context] documentObject];
 }
 
+id IWSDocumentRootForScriptObject(id object)
+{
+    if ([object isKindOfClass:[NSArray class]]) object = [object count] ? [object objectAtIndex:0] : nil;
+    if ([object isKindOfClass:[NSDocument class]]) return [object documentRoot];
+    if ([object isKindOfClass:NSClassFromString(@"TMAScriptTextStorage")]) return IWSDocumentRoot([object storage]);
+    if ([object isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return IWSDocumentRoot([object info]);
+    if ([object respondsToSelector:@selector(iwsDocumentRoot)]) return [object iwsDocumentRoot];
+    return nil;
+}
+
+void IWSPerformGrouped(id documentRoot, void (^block)(void))
+{
+    if (!documentRoot) {
+        block();
+        return;
+    }
+    IWSOpenGroup(documentRoot);
+    @try {
+        block();
+    }
+    @finally {
+        IWSCloseGroup(documentRoot);
+    }
+}
+
 void IWSEnqueue(id documentRoot, id command)
 {
     [[documentRoot commandController] enqueueCommand:command];
 }
 
+// Commands enqueued in a group normally wait for the group to close.
+// "Progressive enqueuing" performs each at once, so that the next can be
+// made from the document as the last left it; they still undo together.
 void IWSOpenGroup(id documentRoot)
 {
-    [[documentRoot commandController] openGroup];
+    id controller = [documentRoot commandController];
+    [controller openGroup];
+    [controller enableProgressiveEnqueuingInCurrentGroup];
 }
 
 void IWSCloseGroup(id documentRoot)
@@ -70,15 +112,95 @@ void IWSCloseGroup(id documentRoot)
     [[documentRoot commandController] closeGroup];
 }
 
+void IWSApplyProperties(NSCreateCommand *command, id object)
+{
+    NSDictionary *properties = [command resolvedKeyDictionary];
+    for (NSString *key in properties) {
+        if ([command scriptErrorNumber] != noErr) break;
+        [object setValue:[object coerceValue:[properties objectForKey:key] forKey:key] forKey:key];
+    }
+}
+
+#pragma mark Colors
+
+// A script's {red, green, blue} reaches Cocoa as a color in the calibrated
+// ("generic") RGB space, and iWork keeps colors in sRGB. Left to itself iWork
+// matches one to the other, so a script that sets a color to {65535, 0, 0}
+// reads back {64633, 466, 1797}. The numbers are taken as sRGB components
+// instead, which is what the color picker's sliders show, and round-trips.
+
+NSColor *IWSScriptColor(NSColor *color)
+{
+    NSColor *rgb = [color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+    if (!rgb) return color;
+    return [NSColor colorWithCalibratedRed:[rgb redComponent] green:[rgb greenComponent] blue:[rgb blueComponent] alpha:[rgb alphaComponent]];
+}
+
+NSColor *IWSDocumentColor(NSColor *color)
+{
+    NSColor *rgb = [color colorUsingColorSpaceName:NSCalibratedRGBColorSpace];
+    if (!rgb) return color;
+    return [NSColor colorWithSRGBRed:[rgb redComponent] green:[rgb greenComponent] blue:[rgb blueComponent] alpha:[rgb alphaComponent]];
+}
+
 NSColor *IWSColorFromModel(id tsuColor)
 {
-    return [tsuColor NSColor];
+    return tsuColor ? IWSScriptColor([tsuColor NSColor]) : nil;
 }
 
 id IWSModelColor(NSColor *color)
 {
-    return color ? [NSClassFromString(@"TSUColor") colorWithNSColor:color] : nil;
+    return color ? [NSClassFromString(@"TSUColor") colorWithNSColor:IWSDocumentColor(color)] : nil;
 }
+
+// The color properties iWork already had get the same treatment.
+
+@interface IWSStockTextColor : NSObject
+@end
+
+@implementation IWSStockTextColor
+
+- (NSColor *)foregroundColor
+{
+    NSColor *color = ZKOrig(NSColor *);
+    return color ? IWSScriptColor(color) : nil;
+}
+
+- (void)setForegroundColor:(NSColor *)color
+{
+    ZKOrig(void, [color isKindOfClass:[NSColor class]] ? IWSDocumentColor(color) : color);
+}
+
+@end
+
+@interface IWSStockCellColors : NSObject
+@end
+
+@implementation IWSStockCellColors
+
+- (NSColor *)scriptTextColor
+{
+    NSColor *color = ZKOrig(NSColor *);
+    return [color isKindOfClass:[NSColor class]] ? IWSScriptColor(color) : color;
+}
+
+- (void)setScriptTextColor:(NSColor *)color
+{
+    ZKOrig(void, [color isKindOfClass:[NSColor class]] ? IWSDocumentColor(color) : color);
+}
+
+- (NSColor *)scriptFillColor
+{
+    NSColor *color = ZKOrig(NSColor *);
+    return [color isKindOfClass:[NSColor class]] ? IWSScriptColor(color) : color;
+}
+
+- (void)setScriptFillColor:(NSColor *)color
+{
+    ZKOrig(void, [color isKindOfClass:[NSColor class]] ? IWSDocumentColor(color) : color);
+}
+
+@end
 
 @interface iWorkScripting : NSObject
 @end
@@ -87,6 +209,8 @@ id IWSModelColor(NSColor *color)
 
 + (void)load
 {
+    IWSAddMethods("IWSStockTextColor", "TMAScriptTextStorage");
+    IWSAddMethods("IWSStockCellColors", "TMAScriptCellRangeWrapper");
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationDidFinishLaunching:) name:NSApplicationDidFinishLaunchingNotification object:nil];
 }
 

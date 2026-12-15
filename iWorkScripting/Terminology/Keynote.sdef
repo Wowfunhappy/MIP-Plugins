@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd"
+[
+    <!ELEMENT class (cocoa?, access-group*, type?, (contents | documentation | element | property | responds-to | synonym | xref)*)>
+]>
 <dictionary title="Keynote Scripting Terminology" xmlns:xi="http://www.w3.org/2003/XInclude">
     <xi:include href="Common.sdef" xpointer="xpointer(/dictionary/suite)"/>
 </dictionary>

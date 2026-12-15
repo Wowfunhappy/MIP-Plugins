@@ -1,13 +1,13 @@
 #!/bin/bash
-# Builds build/iWorkScripting.bundle (x86_64: iWork is 64-bit only) and
-# build/iWork Scripting.scptd.
-# To install, copy the bundle into /usr/share/mip/Bundles/ and the script
-# library into /Library/Script Libraries/, then relaunch the iWork apps.
+# Builds build/iWorkScripting.bundle (x86_64: iWork is 64-bit only) and three
+# script libraries, build/Pages Scripting.scptd and so on.
+# To install, copy the bundle into /usr/share/mip/Bundles/ and the libraries
+# into /Library/Script Libraries/, then relaunch the iWork apps.
 set -e
 cd "$(dirname "$0")"
 
 NAME=iWorkScripting
-LIBRARY="iWork Scripting"
+SUFFIX="Scripting"
 BUNDLE="build/$NAME.bundle"
 
 rm -rf build
@@ -26,8 +26,8 @@ clang -bundle $FLAGS -fobjc-arc \
     *.m build/ZKSwizzle.o
 rm build/ZKSwizzle.o
 
-# Each app loads its own terminology, from a bundle of its own inside this one.
 for APP in Pages Keynote Numbers; do
+    # The app loads its additions from a bundle of its own inside this one.
     SUB="$BUNDLE/Contents/Resources/$APP.bundle/Contents"
     mkdir -p "$SUB/Resources"
     xmllint --xinclude --nonet Terminology/$APP.sdef > "$SUB/Resources/$APP.sdef"
@@ -45,19 +45,32 @@ for APP in Pages Keynote Numbers; do
 </dict>
 </plist>
 PLIST
-done
 
-# Scripts get the terminology from a script library: use script "iWork Scripting"
-SCPTD="build/$LIBRARY.scptd"
-osacompile -o "$SCPTD" "Library/$LIBRARY.applescript"
-xmllint --xinclude --nonet Terminology/Library.sdef > "$SCPTD/Contents/Resources/$LIBRARY.sdef"
-cat > "$SCPTD/Contents/Info.plist" <<PLIST
+    # Scripts get the whole dictionary, the app's own and the additions, from
+    # a script library:  using terms from script "Pages Scripting"
+    # It is put together from the copy of the app that is installed here.
+    APPSDEF="/Applications/$APP.app/Contents/Resources/$APP.sdef"
+    if [ ! -f "$APPSDEF" ]; then
+        echo "$APP isn't in /Applications; not building $APP $SUFFIX.scptd"
+        continue
+    fi
+    LIBRARY="$APP $SUFFIX"
+    SCPTD="build/$LIBRARY.scptd"
+    osacompile -o "$SCPTD" Terminology/Library.applescript
+    xmllint --xinclude --nonet - > "$SCPTD/Contents/Resources/$LIBRARY.sdef" <<SDEF
+<?xml version="1.0" encoding="UTF-8"?>
+<dictionary title="$APP Terminology" xmlns:xi="http://www.w3.org/2003/XInclude">
+    <xi:include href="file://$APPSDEF" xpointer="xpointer(/dictionary/suite)"/>
+    <xi:include href="file://$PWD/Terminology/$APP.sdef" xpointer="xpointer(/dictionary/suite)"/>
+</dictionary>
+SDEF
+    cat > "$SCPTD/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>Wowfunhappy.$NAME.Library</string>
+	<string>Wowfunhappy.$NAME.$APP.Library</string>
 	<key>CFBundleName</key>
 	<string>$LIBRARY</string>
 	<key>CFBundleShortVersionString</key>
@@ -67,5 +80,6 @@ cat > "$SCPTD/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+done
 
-echo "Built $BUNDLE and $SCPTD"
+echo "Built $BUNDLE and the script libraries"

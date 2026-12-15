@@ -1,0 +1,384 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd"
+[
+    <!ELEMENT class (cocoa?, access-group*, type?, (contents | documentation | element | property | responds-to | synonym | xref)*)>
+]>
+<dictionary title="iWork Scripting Terminology">
+    <suite name="Text Formatting" code="iWtf" description="Formatting of rich text, in every iWork app.">
+
+        <enumeration name="underline kind" code="tUnd">
+            <enumerator name="no underline" code="noUT" description="Not underlined."/>
+            <enumerator name="single underline" code="sngl" description="One line."/>
+            <enumerator name="double underline" code="dubl" description="Two lines."/>
+        </enumeration>
+        <enumeration name="strikethrough kind" code="tStk">
+            <enumerator name="no strikethrough" code="noSU" description="Not struck through."/>
+            <enumerator name="single strikethrough" code="sStk" description="One line."/>
+            <enumerator name="double strikethrough" code="dStk" description="Two lines."/>
+        </enumeration>
+        <enumeration name="capitalization kind" code="tCap">
+            <enumerator name="normal capitalization" code="capn" description="As typed."/>
+            <enumerator name="all caps" code="capa" description="All capitals."/>
+            <enumerator name="small caps" code="caps" description="Small capitals."/>
+            <enumerator name="title case" code="capt" description="The first letter of each word capitalized."/>
+        </enumeration>
+        <enumeration name="ligature kind" code="tLig">
+            <enumerator name="default ligatures" code="dflt" description="The font's standard ligatures."/>
+            <enumerator name="no ligatures" code="noLG" description="No ligatures."/>
+            <enumerator name="all ligatures" code="alll" description="Every ligature the font has."/>
+        </enumeration>
+        <enumeration name="line spacing kind" code="tLST">
+            <enumerator name="relative" code="rltv" description="A multiple of the height of a line: 1 is single spacing, 2 double."/>
+            <enumerator name="at least" code="smin" description="At least a number of points from one line to the next."/>
+            <enumerator name="exactly" code="sExa" description="Exactly a number of points from one line to the next."/>
+            <enumerator name="inbetween" code="btwn" description="A number of points between lines."/>
+        </enumeration>
+
+        <class name="attribute run" code="catr" inherits="rich text" description="A stretch of text with the same character formatting throughout. Runs also end where a link begins or ends.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+        </class>
+
+        <class name="paragraph style" code="cPSt" description="One of a document's named paragraph styles. Changing a property of the style changes every paragraph in the style that hasn't been given a value of its own.">
+            <cocoa class="IWSParagraphStyle"/>
+            <property name="name" code="pnam" type="text" description="The name of the style.">
+                <cocoa key="name"/>
+            </property>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the style's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="font" code="font" type="text" description="The name of the font.">
+                <cocoa key="scriptFontName"/>
+            </property>
+            <property name="size" code="ptsz" type="real" description="The size of the font, in points.">
+                <cocoa key="scriptFontSize"/>
+            </property>
+            <property name="color" code="colr" type="color" description="The color of the text.">
+                <cocoa key="scriptFontColor"/>
+            </property>
+            <property name="bold" code="pBld" type="boolean" description="Is text in the style bold?">
+                <cocoa key="scriptBold"/>
+            </property>
+            <property name="italic" code="pItl" type="boolean" description="Is text in the style italic?">
+                <cocoa key="scriptItalic"/>
+            </property>
+            <property name="underline type" code="pUnd" type="underline kind" description="How text in the style is underlined.">
+                <cocoa key="scriptUnderlineType"/>
+            </property>
+            <property name="underline color" code="pUnC" description="The color of the underline, or missing value for the color of text in the style.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptUnderlineColor"/>
+            </property>
+            <property name="strikethrough type" code="pStk" type="strikethrough kind" description="How text in the style is struck through.">
+                <cocoa key="scriptStrikethroughType"/>
+            </property>
+            <property name="strikethrough color" code="pStC" description="The color of the strikethrough, or missing value for the color of text in the style.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptStrikethroughColor"/>
+            </property>
+            <property name="outline" code="pOtl" type="boolean" description="Is text in the style drawn in outline?">
+                <cocoa key="scriptOutline"/>
+            </property>
+            <property name="superscript" code="pSpr" type="boolean" description="Is text in the style superscript?">
+                <cocoa key="scriptSuperscript"/>
+            </property>
+            <property name="subscript" code="pSub" type="boolean" description="Is text in the style subscript?">
+                <cocoa key="scriptSubscript"/>
+            </property>
+            <property name="baseline shift" code="pBSf" type="real" description="How far text in the style is raised above the baseline, in points. Negative to lower it.">
+                <cocoa key="scriptBaselineShift"/>
+            </property>
+            <property name="capitalization type" code="pCap" type="capitalization kind" description="How text in the style is capitalized.">
+                <cocoa key="scriptCapitalizationType"/>
+            </property>
+            <property name="tracking" code="pTrk" type="real" description="The character spacing, as a percentage of the font size added between characters. 0 is normal.">
+                <cocoa key="scriptTracking"/>
+            </property>
+            <property name="ligatures" code="pLig" type="ligature kind" description="Which ligatures are used.">
+                <cocoa key="scriptLigatures"/>
+            </property>
+            <property name="character background color" code="pCBC" description="The color behind the characters, or missing value for none.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCharacterBackgroundColor"/>
+            </property>
+            <property name="alignment" code="texA" type="tAHT" description="The horizontal alignment of paragraphs in the style.">
+                <cocoa key="scriptAlignment"/>
+            </property>
+            <property name="first line indent" code="pFLI" type="real" description="The indent of the first line of paragraphs in the style, in points from the left margin.">
+                <cocoa key="scriptFirstLineIndent"/>
+            </property>
+            <property name="left indent" code="pLIn" type="real" description="The indent of the other lines of paragraphs in the style, in points from the left margin.">
+                <cocoa key="scriptLeftIndent"/>
+            </property>
+            <property name="right indent" code="pRIn" type="real" description="The indent of paragraphs in the style from the right margin, in points.">
+                <cocoa key="scriptRightIndent"/>
+            </property>
+            <property name="line spacing type" code="pLST" type="line spacing kind" description="How the line spacing is measured. Changing it resets the line spacing.">
+                <cocoa key="scriptLineSpacingType"/>
+            </property>
+            <property name="line spacing" code="pLSp" type="real" description="The line spacing: a multiple of the line height if the line spacing type is relative, otherwise points.">
+                <cocoa key="scriptLineSpacing"/>
+            </property>
+            <property name="space before" code="pSpB" type="real" description="The space before each paragraph in the style, in points.">
+                <cocoa key="scriptSpaceBefore"/>
+            </property>
+            <property name="space after" code="pSpA" type="real" description="The space after each paragraph in the style, in points.">
+                <cocoa key="scriptSpaceAfter"/>
+            </property>
+            <property name="keep lines together" code="pKLT" type="boolean" description="Are the lines of a paragraph in the style kept on the same page?">
+                <cocoa key="scriptKeepLinesTogether"/>
+            </property>
+            <property name="keep with next paragraph" code="pKWN" type="boolean" description="Is each paragraph in the style kept on the same page as the one after it?">
+                <cocoa key="scriptKeepWithNext"/>
+            </property>
+            <property name="start new page" code="pSNP" type="boolean" description="Does each paragraph in the style start on a new page?">
+                <cocoa key="scriptStartNewPage"/>
+            </property>
+            <property name="prevent widows and orphans" code="pPWO" type="boolean" description="Are single lines of a paragraph in the style kept from being left alone at the top or bottom of a page?">
+                <cocoa key="scriptPreventWidowsAndOrphans"/>
+            </property>
+            <property name="remove hyphenation" code="pRHy" type="boolean" description="Are paragraphs in the style never hyphenated?">
+                <cocoa key="scriptRemoveHyphenation"/>
+            </property>
+            <property name="paragraph background color" code="pPBC" description="The color behind paragraphs in the style, or missing value for none.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptParagraphBackgroundColor"/>
+            </property>
+            <property name="following paragraph style" code="pFPS" description="The style of the paragraph begun by pressing Return in this one, or missing value for the same style.">
+                <type type="paragraph style"/>
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFollowingParagraphStyle"/>
+            </property>
+            <property name="list style" code="cLSt" description="The list style of paragraphs in the style.">
+                <type type="list style"/>
+                <type type="text"/>
+                <cocoa key="scriptListStyle"/>
+            </property>
+        </class>
+
+        <class name="character style" code="cCSt" description="One of a document's named character styles. The first, None, stands for no character style.">
+            <cocoa class="IWSCharacterStyle"/>
+            <property name="name" code="pnam" type="text" description="The name of the style.">
+                <cocoa key="name"/>
+            </property>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the style's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="font" code="font" type="text" description="The name of the font.">
+                <cocoa key="scriptFontName"/>
+            </property>
+            <property name="size" code="ptsz" type="real" description="The size of the font, in points.">
+                <cocoa key="scriptFontSize"/>
+            </property>
+            <property name="color" code="colr" type="color" description="The color of the text.">
+                <cocoa key="scriptFontColor"/>
+            </property>
+            <property name="bold" code="pBld" type="boolean" description="Is text in the style bold?">
+                <cocoa key="scriptBold"/>
+            </property>
+            <property name="italic" code="pItl" type="boolean" description="Is text in the style italic?">
+                <cocoa key="scriptItalic"/>
+            </property>
+            <property name="underline type" code="pUnd" type="underline kind" description="How text in the style is underlined.">
+                <cocoa key="scriptUnderlineType"/>
+            </property>
+            <property name="underline color" code="pUnC" description="The color of the underline, or missing value for the color of text in the style.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptUnderlineColor"/>
+            </property>
+            <property name="strikethrough type" code="pStk" type="strikethrough kind" description="How text in the style is struck through.">
+                <cocoa key="scriptStrikethroughType"/>
+            </property>
+            <property name="strikethrough color" code="pStC" description="The color of the strikethrough, or missing value for the color of text in the style.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptStrikethroughColor"/>
+            </property>
+            <property name="outline" code="pOtl" type="boolean" description="Is text in the style drawn in outline?">
+                <cocoa key="scriptOutline"/>
+            </property>
+            <property name="superscript" code="pSpr" type="boolean" description="Is text in the style superscript?">
+                <cocoa key="scriptSuperscript"/>
+            </property>
+            <property name="subscript" code="pSub" type="boolean" description="Is text in the style subscript?">
+                <cocoa key="scriptSubscript"/>
+            </property>
+            <property name="baseline shift" code="pBSf" type="real" description="How far text in the style is raised above the baseline, in points. Negative to lower it.">
+                <cocoa key="scriptBaselineShift"/>
+            </property>
+            <property name="capitalization type" code="pCap" type="capitalization kind" description="How text in the style is capitalized.">
+                <cocoa key="scriptCapitalizationType"/>
+            </property>
+            <property name="tracking" code="pTrk" type="real" description="The character spacing, as a percentage of the font size added between characters. 0 is normal.">
+                <cocoa key="scriptTracking"/>
+            </property>
+            <property name="ligatures" code="pLig" type="ligature kind" description="Which ligatures are used.">
+                <cocoa key="scriptLigatures"/>
+            </property>
+            <property name="character background color" code="pCBC" description="The color behind the characters, or missing value for none.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCharacterBackgroundColor"/>
+            </property>
+        </class>
+
+        <class name="list style" code="cLSt" description="One of a document's named list styles: bullets, numbers and so on. The first, None, makes paragraphs that aren't list items.">
+            <cocoa class="IWSListStyle"/>
+            <property name="name" code="pnam" type="text" description="The name of the style.">
+                <cocoa key="name"/>
+            </property>
+        </class>
+
+        <class-extension extends="document" description="The named styles of the document.">
+            <element type="paragraph style">
+                <cocoa key="scriptParagraphStyles"/>
+            </element>
+            <element type="character style">
+                <cocoa key="scriptCharacterStyles"/>
+            </element>
+            <element type="list style">
+                <cocoa key="scriptListStyles"/>
+            </element>
+        </class-extension>
+
+        <class-extension extends="rich text" description="Formatting of the text. Character formatting is read at the start of the text and applies to all of it when set; paragraph formatting belongs to the paragraphs the text is in.">
+            <element type="attribute run">
+                <cocoa key="attributeRuns"/>
+            </element>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the text's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="character offset" code="ofse" type="integer" access="r" description="The position of the text's first character in the whole text it is part of, counting from 1.">
+                <cocoa key="scriptCharacterOffset"/>
+            </property>
+            <property name="length" code="leng" type="integer" access="r" description="The number of characters in the text.">
+                <cocoa key="scriptLength"/>
+            </property>
+
+            <property name="bold" code="pBld" type="boolean" description="Is the text bold?">
+                <cocoa key="scriptBold"/>
+            </property>
+            <property name="italic" code="pItl" type="boolean" description="Is the text italic?">
+                <cocoa key="scriptItalic"/>
+            </property>
+            <property name="underline type" code="pUnd" type="underline kind" description="How the text is underlined.">
+                <cocoa key="scriptUnderlineType"/>
+            </property>
+            <property name="underline color" code="pUnC" description="The color of the underline, or missing value for the color of the text.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptUnderlineColor"/>
+            </property>
+            <property name="strikethrough type" code="pStk" type="strikethrough kind" description="How the text is struck through.">
+                <cocoa key="scriptStrikethroughType"/>
+            </property>
+            <property name="strikethrough color" code="pStC" description="The color of the strikethrough, or missing value for the color of the text.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptStrikethroughColor"/>
+            </property>
+            <property name="outline" code="pOtl" type="boolean" description="Is the text drawn in outline?">
+                <cocoa key="scriptOutline"/>
+            </property>
+            <property name="superscript" code="pSpr" type="boolean" description="Is the text superscript?">
+                <cocoa key="scriptSuperscript"/>
+            </property>
+            <property name="subscript" code="pSub" type="boolean" description="Is the text subscript?">
+                <cocoa key="scriptSubscript"/>
+            </property>
+            <property name="baseline shift" code="pBSf" type="real" description="How far the text is raised above the baseline, in points. Negative to lower it.">
+                <cocoa key="scriptBaselineShift"/>
+            </property>
+            <property name="capitalization type" code="pCap" type="capitalization kind" description="How the text is capitalized.">
+                <cocoa key="scriptCapitalizationType"/>
+            </property>
+            <property name="tracking" code="pTrk" type="real" description="The character spacing, as a percentage of the font size added between characters. 0 is normal.">
+                <cocoa key="scriptTracking"/>
+            </property>
+            <property name="ligatures" code="pLig" type="ligature kind" description="Which ligatures are used.">
+                <cocoa key="scriptLigatures"/>
+            </property>
+            <property name="character background color" code="pCBC" description="The color behind the characters, or missing value for none.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCharacterBackgroundColor"/>
+            </property>
+            <property name="link" code="pLnk" description="The URL the text links to, or missing value if it isn't a link. Setting it makes all of the text one link.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLink"/>
+            </property>
+
+            <property name="paragraph style" code="cPSt" description="The named style of the paragraphs. Set it to a paragraph style or to the name of one.">
+                <type type="paragraph style"/>
+                <type type="text"/>
+                <cocoa key="scriptParagraphStyle"/>
+            </property>
+            <property name="character style" code="cCSt" description="The named character style of the text, or missing value for none. Set it to a character style, to the name of one, or to missing value.">
+                <type type="character style"/>
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCharacterStyle"/>
+            </property>
+            <property name="list style" code="cLSt" description="The list style of the paragraphs. Set it to a list style or to the name of one, such as &quot;Bullet&quot;, &quot;Numbered&quot; or &quot;None&quot;.">
+                <type type="list style"/>
+                <type type="text"/>
+                <cocoa key="scriptListStyle"/>
+            </property>
+            <property name="indent level" code="pILv" type="integer" description="The level of the paragraphs in a list or outline, from 1 to 9.">
+                <cocoa key="scriptIndentLevel"/>
+            </property>
+
+            <property name="alignment" code="texA" type="tAHT" description="The horizontal alignment of the paragraphs.">
+                <cocoa key="scriptAlignment"/>
+            </property>
+            <property name="first line indent" code="pFLI" type="real" description="The indent of the first line of the paragraphs, in points from the left margin.">
+                <cocoa key="scriptFirstLineIndent"/>
+            </property>
+            <property name="left indent" code="pLIn" type="real" description="The indent of the other lines of the paragraphs, in points from the left margin.">
+                <cocoa key="scriptLeftIndent"/>
+            </property>
+            <property name="right indent" code="pRIn" type="real" description="The indent of the paragraphs from the right margin, in points.">
+                <cocoa key="scriptRightIndent"/>
+            </property>
+            <property name="line spacing type" code="pLST" type="line spacing kind" description="How the line spacing is measured. Changing it resets the line spacing.">
+                <cocoa key="scriptLineSpacingType"/>
+            </property>
+            <property name="line spacing" code="pLSp" type="real" description="The line spacing: a multiple of the line height if the line spacing type is relative, otherwise points.">
+                <cocoa key="scriptLineSpacing"/>
+            </property>
+            <property name="space before" code="pSpB" type="real" description="The space before each paragraph, in points.">
+                <cocoa key="scriptSpaceBefore"/>
+            </property>
+            <property name="space after" code="pSpA" type="real" description="The space after each paragraph, in points.">
+                <cocoa key="scriptSpaceAfter"/>
+            </property>
+            <property name="keep lines together" code="pKLT" type="boolean" description="Are the lines of a paragraph kept on the same page?">
+                <cocoa key="scriptKeepLinesTogether"/>
+            </property>
+            <property name="keep with next paragraph" code="pKWN" type="boolean" description="Is each paragraph kept on the same page as the one after it?">
+                <cocoa key="scriptKeepWithNext"/>
+            </property>
+            <property name="start new page" code="pSNP" type="boolean" description="Does each paragraph start on a new page?">
+                <cocoa key="scriptStartNewPage"/>
+            </property>
+            <property name="prevent widows and orphans" code="pPWO" type="boolean" description="Are single lines of a paragraph kept from being left alone at the top or bottom of a page?">
+                <cocoa key="scriptPreventWidowsAndOrphans"/>
+            </property>
+            <property name="remove hyphenation" code="pRHy" type="boolean" description="Are the paragraphs never hyphenated?">
+                <cocoa key="scriptRemoveHyphenation"/>
+            </property>
+            <property name="paragraph background color" code="pPBC" description="The color behind the paragraphs, or missing value for none.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptParagraphBackgroundColor"/>
+            </property>
+        </class-extension>
+    </suite>
+</dictionary>

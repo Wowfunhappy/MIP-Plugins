@@ -1,17 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
-<dictionary title="iWork Scripting Terminology">
-    <suite name="iWork Text Additions" code="iWtx" description="Additional properties of text.">
-        <class-extension extends="rich text">
-            <property name="properties" code="pALL" type="record" access="r" description="All of the text's properties.">
-                <cocoa key="scriptingProperties"/>
-            </property>
-            <property name="bold" code="pBld" type="boolean" description="Is the text bold?">
-                <cocoa key="scriptBold"/>
-            </property>
-            <property name="italic" code="pItl" type="boolean" description="Is the text italic?">
-                <cocoa key="scriptItalic"/>
-            </property>
-        </class-extension>
-    </suite>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd"
+[
+    <!ELEMENT class (cocoa?, access-group*, type?, (contents | documentation | element | property | responds-to | synonym | xref)*)>
+]>
+<!-- The terminology that all three apps share. -->
+<dictionary title="iWork Scripting Terminology" xmlns:xi="http://www.w3.org/2003/XInclude">
+    <xi:include href="Text.sdef" xpointer="xpointer(/dictionary/suite)"/>
 </dictionary>

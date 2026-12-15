@@ -1,23 +1,106 @@
 //
 //  Text.m
-//  Formatting of rich text.
+//  Rich text: character and paragraph formatting, attribute runs, links,
+//  and making, replacing and deleting stretches of text.
+//
+//  iWork's rich text objects are TMAScriptTextStorage: a TSWPStorage (the
+//  model), plus a block giving the range of it that the object stands for.
+//  `paragraph 2 of body text` and the like are TMAScriptTextSubstorage, a
+//  subclass that works its range out from an element kind and an index. The
+//  ranges made here (attribute runs, and `characters 5 thru 9` taken as one
+//  stretch) are plain TMAScriptTextStorage objects with an IWSTextElement
+//  attached to say how they are addressed.
+//
+//  Formatting is read with -[TSWPStorage valueForProperty:atCharIndex:
+//  effectiveRange:], which resolves a property through the character style,
+//  the paragraph style and their parents, and written with a
+//  TSWPFormatTextCommand, the command behind the Format inspector. It sorts
+//  the properties it is given into character and paragraph ones itself, and
+//  applies the latter to every paragraph the range touches.
 //
 
 #import "iWorkScripting.h"
+#import "Text.h"
 
-static void IWSFormatText(id text, void (^fill)(id map))
+#pragma mark Text objects
+
+static char IWSTextElementKey;
+
+@implementation IWSTextElement
+@end
+
+Class IWSTextStorageClass(void)
 {
-    id map = [NSClassFromString(@"TSSPropertyMap") propertyMap];
-    fill(map);
+    static Class class;
+    if (!class) class = NSClassFromString(@"TMAScriptTextStorage");
+    return class;
+}
+
+BOOL IWSIsText(id object)
+{
+    return [object isKindOfClass:IWSTextStorageClass()];
+}
+
+static id IWSNewTextObject(id parent, NSString *key, NSRange range, NSUInteger index)
+{
+    id text = [[IWSTextStorageClass() alloc] initWithStorage:[parent storage] container:parent key:key rangeProvider:^NSRange { return range; }];
+    IWSTextElement *element = [[IWSTextElement alloc] init];
+    element.index = index;
+    objc_setAssociatedObject(text, &IWSTextElementKey, element, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return text;
+}
+
+id IWSTextRange(id parent, NSRange range)
+{
+    return IWSNewTextObject(parent, IWSCharactersKey, range, NSNotFound);
+}
+
+// iWork counts a surrogate pair as one character.
+static NSUInteger IWSCountCharacters(id storage, NSRange range)
+{
+    NSString *string = [storage substringWithRange:range];
+    NSUInteger count = [string length];
+    for (NSUInteger i = 0; i < [string length]; i++) {
+        if (CFStringIsSurrogateLowCharacter([string characterAtIndex:i])) count--;
+    }
+    return count;
+}
+
+static NSScriptClassDescription *IWSClassDescription(FourCharCode code)
+{
+    return [[NSScriptSuiteRegistry sharedScriptSuiteRegistry] classDescriptionWithAppleEventCode:code];
+}
+
+static FourCharCode IWSTextClassCode(id text)
+{
+    NSString *key = [text key];
+    if ([text isKindOfClass:NSClassFromString(@"TMAScriptTextSubstorage")]) {
+        if ([key isEqualToString:@"paragraph"]) return 'cpar';
+        if ([key isEqualToString:@"word"]) return 'cwor';
+        if ([key isEqualToString:@"character"]) return 'cha ';
+    }
+    if ([key isEqualToString:IWSAttributeRunsKey]) return 'catr';
+    return 'rtxt';
+}
+
+#pragma mark Reading and writing formatting
+
+static id IWSTextValue(id text, int property)
+{
+    id storage = [text storage];
+    NSUInteger length = [storage length];
+    if (length == 0) return [[storage paragraphStyleAtCharIndex:0 effectiveRange:NULL] boxedValueForProperty:property];
+    NSUInteger index = MIN([text storageRange].location, length - 1);
+    id value = [storage valueForProperty:property atCharIndex:index effectiveRange:NULL];
+    return value == [NSNull null] ? nil : value;
+}
+
+void IWSFormatText(id text, id map)
+{
     id storage = [text storage];
     id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:[text storageRange]];
     id command = [[NSClassFromString(@"TSWPFormatTextCommand") alloc] initWithStorage:storage selection:selection overridePropertyMap:map coalesceable:NO];
     IWSEnqueue(IWSDocumentRoot(storage), command);
-}
-
-static id IWSTextValue(id text, int property)
-{
-    return [[text storage] valueForProperty:property atCharIndex:[text storageRange].location effectiveRange:NULL];
 }
 
 @interface IWSTextStorage : NSObject
@@ -25,15 +108,315 @@ static id IWSTextValue(id text, int property)
 
 @implementation IWSTextStorage
 
-- (BOOL)scriptBold { return [IWSTextValue(self, TSWPBold) boolValue]; }
-- (void)setScriptBold:(BOOL)flag { IWSFormatText(self, ^(id map) { [map setIntValue:flag forProperty:TSWPBold]; }); }
+// Several classes of the dictionary (rich text, paragraph, word, character)
+// share this one Cocoa class, so Cocoa can't tell which an object is.
 
-- (BOOL)scriptItalic { return [IWSTextValue(self, TSWPItalic) boolValue]; }
-- (void)setScriptItalic:(BOOL)flag { IWSFormatText(self, ^(id map) { [map setIntValue:flag forProperty:TSWPItalic]; }); }
+- (FourCharCode)classCode
+{
+    return IWSTextClassCode(self);
+}
+
+- (NSClassDescription *)classDescription
+{
+    return IWSClassDescription(IWSTextClassCode(self)) ?: ZKOrig(NSClassDescription *);
+}
+
+- (NSScriptObjectSpecifier *)objectSpecifier
+{
+    IWSTextElement *element = objc_getAssociatedObject(self, &IWSTextElementKey);
+    if (!element) return ZKOrig(NSScriptObjectSpecifier *);
+
+    id parent = [self container];
+    NSScriptObjectSpecifier *parentSpecifier = [parent objectSpecifier];
+    NSScriptClassDescription *description = IWSClassDescription('rtxt');
+    if (element.index != NSNotFound) {
+        return [[NSIndexSpecifier alloc] initWithContainerClassDescription:description containerSpecifier:parentSpecifier key:[self key] index:element.index];
+    }
+
+    // characters m thru n of the parent
+    NSRange range = [self storageRange], parentRange = [parent storageRange];
+    NSUInteger first = IWSCountCharacters([self storage], NSMakeRange(parentRange.location, range.location - parentRange.location));
+    NSUInteger count = IWSCountCharacters([self storage], range);
+    if (count == 0) return nil;
+    NSIndexSpecifier *start = [[NSIndexSpecifier alloc] initWithContainerClassDescription:description containerSpecifier:nil key:IWSCharactersKey index:first];
+    if (count == 1) {
+        [start setContainerSpecifier:parentSpecifier];
+        return start;
+    }
+    NSIndexSpecifier *end = [[NSIndexSpecifier alloc] initWithContainerClassDescription:description containerSpecifier:nil key:IWSCharactersKey index:first + count - 1];
+    return [[NSRangeSpecifier alloc] initWithContainerClassDescription:description containerSpecifier:parentSpecifier key:IWSCharactersKey startSpecifier:start endSpecifier:end];
+}
+
+- (id)iwsValueForProperty:(int)property
+{
+    return IWSTextValue(self, property);
+}
+
+- (void)iwsSetValue:(id)value forProperty:(int)property
+{
+    id map = [NSClassFromString(@"TSSPropertyMap") propertyMap];
+    [map setBoxedObject:value ?: [NSNull null] forProperty:property];
+    IWSFormatText(self, map);
+}
+
+- (id)iwsDocumentRoot
+{
+    return IWSDocumentRoot([self storage]);
+}
+
+#pragma mark Where the text is
+
+- (NSInteger)scriptCharacterOffset
+{
+    NSRange range = [self storageRange];
+    return IWSCountCharacters([self storage], NSMakeRange(0, range.location)) + 1;
+}
+
+- (NSInteger)scriptLength
+{
+    return IWSCountCharacters([self storage], [self storageRange]);
+}
+
+#pragma mark Attribute runs
+
+// A run ends where the character style changes (direct formatting is kept
+// as an unnamed variation of a character style, so this covers font, size,
+// color and the rest) or where a link begins or ends.
+- (NSArray *)attributeRuns
+{
+    id storage = [self storage];
+    NSRange whole = [self storageRange];
+    NSMutableArray *runs = [NSMutableArray array];
+    NSUInteger location = whole.location, end = NSMaxRange(whole);
+    while (location < end) {
+        NSRange styleRange = NSMakeRange(location, end - location), linkRange = styleRange;
+        [storage characterStyleAtCharIndex:location effectiveRange:&styleRange];
+        NSUInteger runEnd = MIN(end, NSMaxRange(styleRange));
+        id link = [storage smartFieldAtCharIndex:location attributeKind:TSWPSmartFieldAttribute effectiveRange:&linkRange];
+        if (link) {
+            runEnd = MIN(runEnd, NSMaxRange(linkRange));
+        } else {
+            // Up to the next link, if there is one before the style changes.
+            for (NSUInteger i = location + 1; i < runEnd; i++) {
+                if ([storage smartFieldAtCharIndex:i attributeKind:TSWPSmartFieldAttribute effectiveRange:NULL]) {
+                    runEnd = i;
+                    break;
+                }
+            }
+        }
+        if (runEnd <= location) runEnd = location + 1;
+        [runs addObject:IWSNewTextObject(self, IWSAttributeRunsKey, NSMakeRange(location, runEnd - location), [runs count])];
+        location = runEnd;
+    }
+    return runs;
+}
+
+#pragma mark Links
+
+- (id)scriptLink
+{
+    NSRange range = [self storageRange];
+    id storage = [self storage];
+    if (range.location >= [storage length]) return nil;
+    id field = [storage smartFieldAtCharIndex:range.location attributeKind:TSWPSmartFieldAttribute effectiveRange:NULL];
+    if (![field isKindOfClass:NSClassFromString(@"TSWPHyperlinkField")]) return nil;
+    return [[field url] absoluteString];
+}
+
+- (void)setScriptLink:(id)link
+{
+    id storage = [self storage], root = IWSDocumentRoot(storage);
+    NSRange range = [self storageRange];
+    NSURL *url = nil;
+    if ([link isKindOfClass:[NSString class]] && [link length]) {
+        url = [NSURL URLWithString:link];
+        if (!url) {
+            IWSFail(errAECoercionFail, @"“%@” is not a URL.", link);
+            return;
+        }
+    }
+    if (range.length == 0) {
+        IWSFail(errAEEventFailed, @"A link needs some text.");
+        return;
+    }
+    IWSOpenGroup(root);
+    Class removeClass = NSClassFromString(@"TSWPRemoveHyperlinkCommand");
+    IWSEnqueue(root, [[[removeClass appSpecificRemoveHyperlinkCommandClass] alloc] initWithStorage:storage range:range]);
+    if (url) {
+        Class createClass = NSClassFromString(@"TSWPCreateHyperlinkCommand");
+        IWSEnqueue(root, [[[createClass appSpecificCreateHyperlinkCommandClass] alloc] initWithStorage:storage range:range URL:url]);
+    }
+    IWSCloseGroup(root);
+}
 
 + (void)load
 {
     IWSAddMethods("IWSTextStorage", "TMAScriptTextStorage");
+    IWSCopyMethods("IWSTextFormatting", "TMAScriptTextStorage");
+    IWSAddMethods("IWSTextSubstorage", "TMAScriptTextSubstorage");
+}
+
+@end
+
+@interface IWSTextSubstorage : NSObject
+@end
+
+@implementation IWSTextSubstorage
+
+// iWork's own specifier has the element's key in the singular ("paragraph"),
+// which is not a key of rich text; it comes out as an element of no class
+// as soon as something is asked of it by reference.
+- (NSScriptObjectSpecifier *)objectSpecifier
+{
+    NSString *key = [[self key] stringByAppendingString:@"s"];
+    return [[NSIndexSpecifier alloc] initWithContainerClassDescription:IWSClassDescription('rtxt') containerSpecifier:[[self container] objectSpecifier] key:key index:[self index]];
+}
+
+@end
+
+#pragma mark - Formatting properties
+
+// Shared by text and by the styles of Styles.m: both answer
+// -iwsValueForProperty: and -iwsSetValue:forProperty:.
+
+#define IWS_BOOLEAN(Name, Property) \
+    - (BOOL)script##Name { return [[self iwsValueForProperty:Property] intValue] != 0; } \
+    - (void)setScript##Name:(BOOL)flag { [self iwsSetValue:@(flag ? 1 : 0) forProperty:Property]; }
+
+#define IWS_REAL(Name, Property) \
+    - (double)script##Name { return [[self iwsValueForProperty:Property] doubleValue]; } \
+    - (void)setScript##Name:(double)value { [self iwsSetValue:@(value) forProperty:Property]; }
+
+#define IWS_COLOR(Name, Property) \
+    - (id)script##Name { return IWSColorFromModel([self iwsValueForProperty:Property]); } \
+    - (void)setScript##Name:(id)color { [self iwsSetValue:([color isKindOfClass:[NSColor class]] ? IWSModelColor(color) : nil) forProperty:Property]; }
+
+// An enumeration: pairs of model value and four-character code, the first
+// pair being the default.
+#define IWS_ENUMERATION(Name, Property, ...) \
+    - (FourCharCode)script##Name { \
+        static const unsigned int pairs[] = { __VA_ARGS__ }; \
+        return IWSCodeForValue(pairs, sizeof(pairs) / sizeof(pairs[0]), [[self iwsValueForProperty:Property] intValue]); \
+    } \
+    - (void)setScript##Name:(FourCharCode)code { \
+        static const unsigned int pairs[] = { __VA_ARGS__ }; \
+        [self iwsSetValue:@(IWSValueForCode(pairs, sizeof(pairs) / sizeof(pairs[0]), code)) forProperty:Property]; \
+    }
+
+FourCharCode IWSCodeForValue(const unsigned int *pairs, size_t count, int value)
+{
+    for (size_t i = 0; i + 1 < count; i += 2) {
+        if ((int)pairs[i] == value) return pairs[i + 1];
+    }
+    return pairs[1];
+}
+
+int IWSValueForCode(const unsigned int *pairs, size_t count, FourCharCode code)
+{
+    for (size_t i = 0; i + 1 < count; i += 2) {
+        if (pairs[i + 1] == code) return pairs[i];
+    }
+    return pairs[0];
+}
+
+@interface IWSTextFormatting : NSObject
+@end
+
+@implementation IWSTextFormatting
+
+#pragma mark Characters
+
+IWS_BOOLEAN(Bold, TSWPBold)
+IWS_BOOLEAN(Italic, TSWPItalic)
+IWS_BOOLEAN(Outline, TSWPOutline)
+IWS_ENUMERATION(UnderlineType, TSWPUnderline, 0, 'noUT', 1, 'sngl', 2, 'dubl')
+IWS_COLOR(UnderlineColor, TSWPUnderlineColor)
+IWS_ENUMERATION(StrikethroughType, TSWPStrikethru, 0, 'noSU', 1, 'sStk', 2, 'dStk')
+IWS_COLOR(StrikethroughColor, TSWPStrikethruColor)
+IWS_ENUMERATION(CapitalizationType, TSWPCapitalization, 0, 'capn', 1, 'capa', 2, 'caps', 3, 'capt')
+IWS_ENUMERATION(Ligatures, TSWPLigatures, 1, 'dflt', 0, 'noLG', 2, 'alll')
+IWS_REAL(BaselineShift, TSWPBaselineShift)
+IWS_COLOR(CharacterBackgroundColor, TSWPTextBackground)
+
+- (BOOL)scriptSuperscript { return [[self iwsValueForProperty:TSWPSuperscript] intValue] == 1; }
+- (void)setScriptSuperscript:(BOOL)flag
+{
+    if (flag || [self scriptSuperscript]) [self iwsSetValue:@(flag ? 1 : 0) forProperty:TSWPSuperscript];
+}
+
+- (BOOL)scriptSubscript { return [[self iwsValueForProperty:TSWPSuperscript] intValue] == 2; }
+- (void)setScriptSubscript:(BOOL)flag
+{
+    if (flag || [self scriptSubscript]) [self iwsSetValue:@(flag ? 2 : 0) forProperty:TSWPSuperscript];
+}
+
+// The model has a fraction of the font size; the inspector's Character
+// Spacing, and this, a percentage.
+- (double)scriptTracking { return [[self iwsValueForProperty:TSWPTracking] doubleValue] * 100; }
+- (void)setScriptTracking:(double)percent { [self iwsSetValue:@(percent / 100) forProperty:TSWPTracking]; }
+
+#pragma mark Paragraphs
+
+IWS_ENUMERATION(Alignment, TSWPAlignment, 4, 'aaut', 0, 'alft', 1, 'arit', 2, 'actr', 3, 'ajst')
+IWS_REAL(FirstLineIndent, TSWPFirstLineIndent)
+IWS_REAL(LeftIndent, TSWPLeftIndent)
+IWS_REAL(RightIndent, TSWPRightIndent)
+IWS_REAL(SpaceBefore, TSWPSpaceBefore)
+IWS_REAL(SpaceAfter, TSWPSpaceAfter)
+IWS_BOOLEAN(KeepLinesTogether, TSWPKeepLinesTogether)
+IWS_BOOLEAN(KeepWithNext, TSWPKeepWithNext)
+IWS_BOOLEAN(StartNewPage, TSWPPageBreakBefore)
+IWS_BOOLEAN(PreventWidowsAndOrphans, TSWPWidowControl)
+
+- (BOOL)scriptRemoveHyphenation { return [[self iwsValueForProperty:TSWPHyphenate] intValue] == 0; }
+- (void)setScriptRemoveHyphenation:(BOOL)flag { [self iwsSetValue:@(flag ? 0 : 1) forProperty:TSWPHyphenate]; }
+
+// The fill behind a paragraph is a TSDColorFill, not a bare color.
+- (id)scriptParagraphBackgroundColor
+{
+    id fill = [self iwsValueForProperty:TSWPParagraphFill];
+    return [fill respondsToSelector:@selector(color)] ? IWSColorFromModel([fill color]) : nil;
+}
+
+- (void)setScriptParagraphBackgroundColor:(id)color
+{
+    id fill = [color isKindOfClass:[NSColor class]] ? [NSClassFromString(@"TSDColorFill") colorWithColor:IWSModelColor(color)] : nil;
+    [self iwsSetValue:fill forProperty:TSWPParagraphFill];
+}
+
+// Line spacing is one value, a TSWPLineSpacing: a mode and an amount (a
+// multiple of the line height in the relative mode, otherwise points).
+static const unsigned int IWSLineSpacingModes[] = { 0, 'rltv', 1, 'smin', 2, 'sExa', 3, 'btwn' };
+
+- (FourCharCode)scriptLineSpacingType
+{
+    return IWSCodeForValue(IWSLineSpacingModes, 8, [(id <TSWPLineSpacing>)[self iwsValueForProperty:TSWPLineSpacing] mode]);
+}
+
+- (void)setScriptLineSpacingType:(FourCharCode)code
+{
+    int mode = IWSValueForCode(IWSLineSpacingModes, 8, code);
+    id <TSWPLineSpacing> spacing = [self iwsValueForProperty:TSWPLineSpacing];
+    if (spacing && [spacing mode] == mode) return;
+    // A multiple and a number of points don't convert; start each from a
+    // sensible amount, as the inspector does.
+    double amount = mode == 0 ? 1 : (mode == 3 ? 0 : 12);
+    [self iwsSetValue:[[NSClassFromString(@"TSWPLineSpacing") alloc] initWithMode:mode amount:amount] forProperty:TSWPLineSpacing];
+}
+
+- (double)scriptLineSpacing
+{
+    return [(id <TSWPLineSpacing>)[self iwsValueForProperty:TSWPLineSpacing] amount];
+}
+
+- (void)setScriptLineSpacing:(double)amount
+{
+    if (amount < 0) {
+        IWSFail(errAECoercionFail, @"Line spacing can’t be negative.");
+        return;
+    }
+    int mode = [(id <TSWPLineSpacing>)[self iwsValueForProperty:TSWPLineSpacing] mode];
+    [self iwsSetValue:[[NSClassFromString(@"TSWPLineSpacing") alloc] initWithMode:mode amount:amount] forProperty:TSWPLineSpacing];
 }
 
 @end

@@ -1,1 +1,0 @@
--- The terminology is in this library's scripting definition.
