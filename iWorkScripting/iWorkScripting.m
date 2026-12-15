@@ -11,16 +11,20 @@
 //  How the terminology gets to both ends:
 //  - The app. Each app's additions are a scripting definition in a bundle
 //    inside this one (Resources/Pages.bundle and so on), which
-//    NSScriptSuiteRegistry loads once the app has launched. They extend the
-//    app's own classes (<class-extension>), and their Cocoa keys are
-//    implemented by the methods the other files add to iWork's scripting
-//    classes.
+//    NSScriptSuiteRegistry loads as the app launches. They extend the app's
+//    own classes (<class-extension>), and their Cocoa keys are implemented
+//    by the methods the other files add to iWork's scripting classes.
 //  - The script. AppleScript reads an app's dictionary from the app's
-//    bundle, not from the running app, so it never sees those additions. The
-//    same terminology is therefore also in a script library,
-//    "iWork Scripting"; a script that begins
-//        use script "iWork Scripting"
-//    can use the new terms in its tell blocks.
+//    bundle, not from the running app, so it never sees those additions.
+//    The build therefore also makes a script library for each app, holding
+//    the app's own dictionary and the additions as one. A script compiles
+//    against it with
+//        tell application "Pages"
+//            using terms from script "Pages Scripting"
+//    and every term, old or new, is then the application's as far as
+//    AppleScript can tell. (Terms that a script merely imports with `use
+//    script` are not: a command or a `make` of a class that comes from a
+//    library is sent to the library, not to the app.)
 //
 //  iWork's classes are in each app's executable, so they exist when MIP
 //  loads this, early in the app's launch.
