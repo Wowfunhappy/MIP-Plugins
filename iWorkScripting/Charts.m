@@ -23,10 +23,13 @@
 //  the chart or opens the editor.
 //
 //  In Pages and Keynote the grid is the chart's own. In Numbers it mirrors
-//  cells of tables: a "mediator" (TNChartMediator) holds a formula for the
-//  name and the values of every series. There the data is read as
-//  elsewhere, each series tells which cells it shows, and a chart is made
-//  from a range of a table: make new chart with data range "A1:D5" of table 1.
+//  cells of tables: a "mediator" (TNChartMediator) holds a formula for every
+//  name and every row of values. There a chart is made from a range of a
+//  table (make new chart with data range "A1:D5" of table 1), as the Chart
+//  menu makes one from the selected cells; its series and its category
+//  labels tell which cells they show, as references to ranges, and can be
+//  given others; and data and names that a script sets are written to the
+//  cells they come from.
 //
 
 #import "iWorkScripting.h"
@@ -38,19 +41,12 @@ static id IWSChartOfInfo(id drawableInfo)
     return [drawableInfo chart];
 }
 
-// The object that ties a chart in Numbers to the cells it shows, or nil for a
-// chart that has data of its own.
+// The object that ties a chart in Numbers to the cells it shows; nil in the
+// other apps, where a chart has data of its own.
 static id IWSChartFormulaMediator(id chart)
 {
     id mediator = [chart mediator];
     return [mediator isKindOfClass:NSClassFromString(@"TNChartMediator")] ? mediator : nil;
-}
-
-// A formula of such a chart as text, the way the chart's reference editor
-// shows it: "Table 1::B2:B5".
-static NSString *IWSChartFormulaText(id formula)
-{
-    return [formula respondsToSelector:@selector(formulaPlainText)] ? [formula formulaPlainText] : nil;
 }
 
 static id IWSChartValue(id owner, int property)
@@ -315,6 +311,283 @@ static NSArray *IWSChartRowsFromScript(id value)
         [rows addObject:row];
     }
     return rows;
+}
+
+#pragma mark - Charts of table cells
+
+// A chart in Numbers keeps lists of formulas (TNChartFormulaStorage): one for
+// each row of its grid, which gives the values, and one for each row name
+// and column name. A formula names cells, as "Table 1::B2:B5" does, or is a
+// value of its own (a name typed into the chart). The grid there always has
+// a series in each row; the storage's direction tells whether the series
+// are rows or columns of the tables, and scripts see the data that way
+// round, as the tables have it.
+//
+// Whatever changes the formulas ends in a TNCommandChartMediatorSetEditingState,
+// the command of the chart's reference editor, with a new storage.
+enum { IWSFormulasData = 1, IWSFormulasRowLabels = 2, IWSFormulasColumnLabels = 3 };
+
+enum { IWSEveryRow = 0xffff, IWSEveryColumn = 0xff };
+
+// A chart that was made without cells to show has sample data, until it is
+// given cells ("phantom").
+static id IWSChartLinkedMediator(id chart)
+{
+    id mediator = IWSChartFormulaMediator(chart);
+    return mediator && ![mediator isPhantom] ? mediator : nil;
+}
+
+static BOOL IWSChartSeriesAreColumns(id mediator)
+{
+    return [mediator direction] == IWSGridSeriesInColumns;
+}
+
+// The chart's values follow the cells when the formulas have been worked
+// out again, which happens in the background.
+static void IWSChartWaitForCells(id chart)
+{
+    [[IWSChartFormulaMediator(chart) calculationEngine] blockUntilRecalcIsCompleteWithTimeout:5];
+}
+
+static void IWSChartSetFormulas(id info, id storage)
+{
+    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TNCommandChartMediatorSetEditingState") alloc] initWithChartInfo:info formulas:storage]);
+}
+
+static NSValue *IWSChartReferenceValue(IWSRangeReference reference)
+{
+    return [NSValue valueWithBytes:&reference objCType:@encode(IWSRangeReference)];
+}
+
+static IWSRangeReference IWSChartReference(NSValue *value)
+{
+    IWSRangeReference reference;
+    [value getValue:&reference];
+    return reference;
+}
+
+static id IWSChartTableInfo(id mediator, IWSRangeReference reference)
+{
+    id tableInfo = [[mediator calculationEngine] resolverForTableID:reference.tableID];
+    return [tableInfo isKindOfClass:NSClassFromString(@"TSTTableInfo")] ? tableInfo : nil;
+}
+
+// The cells that a reference stands for now: all the body cells of a column
+// or a row are those that are neither header nor footer. NO if there are none.
+static BOOL IWSChartResolveReference(id tableInfo, IWSRangeReference *reference)
+{
+    id model = [tableInfo tableModel];
+    // A table model counts its rows and columns in 16 bits (a chart's grid, which has the same methods, in 64).
+    int rows = (unsigned short)[model numberOfRows], columns = (unsigned short)[model numberOfColumns];
+    if (reference->topLeft.row == IWSEveryRow) {
+        int first = [model numberOfHeaderRows], last = rows - [model numberOfFooterRows] - 1;
+        if (last < first) return NO;
+        reference->topLeft.row = first;
+        reference->bottomRight.row = last;
+    }
+    if (reference->topLeft.column == IWSEveryColumn) {
+        int first = [model numberOfHeaderColumns];
+        if (columns - 1 < first) return NO;
+        reference->topLeft.column = first;
+        reference->bottomRight.column = columns - 1;
+    }
+    return tableInfo && reference->topLeft.row <= reference->bottomRight.row && reference->topLeft.column <= reference->bottomRight.column
+        && reference->bottomRight.row < rows && reference->bottomRight.column < columns;
+}
+
+static id IWSChartTableProxyIn(id container, id tableInfo)
+{
+    for (id proxy in [container scriptAllTables]) {
+        if ([proxy tableInfo] == tableInfo) return proxy;
+    }
+    for (id group in [container scriptAllGroups]) {
+        id proxy = IWSChartTableProxyIn(group, tableInfo);
+        if (proxy) return proxy;
+    }
+    return nil;
+}
+
+// The scripting object of a table, which may be on another sheet than the chart.
+static id IWSChartTableProxy(id tableInfo)
+{
+    id root = IWSDocumentRoot(tableInfo);
+    for (id document in [[NSDocumentController sharedDocumentController] documents]) {
+        if (![document respondsToSelector:@selector(documentRoot)] || [document documentRoot] != root) continue;
+        for (id sheet in [document scriptAllSheets]) {
+            id proxy = IWSChartTableProxyIn(sheet, tableInfo);
+            if (proxy) return proxy;
+        }
+    }
+    return nil;
+}
+
+// The cells of a reference for a script: a cell or a range of a table.
+static id IWSChartCells(id mediator, IWSRangeReference reference)
+{
+    id tableInfo = IWSChartTableInfo(mediator, reference);
+    if (!IWSChartResolveReference(tableInfo, &reference)) return nil;
+    id proxy = IWSChartTableProxy(tableInfo);
+    if (!proxy) return nil;
+    IWSCellRange range = { reference.topLeft, { reference.bottomRight.column - reference.topLeft.column + 1, reference.bottomRight.row - reference.topLeft.row + 1 } };
+    if (range.size.columns == 1 && range.size.rows == 1) return [[NSClassFromString(@"TMAScriptCellWrapper") alloc] initWithTableInfoProxy:proxy cellID:range.origin];
+    return [NSClassFromString(@"TMAScriptCellRangeWrapper") rangeWrapperWithTableInfoProxy:proxy cellRange:range];
+}
+
+// The cells that a formula names, in its order, or nil if it has values of
+// its own instead of cells, or with them.
+static NSArray *IWSChartReferencesOfFormula(id mediator, id formula)
+{
+    id <NSFastEnumeration> arguments = [formula argumentCollectionWithCalcEngine:[mediator calculationEngine] inTable:[mediator entityID]];
+    NSMutableArray *references = [NSMutableArray array];
+    for (id argument in arguments) {
+        if ([argument isRangeReference]) {
+            [references addObject:IWSChartReferenceValue([argument rangeReference])];
+        } else if ([argument isCellReference]) {
+            IWSCellReference cell = [argument cellReference];
+            [references addObject:IWSChartReferenceValue((IWSRangeReference){ cell.coordinate, cell.coordinate, cell.tableID })];
+        } else {
+            return nil;
+        }
+    }
+    return [references count] ? references : nil;
+}
+
+// References that follow one another down a column or along a row, as the
+// cells of a chart's category labels do, are given as one.
+static NSArray *IWSChartJoinedReferences(NSArray *references)
+{
+    NSMutableArray *joined = [NSMutableArray array];
+    for (NSValue *value in references) {
+        IWSRangeReference next = IWSChartReference(value);
+        if ([joined count]) {
+            IWSRangeReference last = IWSChartReference([joined lastObject]);
+            BOOL plain = last.topLeft.row != IWSEveryRow && last.topLeft.column != IWSEveryColumn && next.topLeft.row != IWSEveryRow && next.topLeft.column != IWSEveryColumn;
+            BOOL below = last.topLeft.column == last.bottomRight.column && next.topLeft.column == last.topLeft.column && next.bottomRight.column == last.topLeft.column && next.topLeft.row == last.bottomRight.row + 1;
+            BOOL beside = last.topLeft.row == last.bottomRight.row && next.topLeft.row == last.topLeft.row && next.bottomRight.row == last.topLeft.row && next.topLeft.column == last.bottomRight.column + 1;
+            if (plain && CFEqual(last.tableID, next.tableID) && (below || beside)) {
+                last.bottomRight = next.bottomRight;
+                [joined replaceObjectAtIndex:[joined count] - 1 withObject:IWSChartReferenceValue(last)];
+                continue;
+            }
+        }
+        [joined addObject:value];
+    }
+    return joined;
+}
+
+// What a script gets for the cells of a formula: a cell or a range, or a
+// list of them. nil if any of the cells is gone.
+static id IWSChartCellsForScript(id mediator, NSArray *references)
+{
+    NSMutableArray *list = [NSMutableArray array];
+    for (NSValue *value in references) {
+        id cells = IWSChartCells(mediator, IWSChartReference(value));
+        if (!cells) return nil;
+        [list addObject:cells];
+    }
+    if ([list count] == 0) return nil;
+    return [list count] == 1 ? list[0] : list;
+}
+
+// The ranges that a script named: a reference, a list of them, or objects
+// already evaluated. NO if there is anything else among them.
+static BOOL IWSChartCollectRanges(id value, NSMutableArray *ranges)
+{
+    if ([value isKindOfClass:[NSAppleEventDescriptor class]]) {
+        NSAppleEventDescriptor *descriptor = value;
+        if ([descriptor descriptorType] == typeAEList) {
+            for (NSInteger index = 1; index <= [descriptor numberOfItems]; index++) {
+                if (!IWSChartCollectRanges([descriptor descriptorAtIndex:index], ranges)) return NO;
+            }
+            return YES;
+        }
+        if ([descriptor descriptorType] != typeObjectSpecifier) return NO;
+        value = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:descriptor];
+    }
+    if ([value isKindOfClass:[NSScriptObjectSpecifier class]]) value = [value objectsByEvaluatingSpecifier];
+    if ([value isKindOfClass:[NSArray class]]) {
+        for (id element in value) {
+            if (!IWSChartCollectRanges(element, ranges)) return NO;
+        }
+        return YES;
+    }
+    if (![value isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")]) return NO;
+    [ranges addObject:value];
+    return YES;
+}
+
+// The reference for a range that a script gave for the values of a series.
+// As when a chart is made from a selection, a column or row of the table,
+// or all the body cells of one, is a reference to the column or row, so
+// that the chart takes in the rows or columns the table gets later.
+static IWSRangeReference IWSChartReferenceForRange(id range, BOOL forValues)
+{
+    id model = [[[range tableInfoProxy] tableInfo] tableModel];
+    IWSCellRange cells = [range cellRange];
+    IWSRangeReference reference = { cells.origin, cells.origin, [model tableID] };
+    reference.bottomRight.row += cells.size.rows - 1;
+    reference.bottomRight.column += cells.size.columns - 1;
+    if (!forValues) return reference;
+    int firstRow = [model numberOfHeaderRows], lastRow = (unsigned short)[model numberOfRows] - [model numberOfFooterRows] - 1;
+    int firstColumn = [model numberOfHeaderColumns], lastColumn = (unsigned short)[model numberOfColumns] - 1;
+    BOOL isColumn = [range isKindOfClass:NSClassFromString(@"TMAScriptColumnWrapper")], isRow = [range isKindOfClass:NSClassFromString(@"TMAScriptRowWrapper")];
+    if (cells.size.columns == 1 && cells.origin.column >= firstColumn && (isColumn || (reference.topLeft.row == firstRow && reference.bottomRight.row == lastRow))) {
+        reference.topLeft.row = reference.bottomRight.row = IWSEveryRow;
+    } else if (cells.size.rows == 1 && cells.origin.row >= firstRow && cells.origin.row <= lastRow && (isRow || (reference.topLeft.column == firstColumn && reference.bottomRight.column == lastColumn))) {
+        reference.topLeft.column = reference.bottomRight.column = IWSEveryColumn;
+    }
+    return reference;
+}
+
+// A formula for the cells that a script gave, or nil with the error set.
+// Several ranges make one formula if they are in one table.
+static id IWSChartFormulaForScriptValue(id value, BOOL forValues)
+{
+    NSMutableArray *ranges = [NSMutableArray array];
+    if (!IWSChartCollectRanges(value, ranges) || [ranges count] == 0) return IWSFail(errAECoercionFail, @"The cells of a chart are given as a range or a cell of a table, or a list of them.");
+    Class wrapper = NSClassFromString(@"TNChartFormulaWrapper");
+    if ([ranges count] == 1) return [wrapper chartFormulaForRangeReference:IWSChartReferenceForRange(ranges[0], forValues)];
+    id tableInfo = [[ranges[0] tableInfoProxy] tableInfo], region = nil;
+    for (id range in ranges) {
+        if ([[range tableInfoProxy] tableInfo] != tableInfo) return IWSFail(errAEEventFailed, @"The ranges must be in one table.");
+        region = region ? [NSClassFromString(@"TSTCellRegion") region:region addingRange:[range cellRange]] : [NSClassFromString(@"TSTCellRegion") regionFromRange:[range cellRange]];
+    }
+    return [wrapper chartFormulaForCellRegion:region inTable:[tableInfo tableModel]];
+}
+
+// The ranges, of one table, as a selection of that table: what a chart is
+// made from. nil, with the error set, if they are of several tables.
+static id IWSChartSelectionForRanges(NSArray *ranges, id *tableInfo)
+{
+    id info = [[ranges[0] tableInfoProxy] tableInfo], region = nil;
+    for (id range in ranges) {
+        if ([[range tableInfoProxy] tableInfo] != info) return IWSFail(errAEEventFailed, @"The ranges must be in one table.");
+        region = region ? [NSClassFromString(@"TSTCellRegion") region:region addingRange:[range cellRange]] : [NSClassFromString(@"TSTCellRegion") regionFromRange:[range cellRange]];
+    }
+    id selection = [[NSClassFromString(@"TSTTableSelection") alloc] initWithTableModel:[info tableModel] cellRegion:region];
+    if (!info || !selection) return IWSFail(errAEEventFailed, @"The chart can't show those cells.");
+    *tableInfo = info;
+    return selection;
+}
+
+// The cells that a formula names, one for each value of the grid, as
+// scripting objects; nil if it doesn't name as many cells as that.
+static NSArray *IWSChartCellsOfFormula(id mediator, id formula, NSUInteger count)
+{
+    NSMutableArray *cells = [NSMutableArray array];
+    for (NSValue *value in IWSChartReferencesOfFormula(mediator, formula)) {
+        IWSRangeReference reference = IWSChartReference(value);
+        id tableInfo = IWSChartTableInfo(mediator, reference);
+        id proxy = IWSChartResolveReference(tableInfo, &reference) ? IWSChartTableProxy(tableInfo) : nil;
+        if (!proxy) return nil;
+        for (unsigned row = reference.topLeft.row; row <= reference.bottomRight.row; row++) {
+            for (unsigned column = reference.topLeft.column; column <= reference.bottomRight.column; column++) {
+                IWSCellID cellID = { (unsigned short)row, (unsigned char)column, 0 };
+                [cells addObject:[[NSClassFromString(@"TMAScriptCellWrapper") alloc] initWithTableInfoProxy:proxy cellID:cellID]];
+            }
+        }
+    }
+    return [cells count] == count ? cells : nil;
 }
 
 #pragma mark - Number formats
@@ -629,8 +902,9 @@ static const FourCharCode IWSSymbolCodes[] = { IWSSymbolNone, 'ICs1', 'ICs2', 'I
 - (id)iws_valuesForAxisType:(int)type
 {
     id series = [self iws_series];
-    id axisID = [series axisIDForAxisType:type];
+    id axisID = type ? [series axisIDForAxisType:type] : nil;
     if (!axisID) return nil;
+    IWSChartWaitForCells([self iws_chartInfo]);
     NSMutableArray *values = [NSMutableArray array];
     NSUInteger count = [series numberOfValues];
     for (NSUInteger index = 0; index < count; index++) {
@@ -647,28 +921,114 @@ static const FourCharCode IWSSymbolCodes[] = { IWSSymbolNone, 'ICs1', 'ICs2', 'I
 }
 
 - (id)scriptValues { return [self iws_valuesForAxisType:[self iws_valueAxisType]]; }
-- (id)scriptXValues { return [self iws_valueAxisType] == IWSAxisTypeY && ![[[[self iws_chartInfo] model] categoryAxisList] count] ? [self iws_valuesForAxisType:IWSAxisTypeX] : nil; }
+- (id)scriptXValues { return [self iws_valuesForAxisType:[self iws_xAxisType]]; }
 - (id)scriptSizeValues { return [self iws_valuesForAxisType:IWSAxisTypeSize]; }
 
-// In Numbers, the cells that the series takes its name and values from.
-- (id)iws_referenceForAxisType:(int)type
+#pragma mark Cells
+
+// In Numbers, the formula that the series takes its values of a kind from,
+// and where in the list of them it is.
+- (id)iws_formulaForAxisType:(int)type index:(NSUInteger *)formulaIndex
 {
-    id mediator = IWSChartFormulaMediator([self iws_chartInfo]);
-    if (!mediator || ![[self iws_series] axisIDForAxisType:type]) return nil;
+    id mediator = IWSChartLinkedMediator([self iws_chartInfo]);
+    if (!mediator || !type || ![[self iws_series] axisIDForAxisType:type]) return nil;
     id dimension = [NSClassFromString(@"TSCHSeriesDimension") seriesDimensionWithSeriesIndex:_index axisType:type];
-    NSString *text = IWSChartFormulaText([mediator seriesDataFormulaForSeriesDimension:dimension]);
-    return [text length] ? text : nil;
+    NSUInteger index = [mediator formulaIndexForSeriesDimension:dimension];
+    NSArray *formulas = [[mediator formulaStorage] formulaListForType:IWSFormulasData];
+    if (index >= [formulas count]) return nil;
+    if (formulaIndex) *formulaIndex = index;
+    return formulas[index];
 }
 
-- (id)scriptNameReference
+// The names of the series are the column names when the series are columns.
+- (id)iws_nameFormulaInList:(int *)list index:(NSUInteger *)formulaIndex
 {
-    NSString *text = IWSChartFormulaText([IWSChartFormulaMediator([self iws_chartInfo]) seriesNameFormulaForSeriesIndex:_index]);
-    return [text length] ? text : nil;
+    id mediator = IWSChartLinkedMediator([self iws_chartInfo]);
+    if (!mediator || ![self iws_series]) return nil;
+    int type = IWSChartSeriesAreColumns(mediator) ? IWSFormulasColumnLabels : IWSFormulasRowLabels;
+    NSUInteger index = [mediator p_labelIndexForSeriesNameSeriesIndex:_index];
+    NSArray *formulas = [[mediator formulaStorage] formulaListForType:type];
+    if (index >= [formulas count]) return nil;
+    if (list) *list = type;
+    if (formulaIndex) *formulaIndex = index;
+    return formulas[index];
 }
 
-- (id)scriptValuesReference { return [self iws_referenceForAxisType:[self iws_valueAxisType]]; }
-- (id)scriptXValuesReference { return [self scriptXValues] ? [self iws_referenceForAxisType:IWSAxisTypeX] : nil; }
-- (id)scriptSizeValuesReference { return [self iws_referenceForAxisType:IWSAxisTypeSize]; }
+- (id)iws_cellsOfFormula:(id)formula
+{
+    id mediator = IWSChartLinkedMediator([self iws_chartInfo]);
+    return formula ? IWSChartCellsForScript(mediator, IWSChartReferencesOfFormula(mediator, formula)) : nil;
+}
+
+- (int)iws_xAxisType
+{
+    return [self iws_valueAxisType] == IWSAxisTypeY && ![[[[self iws_chartInfo] model] categoryAxisList] count] ? IWSAxisTypeX : 0;
+}
+
+- (id)scriptNameReference { return [self iws_cellsOfFormula:[self iws_nameFormulaInList:NULL index:NULL]]; }
+- (id)scriptValuesReference { return [self iws_cellsOfFormula:[self iws_formulaForAxisType:[self iws_valueAxisType] index:NULL]]; }
+- (id)scriptXValuesReference { return [self iws_cellsOfFormula:[self iws_formulaForAxisType:[self iws_xAxisType] index:NULL]]; }
+- (id)scriptSizeValuesReference { return [self iws_cellsOfFormula:[self iws_formulaForAxisType:IWSAxisTypeSize index:NULL]]; }
+
+- (void)iws_failForNoCells:(NSString *)message
+{
+    id chart = [self iws_chartInfo];
+    if (!IWSChartFormulaMediator(chart)) message = @"Only in Numbers do the series of a chart show the cells of a table.";
+    else if (!IWSChartLinkedMediator(chart)) message = @"This chart has no cells to show yet; set its data to a range of a table.";
+    IWSFail(errAEEventFailed, @"%@", message);
+}
+
+// Puts a formula in the place of one of the chart's.
+- (void)iws_setFormula:(id)formula inList:(int)list index:(NSUInteger)index
+{
+    id storage = [[[self iws_chartInfo] mediator] formulaStorage];
+    NSMutableArray *formulas = [[storage formulaListForType:list] mutableCopy];
+    storage = [storage mutableCopy];
+    [formulas replaceObjectAtIndex:index withObject:formula];
+    [storage setFormulaList:formulas forKey:list];
+    IWSChartSetFormulas([_chart info], storage);
+}
+
+- (void)iws_setCells:(id)value forAxisType:(int)type
+{
+    if (![self iws_seriesToChange]) return;
+    NSUInteger index = 0;
+    if (![self iws_formulaForAxisType:type index:&index]) {
+        [self iws_failForNoCells:@"This series has no such values."];
+        return;
+    }
+    id formula = IWSChartFormulaForScriptValue(value, YES);
+    if (formula) [self iws_setFormula:formula inList:IWSFormulasData index:index];
+}
+
+- (void)setScriptValuesReference:(id)value { [self iws_setCells:value forAxisType:[self iws_valueAxisType]]; }
+- (void)setScriptXValuesReference:(id)value { [self iws_setCells:value forAxisType:[self iws_xAxisType]]; }
+- (void)setScriptSizeValuesReference:(id)value { [self iws_setCells:value forAxisType:IWSAxisTypeSize]; }
+
+// The name is a cell's, or with missing value the series' own again: the
+// name it has now, until a script or the user gives it another.
+- (void)setScriptNameReference:(id)value
+{
+    if (![self iws_seriesToChange]) return;
+    int list = 0;
+    NSUInteger index = 0;
+    if (![self iws_nameFormulaInList:&list index:&index]) {
+        [self iws_failForNoCells:@"This series has no name."];
+        return;
+    }
+    if (!IWSChartNilForNull(value)) {
+        [self setScriptName:[self scriptName]];
+        return;
+    }
+    NSMutableArray *ranges = [NSMutableArray array];
+    if (!IWSChartCollectRanges(value, ranges) || [ranges count] != 1 || [ranges[0] cellRange].size.rows != 1 || [ranges[0] cellRange].size.columns != 1) {
+        IWSFail(errAECoercionFail, @"The name of a series is taken from one cell of a table.");
+        return;
+    }
+    IWSRangeReference reference = IWSChartReferenceForRange(ranges[0], NO);
+    id formula = [NSClassFromString(@"TNChartFormulaWrapper") chartFormulaForCellReference:(IWSCellReference){ reference.topLeft, reference.tableID }];
+    [self iws_setFormula:formula inList:list index:index];
+}
 
 #pragma mark Looks
 
@@ -998,21 +1358,55 @@ static void IWSSetChartProperties(NSScriptCommand *command, id chart, NSMutableD
     [properties removeObjectsForKeys:keys];
 }
 
-// What a script gave "make" as "with data": a list, or a range of a table.
-static id IWSChartSource(NSCreateCommand *command)
+// Puts a new chart or table into a slide, sheet or page as iWork's own
+// "make" does: by its canvas editor, with nothing selected, where the
+// editor finds room.
+static void IWSInsertNewInfo(id container, id info)
 {
-    id source = [command arguments][@"ObjectData"];
-    if ([source isKindOfClass:[NSAppleEventDescriptor class]] && [source descriptorType] == typeObjectSpecifier) {
-        source = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:source];
-    }
-    if ([source isKindOfClass:[NSScriptObjectSpecifier class]]) source = [source objectsByEvaluatingSpecifier];
-    return source;
+    id editor = [[container interactiveCanvasControllerForInfoProxy:container] canvasEditor];
+    id context = [NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext];
+    [container becomeSelected];
+    [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
+    [editor prepareGeometryForInsertingDrawables:@[info] withInsertionContext:context];
+    [editor insertDrawables:@[info] withInsertionContext:context];
+}
+
+// A chart in Numbers shows cells. For one that is made with data of its
+// own, as in Pages and Keynote, this makes a table to hold the data, with
+// the names in a header row and a header column, and answers its cells.
+static id IWSMakeTableForChart(id container, NSArray *rows, NSArray *rowNames, NSArray *columnNames)
+{
+    id root = IWSDocumentRootForScriptObject(container);
+    // The first prototype of the factory has a header row and a header column.
+    id tableInfo = [[root drawableFactory] tableInfoWithPrototypeIndex:0 stylePreset:[[root theme] presetOfKind:@"TSSTableStylePresetKind" index:0]];
+    if (!tableInfo) return IWSFail(errAEEventFailed, @"The table for the chart's data couldn't be made.");
+    IWSInsertNewInfo(container, tableInfo);
+    id table = IWSChartTableProxyIn(container, tableInfo);
+    if (!table) return IWSFail(errAEEventFailed, @"The table for the chart's data couldn't be made.");
+    NSUInteger columnCount = [rows[0] count];
+    [table setScriptRowCount:[rows count] + 1];
+    [table setScriptColumnCount:columnCount + 1];
+    if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) return nil;
+    NSMutableArray *cells = [NSMutableArray array], *header = [NSMutableArray arrayWithObject:[NSNull null]];
+    for (NSUInteger column = 0; column < columnCount; column++) [header addObject:column < [columnNames count] ? columnNames[column] : [NSNull null]];
+    [cells addObject:header];
+    [rows enumerateObjectsUsingBlock:^(NSArray *row, NSUInteger index, BOOL *stop) {
+        [cells addObject:[@[index < [rowNames count] ? rowNames[index] : [NSNull null]] arrayByAddingObjectsFromArray:row]];
+    }];
+    id range = [table scriptCellRange];
+    [range setValue:cells forKey:@"scriptValue"];
+    return [[NSScriptCommand currentCommand] scriptErrorNumber] == noErr ? range : nil;
 }
 
 // "make new chart at slide 1 with properties {chart type:pie chart}".
 // iWork's own "make" inserts a column chart and then sets the properties one
 // by one. This inserts a chart of the type asked for, as the Chart menu
 // does, with the sample data of that type, and then sets the rest.
+//
+// In Numbers the Chart menu makes a chart of the cells that are selected in
+// a table, and "with data" names the cells: with data range "A1:D5" of
+// table 1. Without cells the menu makes a chart that shows sample data until
+// it is given some, and so does this.
 static id IWSMakeChart(NSCreateCommand *command, id container)
 {
     if ([container isLocked]) return IWSFail(errAEEventFailed, @"You can't make a new item in a locked iWork item.");
@@ -1024,25 +1418,34 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
         if (!chartType) return IWSFail(errAECoercionFail, @"That is not a chart type.");
         [properties removeObjectForKey:@"scriptChartType"];
     }
-    // Data that can't be used is turned down before there is a chart.
-    if (properties[@"scriptChartData"] && !IWSChartRowsFromScript(properties[@"scriptChartData"])) return nil;
-    if (properties[@"scriptRowNames"] && !IWSChartNamesFromScript(properties[@"scriptRowNames"], @"Row names")) return nil;
-    if (properties[@"scriptColumnNames"] && !IWSChartNamesFromScript(properties[@"scriptColumnNames"], @"Column names")) return nil;
     // "with data" is the chart's data, or in Numbers the cells to chart.
-    id table = nil, selection = nil;
-    id source = IWSChartSource(command);
-    if ([source isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")]) {
-        if (!IWSIsNumbers()) return IWSFail(errAEEventFailed, @"Only in Numbers can a chart show the cells of a table; give the chart its data as a list.");
-        if (properties[@"scriptChartData"] || properties[@"scriptRowNames"] || properties[@"scriptColumnNames"]) return IWSFail(errAEEventFailed, @"A chart of the cells of a table takes its data and names from the table.");
-        id tableProxy = [source tableInfoProxy];
-        if ([tableProxy isLocked]) return IWSFail(errAEEventFailed, @"The table is locked.");
-        table = [tableProxy info];
-        selection = [[NSClassFromString(@"TSTTableSelection") alloc] initWithTableModel:[table tableModel] andCellRange:[source cellRange]];
-        if (!table || !selection) return IWSFail(errAEEventFailed, @"The chart couldn't be made from those cells.");
-    } else if (source) {
+    id source = [command arguments][@"ObjectData"];
+    NSMutableArray *ranges = [NSMutableArray array];
+    if (source && (!IWSChartCollectRanges(source, ranges) || [ranges count] == 0)) {
         if (properties[@"scriptChartData"]) return IWSFail(errAEEventFailed, @"Give the data of a new chart once, with data or as its data property.");
-        if (!IWSChartRowsFromScript(source)) return nil;
         properties[@"scriptChartData"] = source;
+        [ranges removeAllObjects];
+    }
+    if ([ranges count] && !IWSIsNumbers()) return IWSFail(errAEEventFailed, @"Only in Numbers can a chart show the cells of a table; give the chart its data as a list.");
+    if ([ranges count] && (properties[@"scriptChartData"] || properties[@"scriptRowNames"] || properties[@"scriptColumnNames"])) return IWSFail(errAEEventFailed, @"A chart of the cells of a table takes its data and names from the table.");
+    // Data that can't be used is turned down before there is a chart.
+    NSArray *rows = properties[@"scriptChartData"] ? IWSChartRowsFromScript(properties[@"scriptChartData"]) : nil;
+    NSArray *rowNames = properties[@"scriptRowNames"] ? IWSChartNamesFromScript(properties[@"scriptRowNames"], @"Row names") : nil;
+    NSArray *columnNames = properties[@"scriptColumnNames"] ? IWSChartNamesFromScript(properties[@"scriptColumnNames"], @"Column names") : nil;
+    if ([command scriptErrorNumber] != noErr) return nil;
+    if (IWSIsNumbers() && (rows || rowNames || columnNames)) {
+        if (!rows) return IWSFail(errAEEventFailed, @"A chart in Numbers takes its names from the cells of a table; make the chart with data a range of a table, or with data of its own to have a table made for it.");
+        id range = IWSMakeTableForChart(container, rows, rowNames, columnNames);
+        if (!range) return nil;
+        [ranges addObject:range];
+        // The rows of the data are the series, as in the other apps, unless the script says otherwise.
+        if (!properties[@"scriptGroupBy"]) properties[@"scriptGroupBy"] = @(IWSGroupByRow);
+        [properties removeObjectsForKeys:@[@"scriptChartData", @"scriptRowNames", @"scriptColumnNames"]];
+    }
+    id table = nil, selection = nil;
+    if ([ranges count]) {
+        selection = IWSChartSelectionForRanges(ranges, &table);
+        if (!selection) return nil;
     }
     id root = IWSDocumentRootForScriptObject(container);
     id info = nil;
@@ -1054,14 +1457,9 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
     }
     if (!info) return IWSFail(errAEEventFailed, @"The chart couldn't be made.");
 
-    id editor = [[container interactiveCanvasControllerForInfoProxy:container] canvasEditor];
-    id context = [NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext];
-    [container becomeSelected];
-    [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
-    [editor prepareGeometryForInsertingDrawables:@[info] withInsertionContext:context];
     CGRect frame = CGRectZero;
     BOOL hasFrame = properties[@"scriptPosition"] || properties[@"scriptWidth"] || properties[@"scriptHeight"];
-    [editor insertDrawables:@[info] withInsertionContext:context];
+    IWSInsertNewInfo(container, info);
     id chart = nil;
     for (id proxy in [container scriptAllCharts]) {
         if ([proxy info] == info) chart = proxy;
@@ -1097,11 +1495,6 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
     return [[[self iws_chart] model] grid];
 }
 
-- (BOOL)iws_ownsData
-{
-    return !IWSChartFormulaMediator([self iws_chart]);
-}
-
 #pragma mark Type
 
 - (id)scriptChartType
@@ -1123,9 +1516,19 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
 
 #pragma mark Data
 
+// In Numbers the series are in the rows of the grid, whichever way the
+// chart cuts the tables; a script sees the data as the tables have it.
+- (BOOL)iws_gridIsTransposed
+{
+    id mediator = IWSChartLinkedMediator([self iws_chart]);
+    return mediator && IWSChartSeriesAreColumns(mediator);
+}
+
 - (id)scriptGroupBy
 {
-    return @([[self iws_grid] direction] == IWSGridSeriesInColumns ? IWSGroupByColumn : IWSGroupByRow);
+    id mediator = IWSChartLinkedMediator([self iws_chart]);
+    int direction = mediator ? [mediator direction] : [[self iws_grid] direction];
+    return @(direction == IWSGridSeriesInColumns ? IWSGroupByColumn : IWSGroupByRow);
 }
 
 - (void)setScriptGroupBy:(id)value
@@ -1136,55 +1539,165 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
     id info = [self info];
     id root = IWSDocumentRoot(info);
     int direction = grouping == IWSGroupByColumn ? IWSGridSeriesInColumns : IWSGridSeriesInRows;
+    id mediator = IWSChartFormulaMediator([self iws_chart]);
+    if (mediator && !IWSChartLinkedMediator([self iws_chart])) { IWSFail(errAEEventFailed, @"This chart has no cells to show yet; set its data to a range of a table."); return; }
     // A chart of table cells has its series' formulas rearranged.
-    id command = [IWSChartFormulaMediator([self iws_chart]) commandToSetChartGridDirection:direction documentRoot:root];
+    id command = [mediator commandToSetChartGridDirection:direction documentRoot:root];
     IWSEnqueue(root, command ?: [[NSClassFromString(@"TSCHCommandSetGridDirection") alloc] initWithChartInfo:info gridDirection:direction]);
 }
 
 - (id)scriptRowNames
 {
-    return IWSGridNames([self iws_grid], YES);
+    IWSChartWaitForCells([self iws_chart]);
+    return IWSGridNames([self iws_grid], ![self iws_gridIsTransposed]);
 }
 
 - (id)scriptColumnNames
 {
-    return IWSGridNames([self iws_grid], NO);
+    IWSChartWaitForCells([self iws_chart]);
+    return IWSGridNames([self iws_grid], [self iws_gridIsTransposed]);
 }
 
 - (id)scriptChartData
 {
+    IWSChartWaitForCells([self iws_chart]);
+    NSArray *gridRows = IWSGridRows([self iws_grid]);
+    BOOL transposed = [self iws_gridIsTransposed];
+    NSUInteger rowCount = transposed ? [[gridRows firstObject] count] : [gridRows count];
+    NSUInteger columnCount = transposed ? [gridRows count] : [[gridRows firstObject] count];
     NSMutableArray *rows = [NSMutableArray array];
-    for (NSArray *row in IWSGridRows([self iws_grid])) {
+    for (NSUInteger row = 0; row < rowCount; row++) {
         NSMutableArray *values = [NSMutableArray array];
-        for (id value in row) [values addObject:IWSScriptValueForGridValue(value)];
+        for (NSUInteger column = 0; column < columnCount; column++) {
+            [values addObject:IWSScriptValueForGridValue(transposed ? gridRows[column][row] : gridRows[row][column])];
+        }
         [rows addObject:values];
     }
     return IWSChartDescriptor(rows);
 }
 
-- (BOOL)iws_canSetData
+// A chart in Numbers has no data of its own to set. Its values and names are
+// written to the cells they come from, if every one comes from a cell.
+- (BOOL)iws_ownsData
 {
-    if ([self iws_ownsData]) return YES;
-    IWSFail(errAEEventFailed, @"The data of this chart are the cells of a table; change the cells, or the chart's series.");
-    return NO;
+    return !IWSChartFormulaMediator([self iws_chart]);
+}
+
+- (id)iws_linkedMediatorToChange
+{
+    id mediator = IWSChartLinkedMediator([self iws_chart]);
+    if (!mediator) return IWSFail(errAEEventFailed, @"This chart has no cells to show yet; set its data to a range of a table.");
+    return mediator;
+}
+
+// The names of the grid's rows (the series) or columns, written to the
+// cells they are taken from; a name that is the chart's own is changed in
+// the chart.
+- (void)iws_setLinkedNames:(NSArray *)names ofGridRows:(BOOL)gridRows what:(NSString *)what
+{
+    id mediator = [self iws_linkedMediatorToChange];
+    if (!mediator) return;
+    id grid = [self iws_grid];
+    id info = [self info];
+    NSUInteger count = gridRows ? [grid numberOfRows] : [grid numberOfColumns];
+    if ([names count] != count) { IWSFail(errAEEventFailed, @"This chart has %lu %@; to chart other cells, set its data to a range of a table.", (unsigned long)count, what); return; }
+    // The row labels name the grid's rows when the series are rows of the tables.
+    int list = gridRows == IWSChartSeriesAreColumns(mediator) ? IWSFormulasColumnLabels : IWSFormulasRowLabels;
+    for (NSUInteger index = 0; index < count && [[NSScriptCommand currentCommand] scriptErrorNumber] == noErr; index++) {
+        NSArray *formulas = [[mediator formulaStorage] formulaListForType:list];
+        NSArray *cells = index < [formulas count] ? IWSChartCellsOfFormula(mediator, formulas[index], 1) : nil;
+        if (cells) {
+            [cells[0] setScriptValue:names[index]];
+        } else if (index < [formulas count]) {
+            NSMutableArray *changed = [formulas mutableCopy];
+            id storage = [[mediator formulaStorage] mutableCopy];
+            [changed replaceObjectAtIndex:index withObject:[NSClassFromString(@"TNChartFormulaWrapper") chartFormulaForString:names[index]]];
+            [storage setFormulaList:changed forKey:list];
+            IWSChartSetFormulas(info, storage);
+        }
+    }
 }
 
 - (void)setScriptRowNames:(id)value
 {
     NSArray *names = IWSChartNamesFromScript(value, @"Row names");
-    if (names && [self iws_canSetData]) IWSSetGrid([self info], nil, names, nil);
+    if (!names) return;
+    if ([self iws_ownsData]) IWSSetGrid([self info], nil, names, nil);
+    else [self iws_setLinkedNames:names ofGridRows:![self iws_gridIsTransposed] what:@"row names"];
 }
 
 - (void)setScriptColumnNames:(id)value
 {
     NSArray *names = IWSChartNamesFromScript(value, @"Column names");
-    if (names && [self iws_canSetData]) IWSSetGrid([self info], nil, nil, names);
+    if (!names) return;
+    if ([self iws_ownsData]) IWSSetGrid([self info], nil, nil, names);
+    else [self iws_setLinkedNames:names ofGridRows:[self iws_gridIsTransposed] what:@"column names"];
+}
+
+// set data of chart 1 to range "A1:D5" of table 1
+// Gives a chart in Numbers other cells to show, as choosing them in the
+// tables does while the chart's references are edited.
+- (void)iws_setLinkedCells:(NSArray *)ranges
+{
+    id info = [self info];
+    id mediator = IWSChartFormulaMediator([self iws_chart]);
+    id tableInfo = nil;
+    id selection = IWSChartSelectionForRanges(ranges, &tableInfo);
+    if (!selection) return;
+    id storage = nil;
+    @try {
+        storage = [mediator formulaStorageFromTable:tableInfo selection:selection direction:[mediator isPhantom] ? 0 : [mediator direction]];
+    }
+    @catch (NSException *exception) {
+        storage = nil;
+    }
+    if (!storage || ![[storage formulaListForType:IWSFormulasData] count]) { IWSFail(errAEEventFailed, @"The chart can't show those cells."); return; }
+    IWSChartSetFormulas(info, storage);
+}
+
+// The values of the grid, written to the cells they come from.
+- (void)iws_setLinkedData:(NSArray *)rows
+{
+    id mediator = [self iws_linkedMediatorToChange];
+    if (!mediator) return;
+    id grid = [self iws_grid];
+    BOOL transposed = [self iws_gridIsTransposed];
+    NSUInteger gridRows = [grid numberOfRows], gridColumns = [grid numberOfColumns];
+    NSUInteger rowCount = transposed ? gridColumns : gridRows, columnCount = transposed ? gridRows : gridColumns;
+    if ([rows count] != rowCount || [rows[0] count] != columnCount) {
+        IWSFail(errAEEventFailed, @"This chart shows %lu rows and %lu columns of table cells, and its data must have as many; to chart other cells, set its data to a range of a table.", (unsigned long)rowCount, (unsigned long)columnCount);
+        return;
+    }
+    NSArray *formulas = [[mediator formulaStorage] formulaListForType:IWSFormulasData];
+    NSMutableArray *cells = [NSMutableArray array];
+    for (NSUInteger index = 0; index < gridRows; index++) {
+        NSArray *cellsOfRow = index < [formulas count] ? IWSChartCellsOfFormula(mediator, formulas[index], gridColumns) : nil;
+        if (!cellsOfRow) { IWSFail(errAEEventFailed, @"The values of this chart can't be set here, because they don't each come from a cell of their own (some of the cells may be hidden); change the cells of the tables instead."); return; }
+        for (id cell in cellsOfRow) {
+            if ([[cell tableInfoProxy] isLocked]) { IWSFail(errAEEventFailed, @"The table is locked."); return; }
+        }
+        [cells addObject:cellsOfRow];
+    }
+    for (NSUInteger row = 0; row < gridRows; row++) {
+        for (NSUInteger column = 0; column < gridColumns; column++) {
+            if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) return;
+            [cells[row][column] setScriptValue:transposed ? rows[column][row] : rows[row][column]];
+        }
+    }
 }
 
 - (void)setScriptChartData:(id)value
 {
+    NSMutableArray *ranges = [NSMutableArray array];
+    if (IWSChartCollectRanges(value, ranges) && [ranges count]) {
+        if (!IWSChartFormulaMediator([self iws_chart])) { IWSFail(errAEEventFailed, @"Only in Numbers can a chart show the cells of a table; give the chart its data as a list."); return; }
+        [self iws_setLinkedCells:ranges];
+        return;
+    }
     NSArray *rows = IWSChartRowsFromScript(value);
-    if (rows && [self iws_canSetData]) IWSSetGrid([self info], rows, nil, nil);
+    if (!rows) return;
+    if ([self iws_ownsData]) IWSSetGrid([self info], rows, nil, nil);
+    else [self iws_setLinkedData:rows];
 }
 
 // A scatter or bubble chart takes the x values of all its series from the
@@ -1220,17 +1733,42 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
     IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSCHCommandSetMultiDataSetIndex") alloc] initWithChartInfo:info multiDataSetIndex:[value unsignedIntegerValue] - 1]);
 }
 
-// In Numbers, where the category labels come from.
+// In Numbers, the cells that the category labels come from: there is a
+// formula for each label.
 - (id)scriptCategoryLabelsReference
 {
-    id mediator = IWSChartFormulaMediator([self iws_chart]);
+    id mediator = IWSChartLinkedMediator([self iws_chart]);
     if (!mediator) return nil;
     NSMutableArray *references = [NSMutableArray array];
-    for (id formula in [mediator categoryLabelFormulas]) {
-        NSString *text = IWSChartFormulaText(formula);
-        if ([text length]) [references addObject:text];
+    for (id formula in [[mediator formulaStorage] formulaListForType:IWSChartSeriesAreColumns(mediator) ? IWSFormulasRowLabels : IWSFormulasColumnLabels]) {
+        NSArray *cells = IWSChartReferencesOfFormula(mediator, formula);
+        if (!cells) return nil;
+        [references addObjectsFromArray:cells];
     }
-    return [references count] ? [references componentsJoinedByString:@", "] : nil;
+    return IWSChartCellsForScript(mediator, IWSChartJoinedReferences(references));
+}
+
+- (void)setScriptCategoryLabelsReference:(id)value
+{
+    id mediator = IWSChartFormulaMediator([self iws_chart]);
+    if (!mediator) { IWSFail(errAEEventFailed, @"Only in Numbers does a chart show the cells of a table."); return; }
+    if (![self iws_linkedMediatorToChange]) return;
+    NSMutableArray *ranges = [NSMutableArray array], *formulas = [NSMutableArray array];
+    if (!IWSChartCollectRanges(value, ranges) || [ranges count] == 0) { IWSFail(errAECoercionFail, @"The cells of a chart are given as a range or a cell of a table, or a list of them."); return; }
+    for (id range in ranges) {
+        IWSRangeReference reference = IWSChartReferenceForRange(range, NO);
+        for (unsigned row = reference.topLeft.row; row <= reference.bottomRight.row; row++) {
+            for (unsigned column = reference.topLeft.column; column <= reference.bottomRight.column; column++) {
+                IWSCellReference cell = { { (unsigned short)row, (unsigned char)column, 0 }, reference.tableID };
+                [formulas addObject:[NSClassFromString(@"TNChartFormulaWrapper") chartFormulaForCellReference:cell]];
+            }
+        }
+    }
+    NSUInteger count = [[self iws_grid] numberOfColumns];
+    if ([formulas count] != count) { IWSFail(errAEEventFailed, @"This chart has %lu categories, and needs a cell for the label of each.", (unsigned long)count); return; }
+    id storage = [[mediator formulaStorage] mutableCopy];
+    [storage setFormulaList:formulas forKey:IWSChartSeriesAreColumns(mediator) ? IWSFormulasRowLabels : IWSFormulasColumnLabels];
+    IWSChartSetFormulas([self info], storage);
 }
 
 #pragma mark Looks

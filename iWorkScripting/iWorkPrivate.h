@@ -86,6 +86,20 @@ typedef struct {
     } size;
 } IWSCellRange;
 
+// Formulas name cells of other tables with these (TSCERangeRef and
+// TSCECellRef). A reference to all the body cells of a column has 0xffff for
+// both of its rows; one to those of a row has 0xff for its columns.
+typedef struct {
+    IWSCellID topLeft;
+    IWSCellID bottomRight;
+    CFUUIDRef tableID;
+} IWSRangeReference;
+
+typedef struct {
+    IWSCellID coordinate;
+    CFUUIDRef tableID;
+} IWSCellReference;
+
 // TSUFormatType, and the format of a cell (TSUFormatStruct).
 enum {
     IWSFormatTypeAutomatic = 255, IWSFormatTypeNumber, IWSFormatTypeCurrency, IWSFormatTypePercent,
@@ -484,6 +498,7 @@ typedef struct {
 // TSADrawableFactory
 - (id)shapeInfoWithType:(int)type preset:(id)preset targetInteractiveCanvasController:(id)controller;
 - (id)chartInfoWithType:(id)type stylePresetIndex:(NSUInteger)index drawable:(id)drawable selection:(id)selection;
+- (id)tableInfoWithPrototypeIndex:(NSInteger)index stylePreset:(id)preset;
 // TSPData
 - (NSString *)filename;
 - (BOOL)writeToURL:(NSURL *)url error:(NSError **)error;
@@ -566,9 +581,29 @@ typedef struct {
 - (NSString *)getNewColumnName;
 // TSCHChartMediator (TNChartMediator in Numbers)
 - (id)commandToSetChartGridDirection:(int)direction documentRoot:(id)root;
-- (id)seriesDataFormulaForSeriesDimension:(id)dimension;
-- (id)seriesNameFormulaForSeriesIndex:(NSUInteger)index;
-- (NSArray *)categoryLabelFormulas;
+- (BOOL)isPhantom;
+- (id)formulaStorage;
+- (id)calculationEngine;
+- (CFUUIDRef)entityID;
+- (NSUInteger)formulaIndexForSeriesDimension:(id)dimension;
+- (NSUInteger)p_labelIndexForSeriesNameSeriesIndex:(NSUInteger)index;
+- (id)formulaStorageFromTable:(id)tableInfo selection:(id)selection direction:(int)direction;
+- (id)commandSetCategoryName:(NSString *)name forCategoryIndex:(NSUInteger)index;
+// TNChartFormulaStorage, TNMutableChartFormulaStorage
+- (NSArray *)formulaListForType:(int)type;
+- (void)setFormulaList:(NSArray *)formulas forKey:(int)type;
+// TNChartFormulaWrapper, TNChartFormulaArgumentCollection, TNChartFormulaArgument
++ (id)chartFormulaForRangeReference:(IWSRangeReference)reference;
++ (id)chartFormulaForCellReference:(IWSCellReference)reference;
++ (id)chartFormulaForCellRegion:(id)region inTable:(id)tableModel;
++ (id)chartFormulaForString:(NSString *)string;
+- (id)argumentCollectionWithCalcEngine:(id)engine inTable:(CFUUIDRef)owner;
+- (BOOL)isCellReference;
+- (BOOL)isRangeReference;
+- (IWSCellReference)cellReference;
+- (IWSRangeReference)rangeReference;
+// TNCommandChartMediatorSetEditingState
+- (id)initWithChartInfo:(id)info formulas:(id)storage;
 // TSCHSeriesDimension
 + (id)seriesDimensionWithSeriesIndex:(NSUInteger)index axisType:(int)type;
 // TSCHCommandSetChartType, TSCHCommandSetGridDirection
@@ -615,8 +650,16 @@ typedef struct {
 - (BOOL)tableNameEnabled;
 - (BOOL)hasAlternatingRows;
 - (id)calcEngine;
+- (CFUUIDRef)tableID;
+- (unsigned short)numberOfHeaderRows;
+- (unsigned short)numberOfHeaderColumns;
+- (unsigned short)numberOfFooterRows;
+// TSTCellRegion
++ (id)regionFromRange:(IWSCellRange)range;
++ (id)region:(id)region addingRange:(IWSCellRange)range;
 // TSCECalculationEngine
 - (void)blockUntilRecalcIsCompleteWithTimeout:(NSTimeInterval)timeout;
+- (id)resolverForTableID:(CFUUIDRef)tableID;
 // TSTTableFilterSet, TSTTableFilterRule
 - (id)filterSet;
 - (NSUInteger)ruleCount;
@@ -647,6 +690,7 @@ typedef struct {
 - (unsigned int)maskForStrokePreset:(NSUInteger)preset;
 // TSTTableSelection
 - (id)initWithTableModel:(id)model andCellRange:(IWSCellRange)range;
+- (id)initWithTableModel:(id)model cellRegion:(id)region;
 // TSTFormula
 + (id)formulaForCell:(id)cell atCellID:(IWSCellID)cellID inTable:(id)tableInfo;
 - (NSString *)formulaDetokenizedText;
@@ -711,8 +755,6 @@ typedef struct {
 // TSDCommentStorage
 - (id)initWithContext:(id)context text:(NSString *)text creationDate:(NSDate *)date author:(id)author;
 - (id)author;
-// TSTFormula
-- (NSString *)formulaPlainText;
 @end
 
 @interface NSObject (TNumbers)
@@ -738,6 +780,30 @@ typedef struct {
 // TNMacDocumentWindowController, TNUIState
 - (id)uiState;
 - (id)uiStateForSheet:(id)sheet;
+- (id)activeSheet;
+- (id)interactiveCanvasController;
+- (id)editorController;
+- (void)setSelection:(id)selection onModel:(id)model withFlags:(NSUInteger)flags;
+// TSDEditorController and the editors (TSDCanvasEditor, TSTTableEditor,
+// TSWPEditingController); TSDCanvasSelection, TSTTableSelection, TSWPSelection
+- (id)mostSpecificCurrentEditorOfClass:(Class)editorClass;
+- (id)selection;
+- (NSSet *)infos;
+- (id)canvasSelectionWithInfos:(NSSet *)infos;
+- (int)selectionType;
+- (id)cellRegion;
+- (IWSCellRange)boundingCellRange;
+- (BOOL)equalsCellRange:(IWSCellRange)range;
+- (BOOL)containsCellID:(IWSCellID)cellID;
+- (id)selectionWithRange:(NSRange)range;
+- (NSRange)range;
+- (void)beginEditingRepForInfo:(id)info;
+- (BOOL)isEmpty;
+// TMAScriptCellRangeWrapper, TMAScriptInfoProxy, TMAScriptShapeInfoProxy
+- (void)select;
+- (id)drawableContainer;
+- (id)modelForSelection:(id)proxy;
+- (id)scriptObjectText;
 // The commands
 - (id)initWithDocumentRoot:(id)documentRoot sheet:(id)sheet sourceIndex:(NSUInteger)source destIndex:(NSUInteger)destination context:(id)context;
 - (id)initWithDocumentRoot:(id)documentRoot sheet:(id)sheet sheetUIState:(id)state styleMapper:(id)mapper atIndex:(NSUInteger)index;
@@ -842,6 +908,9 @@ typedef struct {
 - (NSUInteger)countOfScriptColumns;
 - (id)objectInScriptRowsAtIndex:(NSUInteger)index;
 - (id)objectInScriptColumnsAtIndex:(NSUInteger)index;
+- (void)setScriptRowCount:(NSUInteger)count;
+- (void)setScriptColumnCount:(NSUInteger)count;
+- (id)scriptCellRange;
 // TMAScriptCellRangeWrapper
 + (id)rangeWrapperWithTableInfoProxy:(id)proxy cellRange:(IWSCellRange)range;
 - (id)tableInfoProxy;
@@ -880,6 +949,8 @@ typedef struct {
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command;
 - (NSArray *)scriptAllItems;
 - (NSArray *)scriptAllCharts;
+- (NSArray *)scriptAllTables;
+- (NSArray *)scriptAllGroups;
 // TMAScriptUtilities
 + (BOOL)getPoint:(CGPoint *)point forScriptValue:(id)value;
 + (id)scriptValueForPoint:(CGPoint)point;

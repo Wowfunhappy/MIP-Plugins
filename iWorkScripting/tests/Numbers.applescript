@@ -1,4 +1,4 @@
--- Numbers: sheets, and the filters of tables.
+-- Numbers: sheets, the filters of tables, and the selection of a document.
 -- Makes a document, checks everything Numbers.m adds, closes the document without saving.
 -- Returns "OK", or fails with an error that names the check.
 
@@ -134,6 +134,66 @@ tell application "Numbers"
 				if n is 9999 then error message
 			end try
 			set locked of T to false
+			
+			-- The selection of the document: cells, text or items.
+			delete every filter rule of T
+			tell S
+				set theShape to make new shape with properties {object text:"Hello brave new world", position:{400, 300}}
+				set theBox to make new text item with properties {object text:"Words in a box", position:{400, 450}}
+			end tell
+			set selection of D to range "B2:C4" of T
+			my check("select a range", {selection of D, name of selection range of T, name of active sheet of D}, {get range "B2:C4" of T, "B2:C4", "One"})
+			set theCells to selection of D
+			my check("the selection is a reference", value of theCells, {{1, "Rome"}, {2, "Oslo"}, {3, "Rome"}})
+			set selection of D to cell "A1" of T
+			my check("select a cell", selection of D, get range "A1:A1" of T)
+			set selection of D to {range "A2:A3" of T, range "C5:C6" of T}
+			my check("select ranges that are apart", selection of D, {get range "A2:A3" of T, get range "C5:C6" of T})
+			set selection of D to column 2 of T
+			my check("select a column", selection of D, get range "B1:B6" of T)
+			-- Items, from the back.
+			set selection of D to {theBox, theShape}
+			my check("select items", selection of D, {theShape, theBox})
+			set selection of D to theBox
+			my check("select one item", selection of D, {theBox})
+			set selection of D to T
+			my check("select a table", selection of D, {T})
+			-- Text of a shape, which a script can go on to use.
+			set selection of D to characters 7 thru 11 of object text of theShape
+			set theText to selection of D
+			my check("select text", {theText as text, count of theText}, {"brave", 5})
+			set selection of D to word 2 of object text of theBox
+			my check("select a word", (selection of D) as text, "in")
+			set selection of D to theText
+			my check("select what was selected", (selection of D) as text, "brave")
+			set selection of D to {}
+			my check("select nothing", selection of D, {})
+			-- Selecting something of another sheet shows that sheet.
+			set selection of D to table 1 of sheet "Two" of D
+			my check("select on another sheet", {selection of D, name of active sheet of D}, {{get table 1 of sheet "Two" of D}, "Two"})
+			set selection of D to range "A1:B2" of T
+			my check("and back", {selection of D, name of active sheet of D}, {get range "A1:B2" of T, "One"})
+			-- Reading the document doesn't change it.
+			set p to properties of D
+			my check("selection in properties", {selection of p, selection of D}, {get range "A1:B2" of T, get range "A1:B2" of T})
+			repeat with wrong in {{theShape, table 1 of sheet "Two" of D}, {theShape, cell "A1" of T}, {range "A1:B2" of T, range "A1:B2" of table 1 of sheet "Two" of D}, 3, "A1"}
+				try
+					set selection of D to contents of wrong
+					error "Numbers test, selection that can't be: no error" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+			end repeat
+			my check("selection unchanged by the errors", selection of D, get range "A1:B2" of T)
+			set locked of theShape to true
+			try
+				set selection of D to word 1 of object text of theShape
+				error "Numbers test, text of a locked shape selected: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set locked of theShape to false
+			my check("not brought to the front", frontmost, false)
 		on error message number n
 			close D saving no
 			error message number n

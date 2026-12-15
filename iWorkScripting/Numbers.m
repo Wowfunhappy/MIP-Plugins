@@ -6,6 +6,9 @@
 //  duplicating and moving them, making one at a given place, and the page
 //  settings of a sheet.
 //
+//  It adds the selection of a document: the cells, the items or the text
+//  that are selected in its window, to read and to set.
+//
 //  It also adds the rules of a table's filter, which only Numbers has: they
 //  can be read, switched on and off and deleted, a rule of the Quick Filter's
 //  kind can be made, and a row tells whether the filter hides it. (Rules of
@@ -210,9 +213,316 @@ static void IWSMoveSheet(id document, id sheet, NSUInteger index)
     IWSMoveSheet(self, sheet, index >= source ? index + 1 : index);
 }
 
+#pragma mark Selection
+
+// The window of a document has a stack of editors, each with a selection of
+// its own kind: the canvas editor has the selected items of the sheet; with
+// a table selected a table editor has its selected cells; with the text of
+// a shape being edited a text editor has the selected characters. The
+// selection of the document is that of the most specific of them.
+
+// TSTTableSelectionType
+enum { IWSSelectionCells = 0, IWSSelectionRows = 1, IWSSelectionColumns = 2, IWSSelectionEditingCell = 3 };
+
+// The scripting object for a model object, with the most specific specifier
+// ("shape 2 of sheet 1" rather than "iWork item 5 of sheet 1"); an item of a
+// group is found in the group.
+static id IWSSelectionProxy(id container, id info)
+{
+    for (NSString *key in @[@"scriptAllShapes", @"scriptAllTextItems", @"scriptAllLines", @"scriptAllImages", @"scriptAllGroups", @"scriptAllMovies", @"scriptAllAudioClips", @"scriptAllCharts", @"scriptAllTables", @"scriptAllItems"]) {
+        for (id proxy in [container valueForKey:key]) {
+            if ([proxy info] == info) return proxy;
+        }
+    }
+    for (id group in [container scriptAllGroups]) {
+        id proxy = IWSSelectionProxy(group, info);
+        if (proxy) return proxy;
+    }
+    return nil;
+}
+
+// The rectangles that make up the selected cells of a table: one, unless
+// cells that are apart are selected.
+static NSArray *IWSSelectedRanges(id tableProxy, id region)
+{
+    Class wrapper = NSClassFromString(@"TMAScriptCellRangeWrapper");
+    IWSCellRange bounds = [region boundingCellRange];
+    if ([region equalsCellRange:bounds]) return @[[wrapper rangeWrapperWithTableInfoProxy:tableProxy cellRange:bounds]];
+    // Runs of selected cells in each row, joined to the same run of the row above.
+    NSMutableArray *ranges = [NSMutableArray array];
+    for (unsigned row = bounds.origin.row; row < (unsigned)bounds.origin.row + bounds.size.rows; row++) {
+        for (unsigned column = bounds.origin.column, end = bounds.origin.column + bounds.size.columns; column < end; column++) {
+            if (![region containsCellID:(IWSCellID){ row, column, 0 }]) continue;
+            unsigned first = column;
+            while (column + 1 < end && [region containsCellID:(IWSCellID){ row, column + 1, 0 }]) column++;
+            IWSCellRange run = { { row, first, 0 }, { column - first + 1, 1 } };
+            NSUInteger above = [ranges indexOfObjectPassingTest:^BOOL(NSValue *value, NSUInteger index, BOOL *stop) {
+                IWSCellRange other;
+                [value getValue:&other];
+                return other.origin.column == run.origin.column && other.size.columns == run.size.columns && (unsigned)other.origin.row + other.size.rows == row;
+            }];
+            if (above != NSNotFound) {
+                [ranges[above] getValue:&run];
+                run.size.rows++;
+                [ranges replaceObjectAtIndex:above withObject:[NSValue valueWithBytes:&run objCType:@encode(IWSCellRange)]];
+            } else {
+                [ranges addObject:[NSValue valueWithBytes:&run objCType:@encode(IWSCellRange)]];
+            }
+        }
+    }
+    NSMutableArray *wrappers = [NSMutableArray array];
+    for (NSValue *value in ranges) {
+        IWSCellRange range;
+        [value getValue:&range];
+        [wrappers addObject:[wrapper rangeWrapperWithTableInfoProxy:tableProxy cellRange:range]];
+    }
+    return wrappers;
+}
+
+// "characters 7 thru 11 of object text of text item 1 of sheet 1": the
+// selected text of a shape or text item. The model counts in UTF-16 units,
+// scripts in characters.
+static NSScriptObjectSpecifier *IWSSelectedTextSpecifier(id itemProxy, NSString *string, NSRange range)
+{
+    if (![itemProxy respondsToSelector:@selector(scriptObjectText)] || NSMaxRange(range) > [string length] || range.length == 0) return nil;
+    __block NSInteger first = 0, count = 0;
+    NSStringEnumerationOptions options = NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired;
+    [string enumerateSubstringsInRange:NSMakeRange(0, NSMaxRange(range)) options:options usingBlock:^(NSString *substring, NSRange character, NSRange enclosing, BOOL *stop) {
+        if (character.location < range.location) first++;
+        else count++;
+    }];
+    if (count == 0) return nil;
+    NSScriptClassDescription *itemClass = [NSScriptClassDescription classDescriptionForClass:[itemProxy class]];
+    NSScriptClassDescription *textClass = [NSScriptClassDescription classDescriptionForClass:NSClassFromString(@"TMAScriptTextStorage")];
+    NSScriptObjectSpecifier *text = [[NSPropertySpecifier alloc] initWithContainerClassDescription:itemClass containerSpecifier:[itemProxy objectSpecifier] key:@"scriptObjectText"];
+    if (count == 1) return [[NSIndexSpecifier alloc] initWithContainerClassDescription:textClass containerSpecifier:text key:@"characters" index:first];
+    // The ends are given in full ("character 7 of object text of shape 1"),
+    // not relative to the text: AppleScript can't send back a range that it
+    // was given with relative ends.
+    NSIndexSpecifier *start = [[NSIndexSpecifier alloc] initWithContainerClassDescription:textClass containerSpecifier:text key:@"characters" index:first];
+    NSIndexSpecifier *end = [[NSIndexSpecifier alloc] initWithContainerClassDescription:textClass containerSpecifier:text key:@"characters" index:first + count - 1];
+    return [[NSRangeSpecifier alloc] initWithContainerClassDescription:textClass containerSpecifier:text key:@"characters" startSpecifier:start endSpecifier:end];
+}
+
+static NSAppleEventDescriptor *IWSSelectionDescriptor(NSArray *objects, BOOL asList)
+{
+    NSAppleEventDescriptor *list = [NSAppleEventDescriptor listDescriptor];
+    for (id object in objects) {
+        NSAppleEventDescriptor *descriptor = [[object isKindOfClass:[NSScriptObjectSpecifier class]] ? object : [object objectSpecifier] descriptor];
+        if (descriptor) [list insertDescriptor:descriptor atIndex:0];
+    }
+    return !asList && [list numberOfItems] == 1 ? [list descriptorAtIndex:1] : list;
+}
+
+- (id)iws_activeSheetProxy
+{
+    id sheet = [[self p_scriptingDocumentWindowController] activeSheet];
+    NSUInteger index = sheet ? [IWSSheets(self) indexOfObject:sheet] : NSNotFound;
+    return index == NSNotFound ? nil : [[self scriptAllSheets] objectAtIndex:index];
+}
+
+// What is selected in the document's window: the selected cells of a table,
+// as a range (a list of ranges, if they are apart); or the selected text of
+// a shape or text item; or a list of the selected items, which is empty if
+// nothing is selected. Text that is being edited without any of it selected
+// gives the item it is in, and a cell that is being edited the cell.
+- (id)scriptSelection
+{
+    id editors = [[self p_scriptingDocumentWindowController] editorController];
+    id sheet = [self iws_activeSheetProxy];
+    NSSet *infos = [[[editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSDCanvasEditor")] selection] infos];
+    NSMutableArray *items = [NSMutableArray array];
+    // In the order of the sheet's items, from the back.
+    for (id info in [[sheet sheet] childInfos]) {
+        if ([infos containsObject:info]) [items addObject:IWSSelectionProxy(sheet, info) ?: [NSNull null]];
+    }
+    for (id info in infos) {
+        id proxy = [[[sheet sheet] childInfos] containsObject:info] ? nil : IWSSelectionProxy(sheet, info);
+        if (proxy) [items addObject:proxy];
+    }
+    [items removeObject:[NSNull null]];
+    if ([items count] != 1) return IWSSelectionDescriptor(items, YES);
+
+    id item = items[0];
+    id textEditor = [editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSWPEditingController")];
+    id storage = [textEditor storage];
+    if (storage && [storage parentInfo] == [item info]) {
+        NSScriptObjectSpecifier *text = IWSSelectedTextSpecifier(item, [storage string], [[textEditor selection] range]);
+        if (text) return [text descriptor];
+    }
+    id tableSelection = [item isKindOfClass:NSClassFromString(@"TMAScriptTableInfoProxy")] ? [[editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSTTableEditor")] selection] : nil;
+    id region = [tableSelection cellRegion];
+    if (region && [tableSelection selectionType] <= IWSSelectionEditingCell && ![region isEmpty]) {
+        return IWSSelectionDescriptor(IWSSelectedRanges(item, region), NO);
+    }
+    return IWSSelectionDescriptor(items, YES);
+}
+
+// What a script gave as the selection, sorted into ranges of tables, text
+// and items. NO if there is anything else in it.
+static BOOL IWSCollectSelection(id value, NSMutableArray *ranges, NSMutableArray *texts, NSMutableArray *items)
+{
+    if ([value isKindOfClass:[NSAppleEventDescriptor class]]) {
+        NSAppleEventDescriptor *descriptor = value;
+        if ([descriptor descriptorType] == typeAEList) {
+            for (NSInteger index = 1; index <= [descriptor numberOfItems]; index++) {
+                if (!IWSCollectSelection([descriptor descriptorAtIndex:index], ranges, texts, items)) return NO;
+            }
+            return YES;
+        }
+        if ([descriptor descriptorType] != typeObjectSpecifier) return NO;
+        value = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:descriptor];
+    }
+    if ([value isKindOfClass:[NSScriptObjectSpecifier class]]) {
+        value = [value objectsByEvaluatingSpecifier];
+        if (!value) return NO;
+    }
+    if ([value isKindOfClass:[NSArray class]]) {
+        for (id element in value) {
+            if (!IWSCollectSelection(element, ranges, texts, items)) return NO;
+        }
+        return YES;
+    }
+    BOOL isSheet = [value isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")] && ![value isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")];
+    if ([value isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")]) [ranges addObject:value];
+    else if ([value isKindOfClass:NSClassFromString(@"TMAScriptTextStorage")]) [texts addObject:value];
+    else if ([value isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] && !isSheet) [items addObject:value];
+    else return NO;
+    return YES;
+}
+
+- (BOOL)iws_selectItems:(NSArray *)items
+{
+    id controller = [self p_scriptingDocumentWindowController];
+    if ([items count] == 0) {
+        [controller setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection] onModel:[controller activeSheet] withFlags:0];
+        return YES;
+    }
+    id container = [items[0] container];
+    for (id item in items) {
+        if ([[item container] info] != [container info]) return NO;
+    }
+    // iWork's own way to select an item, which shows its sheet; then the others with it.
+    [items[0] becomeSelected];
+    if ([items count] == 1) return YES;
+    id editor = [[container interactiveCanvasControllerForInfoProxy:items[0]] canvasEditor];
+    id selection = [editor canvasSelectionWithInfos:[NSSet setWithArray:[items valueForKey:@"info"]]];
+    [controller setSelection:selection onModel:[[items[0] drawableContainer] modelForSelection:items[0]] withFlags:0];
+    return YES;
+}
+
+- (BOOL)iws_selectRanges:(NSArray *)ranges
+{
+    id table = [ranges[0] tableInfoProxy];
+    for (id range in ranges) {
+        if ([[range tableInfoProxy] tableInfo] != [table tableInfo]) return NO;
+    }
+    // iWork's own way to select a range, which shows its sheet.
+    [ranges[0] select];
+    if ([ranges count] == 1) return YES;
+    id region = nil;
+    for (id range in ranges) {
+        region = region ? [NSClassFromString(@"TSTCellRegion") region:region addingRange:[range cellRange]] : [NSClassFromString(@"TSTCellRegion") regionFromRange:[range cellRange]];
+    }
+    id tableInfo = [table tableInfo];
+    id selection = [[NSClassFromString(@"TSTTableSelection") alloc] initWithTableModel:[tableInfo tableModel] cellRegion:region];
+    // The flags are those of iWork's own.
+    [[self p_scriptingDocumentWindowController] setSelection:selection onModel:tableInfo withFlags:0x40];
+    return YES;
+}
+
+// Text of a shape or text item is selected by editing the item's text.
+// "characters 7 thru 11" arrives as its characters: the selection goes from
+// the first to the last of them.
+- (BOOL)iws_selectText:(NSArray *)texts
+{
+    id storage = [texts[0] storage];
+    NSRange range = [texts[0] storageRange];
+    for (id text in texts) {
+        if ([text storage] != storage) return NO;
+        range = NSUnionRange(range, [text storageRange]);
+    }
+    id info = [storage parentInfo];
+    id controller = [self p_scriptingDocumentWindowController];
+    id item = nil;
+    for (id sheet in [self scriptAllSheets]) {
+        if (!item && [info isKindOfClass:NSClassFromString(@"TSDShapeInfo")]) item = IWSSelectionProxy(sheet, info);
+    }
+    if (!item || [item isLocked]) return NO;
+    [item becomeSelected];
+    id canvas = [controller interactiveCanvasController];
+    [canvas layoutIfNeeded];
+    [canvas beginEditingRepForInfo:info];
+    id editor = [[controller editorController] mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSWPEditingController")];
+    if ([editor storage] != storage) return NO;
+    [(id)editor setSelection:[editor selectionWithRange:range]];
+    return YES;
+}
+
+// set selection of document 1 to range "B2:C5" of table 1 of sheet 2 of document 1
+// Selecting shows the sheet that the cells, items or text are on.
+- (void)setScriptSelection:(id)value
+{
+    NSMutableArray *ranges = [NSMutableArray array], *texts = [NSMutableArray array], *items = [NSMutableArray array];
+    if (!IWSCollectSelection(value, ranges, texts, items)) {
+        IWSFail(errAECoercionFail, @"The selection is a range of a table, text of a shape or text item, or a list of the items of a sheet.");
+        return;
+    }
+    NSArray *all = [[ranges arrayByAddingObjectsFromArray:texts] arrayByAddingObjectsFromArray:items];
+    for (id object in all) {
+        if (IWSDocumentRootForScriptObject([object isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")] ? [object tableInfoProxy] : object) != [self documentRoot]) {
+            IWSFail(errAEEventFailed, @"What is to be selected must be in this document.");
+            return;
+        }
+    }
+    BOOL selected = NO;
+    if ([ranges count] && [ranges count] == [all count]) selected = [self iws_selectRanges:ranges];
+    else if ([texts count] && [texts count] == [all count]) selected = [self iws_selectText:texts];
+    else if ([items count] == [all count]) selected = [self iws_selectItems:items];
+    if (selected) return;
+    if ([ranges count] > 1 && [ranges count] == [all count]) IWSFail(errAEEventFailed, @"The ranges to select must be in one table.");
+    else if ([items count] > 1 && [items count] == [all count]) IWSFail(errAEEventFailed, @"The items to select must be on one sheet, or in one group.");
+    else if ([texts count] && [texts count] == [all count]) IWSFail(errAEEventFailed, @"Only text of one shape or text item, which isn't locked, can be selected.");
+    else IWSFail(errAEEventFailed, @"Cells, text and items can't be selected together.");
+}
+
 + (void)load
 {
     IWSAddMethods("IWSNumbersDocument", "TNMacDocument");
+}
+
+@end
+
+// A range of text whose ends are given in full, as the selection is. Cocoa
+// evaluates each end to an object and looks for it among the characters of
+// the text, where it isn't found: the objects for characters are made anew
+// each time. The ends are indexes into this text, and that is the answer.
+// (nil leaves the evaluation to Cocoa.)
+@interface IWSNumbersText : NSObject
+@end
+
+@implementation IWSNumbersText
+
+- (NSArray *)indicesOfObjectsByEvaluatingObjectSpecifier:(NSScriptObjectSpecifier *)specifier
+{
+    if (![specifier isKindOfClass:[NSRangeSpecifier class]]) return nil;
+    NSIndexSpecifier *start = (NSIndexSpecifier *)[(NSRangeSpecifier *)specifier startSpecifier], *end = (NSIndexSpecifier *)[(NSRangeSpecifier *)specifier endSpecifier];
+    for (NSIndexSpecifier *each in @[start ?: [NSNull null], end ?: [NSNull null]]) {
+        if (![each isMemberOfClass:[NSIndexSpecifier class]] || [each containerIsRangeContainerObject] || ![[each key] isEqualToString:[specifier key]]) return nil;
+        id text = [[each containerSpecifier] objectsByEvaluatingSpecifier];
+        if (![text isKindOfClass:NSClassFromString(@"TMAScriptTextStorage")] || [text storage] != [self storage] || !NSEqualRanges([text storageRange], [self storageRange])) return nil;
+    }
+    NSInteger count = [[self valueForKey:[specifier key]] count];
+    NSInteger first = [start index] < 0 ? [start index] + count : [start index], last = [end index] < 0 ? [end index] + count : [end index];
+    if (first < 0 || last >= count || first > last) return nil;
+    NSMutableArray *indices = [NSMutableArray array];
+    for (NSInteger index = first; index <= last; index++) [indices addObject:@(index)];
+    return indices;
+}
+
++ (void)load
+{
+    if (IWSIsNumbers()) IWSAddMethods("IWSNumbersText", "TMAScriptTextStorage");
 }
 
 @end

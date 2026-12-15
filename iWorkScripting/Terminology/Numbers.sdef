@@ -47,6 +47,13 @@
             </property>
         </class-extension>
 
+        <class-extension extends="document">
+            <property name="selection" code="sele" description="What is selected in the document's window: a range of a table, for selected cells (a list of ranges, if they are apart); a range of the text of a shape or text item, for selected text; otherwise a list of the selected items of the sheet, which is empty if nothing is selected. Setting it selects cells, text or items, and shows the sheet they are on.">
+                <type type="any"/>
+                <cocoa key="scriptSelection"/>
+            </property>
+        </class-extension>
+
         <class-extension extends="sheet" description="A sheet can be duplicated, and moved to another place among the sheets of its document.">
             <property name="content scale" code="NsCS" description="The size at which the sheet's content is printed, as a percentage, or missing value while auto fit chooses it. Setting it turns auto fit off.">
                 <type type="real"/>

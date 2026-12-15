@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
 <dictionary title="iWork Scripting Terminology">
-    <suite name="Charts" code="IWch" description="Charts: their type, data, title, legend, axes and series. To make a chart: make new chart at a slide, sheet or page with properties {chart type:…, row names:…, column names:…, data:…}.">
+    <suite name="Charts" code="IWch" description="Charts: their type, data, title, legend, axes and series. To make a chart: make new chart at a slide, sheet or page with properties {chart type:…, row names:…, column names:…, data:…}. In Numbers a chart shows cells of tables: make new chart at a sheet with data range &quot;A1:D5&quot; of a table, as if those cells were selected. (Without data the chart has sample data until its data is set to a range; with data of its own, a table is made for the data.)">
         <enumeration name="chart kind" code="IWCk" description="The types of chart.">
             <enumerator name="column chart" code="ICcl" description="A column chart."/>
             <enumerator name="stacked column chart" code="ICsc" description="A stacked column chart."/>
@@ -120,7 +120,7 @@
             <property name="properties" code="pALL" type="record" access="r" description="All of the series's properties.">
                 <cocoa key="scriptingProperties"/>
             </property>
-            <property name="name" code="pnam" type="text" description="The name of the series.">
+            <property name="name" code="pnam" type="text" description="The name of the series. In Numbers, a name that is set is the chart's own, and no longer that of a cell.">
                 <cocoa key="scriptName"/>
             </property>
             <property name="index" code="pidx" type="integer" access="r" description="The index of the series in its chart.">
@@ -138,23 +138,26 @@
                 <type type="any"/>
                 <cocoa key="scriptSizeValues"/>
             </property>
-            <property name="name reference" code="ISnr" access="r" description="In Numbers, the cell that the series takes its name from, as the chart's reference editor shows it; missing value if the name is the chart's own.">
-                <type type="text"/>
+            <property name="name reference" code="ISnr" description="In Numbers, the cell of a table that the series takes its name from; missing value if the name is the chart's own. Set it to missing value to make the name the chart's own.">
+                <type type="cell"/>
                 <type type="missing value"/>
                 <cocoa key="scriptNameReference"/>
             </property>
-            <property name="values reference" code="ISvr" access="r" description="In Numbers, the cells that the series takes its values from, for example &quot;Table 1::B2:B5&quot;; missing value for a chart that has data of its own.">
-                <type type="text"/>
+            <property name="values reference" code="ISvr" description="In Numbers, the cells that the series takes its values from: a range of a table (range &quot;B2:B5&quot; of table 1 of sheet 1 of document 1), or a list of ranges if they are apart. Set it to have the series show other cells; a column or row of a table, or all the body cells of one, makes the series follow the table as it grows. Missing value for a chart that has data of its own.">
+                <type type="range"/>
+                <type type="range" list="yes"/>
                 <type type="missing value"/>
                 <cocoa key="scriptValuesReference"/>
             </property>
-            <property name="x values reference" code="ISxr" access="r" description="In Numbers, the cells that a scatter or bubble series takes its x values from; missing value for other series.">
-                <type type="text"/>
+            <property name="x values reference" code="ISxr" description="In Numbers, the cells that a scatter or bubble series takes its x values from (the same for every series of a chart with shared x values); missing value for other series.">
+                <type type="range"/>
+                <type type="range" list="yes"/>
                 <type type="missing value"/>
                 <cocoa key="scriptXValuesReference"/>
             </property>
-            <property name="size values reference" code="ISsr" access="r" description="In Numbers, the cells that a bubble series takes its sizes from; missing value for other series.">
-                <type type="text"/>
+            <property name="size values reference" code="ISsr" description="In Numbers, the cells that a bubble series takes its sizes from; missing value for other series.">
+                <type type="range"/>
+                <type type="range" list="yes"/>
                 <type type="missing value"/>
                 <cocoa key="scriptSizeValuesReference"/>
             </property>
@@ -223,23 +226,24 @@
             <property name="chart type" code="IWCt" type="chart kind" description="The type of the chart. Changing it keeps the chart's data.">
                 <cocoa key="scriptChartType"/>
             </property>
-            <property name="row names" code="KCrn" description="The names of the rows of the chart's data.">
+            <property name="row names" code="KCrn" description="The names of the rows of the chart's data. In Numbers, setting them changes the cells they are taken from.">
                 <type type="text" list="yes"/>
                 <cocoa key="scriptRowNames"/>
             </property>
-            <property name="column names" code="KCcn" description="The names of the columns of the chart's data.">
+            <property name="column names" code="KCcn" description="The names of the columns of the chart's data. In Numbers, setting them changes the cells they are taken from.">
                 <type type="text" list="yes"/>
                 <cocoa key="scriptColumnNames"/>
             </property>
-            <property name="data" code="KCdt" description="The chart's data, as the Chart Data editor shows it: a list of rows, each a list of numbers, dates or missing value for an empty cell.">
+            <property name="data" code="KCdt" description="The chart's data, as the Chart Data editor shows it: a list of rows, each a list of numbers, dates or missing value for an empty cell. In Numbers a chart shows cells of tables: its data are their values, as the tables have them; setting the data to a list of as many rows and columns changes the cells, and setting it to a range of a table (or a list of ranges of one table) makes the chart show those cells instead.">
                 <type type="any"/>
                 <cocoa key="scriptChartData"/>
             </property>
             <property name="group by" code="KCgb" type="chart grouping" description="Whether the rows or the columns of the data are the chart's series.">
                 <cocoa key="scriptGroupBy"/>
             </property>
-            <property name="category labels reference" code="ICcr" access="r" description="In Numbers, the cells that the chart takes its category labels from; missing value for a chart that has data of its own.">
-                <type type="text"/>
+            <property name="category labels reference" code="ICcr" description="In Numbers, the cells that the chart takes its category labels from: a range of a table, or a list of ranges; missing value if any of the labels is the chart's own, and for a chart that has data of its own. Set it to as many cells as the chart has categories.">
+                <type type="range"/>
+                <type type="range" list="yes"/>
                 <type type="missing value"/>
                 <cocoa key="scriptCategoryLabelsReference"/>
             </property>
