@@ -1342,9 +1342,10 @@ static void IWSSetProperties(id proxy, NSDictionary *properties, BOOL layout)
 // its canvas editor, with nothing selected.
 static void IWSInsertInfos(id container, NSArray *infos)
 {
-    id controller = [container interactiveCanvasControllerForInfoProxy:container];
-    id editor = [controller canvasEditor];
+    // The canvas is the one the window has once it shows the container: for
+    // a master slide of Keynote, not the one it had for the slides.
     [container becomeSelected];
+    id editor = [[container interactiveCanvasControllerForInfoProxy:container] canvasEditor];
     // The pages of a Pages document are laid out down one canvas, and an
     // item put on the canvas goes to the page that is there: a place on a
     // page is that far from where the page begins.

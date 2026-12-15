@@ -518,6 +518,8 @@ on testNotes(theDocument)
 	tell application "Keynote"
 		using terms from script "Keynote Scripting"
 			set theSlide to slide 2 of theDocument
+			set shownSlide to current slide of theDocument
+			set selection of theDocument to {}
 			set presenter notes of theSlide to "Hello notes" & return & "second paragraph"
 			my check("paragraphs of notes", count of paragraphs of presenter notes of theSlide, 2)
 			my check("paragraph of notes", (paragraph 2 of presenter notes of theSlide) as text, "second paragraph")
@@ -528,6 +530,43 @@ on testNotes(theDocument)
 			set word 1 of presenter notes of theSlide to "Goodbye"
 			my check("set word of notes", (paragraph 1 of presenter notes of theSlide) as text, "Goodbye notes")
 			my check("runs of notes", bold of attribute run 1 of presenter notes of theSlide, true)
+
+			-- a range of words or paragraphs answers for each of its elements
+			my check("property of a range of words", bold of words 1 thru 2 of presenter notes of theSlide, {true, false})
+			my check("property of a range of paragraphs", length of paragraphs 1 thru 3 of presenter notes of theSlide, {13, 16, 5})
+			set alignment of paragraph 2 of presenter notes of theSlide to right
+			set theAlignments to alignment of paragraphs 1 thru 3 of presenter notes of theSlide
+			my check("alignment of a range of paragraphs", {count of theAlignments, item 2 of theAlignments, item 1 of theAlignments is item 3 of theAlignments, item 1 of theAlignments is right}, {3, right, true, false})
+			set theProperties to properties of paragraphs 1 thru 2 of presenter notes of theSlide
+			my check("properties of a range of paragraphs", {class of theProperties, count of theProperties, length of item 2 of theProperties}, {list, 2, 16})
+			my check("words of a range of paragraphs", words of paragraphs 1 thru 2 of presenter notes of theSlide, {{"Goodbye", "notes"}, {"second", "paragraph"}})
+			my check("count of words of a range of paragraphs", count of words of paragraphs 1 thru 2 of presenter notes of theSlide, 4)
+			-- and is set as one stretch, with what is between its elements
+			set italic of words 1 thru 2 of paragraph 2 of presenter notes of theSlide to true
+			my check("set a property of a range of words", {italic of words 1 thru 2 of paragraph 2 of presenter notes of theSlide, italic of character 7 of paragraph 2 of presenter notes of theSlide, italic of paragraph 3 of presenter notes of theSlide}, {{true, true}, true, false})
+
+			-- a range of characters of the notes is one stretch of text
+			my check("characters of notes", (get characters 9 thru 13 of presenter notes of theSlide), {"n", "o", "t", "e", "s"})
+			set theRange to a reference to characters 9 thru 13 of presenter notes of theSlide
+			my check("range of notes", {character offset of theRange, length of theRange}, {9, 5})
+			set theProperties to properties of theRange
+			my check("properties of a range of notes", {class of theProperties, length of theProperties}, {rich text, 5})
+			my check("words of a range of notes", {words of theRange, count of words of theRange, count of characters of theRange}, {{"notes"}, 1, 5})
+			set word 1 of theRange to "remarks"
+			my check("set word of a range of notes", (paragraph 1 of presenter notes of theSlide) as text, "Goodbye remarks")
+			set italic of characters 9 thru 15 of presenter notes of theSlide to true
+			my check("format a range of notes", {italic of word 1 of presenter notes of theSlide, italic of word 2 of presenter notes of theSlide}, {false, true})
+			make new paragraph at after characters 1 thru 7 of presenter notes of theSlide with data "inserted"
+			my check("make after a range of notes", {count of paragraphs of presenter notes of theSlide, (paragraph 2 of presenter notes of theSlide) as text}, {5, "inserted"})
+			delete characters 1 thru 7 of presenter notes of theSlide
+			my check("delete a range of notes", {count of paragraphs of presenter notes of theSlide, (paragraph 1 of presenter notes of theSlide) as text, (paragraph 3 of presenter notes of theSlide) as text}, {5, "", " remarks"})
+
+			-- changing text doesn't take the window to it
+			my check("current slide kept by changes to notes", current slide of theDocument, shownSlide)
+			my check("selection kept by changes to notes", selection of theDocument, {shownSlide})
+			set selection of theDocument to word 2 of object text of shape 2 of slide 3 of theDocument
+			set theText to selection of theDocument
+			my check("text selected just after changes to notes", {character offset of theText, length of theText}, {4, 2})
 		end using terms from
 	end tell
 end testNotes
@@ -550,18 +589,47 @@ on testSelection(theDocument)
 
 			set object text of shape 2 of theSlide to "Hello wide world"
 			set selection of theDocument to word 2 of object text of shape 2 of theSlide
-			-- (a range of characters answers for each of them)
+			-- (a range of characters, which is one stretch of text)
 			set theText to selection of theDocument
-			my check("word selected", character offset of theText, {7, 8, 9, 10})
+			my check("word selected", {character offset of theText, length of theText, words of theText, count of words of theText}, {7, 4, {"wide"}, 1})
+			set theProperties to properties of theText
+			my check("properties of selected text", {class of theProperties, character offset of theProperties}, {rich text, 7})
 			set selection of theDocument to {}
 			set selection of theDocument to theText
 			my check("selected text selected again", selection of theDocument, theText)
 			set selection of theDocument to words 2 thru 3 of object text of shape 2 of theSlide
 			set theText to selection of theDocument
-			my check("words selected", character offset of theText, {7, 8, 9, 10, 11, 12, 13, 14, 15, 16})
+			my check("words selected", {character offset of theText, length of theText}, {7, 10})
+			set selection of theDocument to character 7 of object text of shape 2 of theSlide
+			my check("character selected", selection of theDocument, a reference to character 7 of object text of shape 2 of theSlide)
 			set selection of theDocument to object text of shape 2 of theSlide
 			set theText to selection of theDocument
 			my check("all text selected", {class of theText, length of theText}, {rich text, 16})
+
+			-- the selected text, changed by way of the reference to it
+			set selection of theDocument to words 2 thru 3 of object text of shape 2 of theSlide
+			set theText to selection of theDocument
+			set bold of theText to true
+			tell object text of shape 2 of theSlide
+				my check("selected text formatted", {bold of words 1 thru 3, count of attribute runs}, {{false, true, true}, 2})
+			end tell
+			set word 1 of theText to "big"
+			my check("word of selected text set", object text of shape 2 of theSlide, "Hello big world")
+			my check("the slide's text is still selected", current slide of theDocument, theSlide)
+			set selection of theDocument to word 2 of object text of shape 2 of theSlide
+			set theText to selection of theDocument
+			make new word at after theText with data "!"
+			my check("made after selected text", object text of shape 2 of theSlide, "Hello big! world")
+			set selection of theDocument to characters 7 thru 10 of object text of shape 2 of theSlide
+			set theText to selection of theDocument
+			delete theText
+			my check("selected text deleted", object text of shape 2 of theSlide, "Hello  world")
+
+			-- a range of words is one stretch to make text beside, and to delete
+			make new word at before words 1 thru 2 of object text of shape 2 of theSlide with data "Oh "
+			my check("made before a range of words", object text of shape 2 of theSlide, "Oh Hello  world")
+			delete words 1 thru 2 of object text of shape 2 of theSlide
+			my check("range of words deleted", object text of shape 2 of theSlide, "  world")
 
 			set selection of theDocument to {}
 			my check("nothing selected on the slide", selection of theDocument, {slide 3 of theDocument})

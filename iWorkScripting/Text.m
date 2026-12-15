@@ -67,40 +67,128 @@ id IWSTextRange(id parent, NSRange range)
     return IWSNewTextObject(parent, IWSCharactersKey, range, NSNotFound);
 }
 
-// A reference to a range that is given to a script has to say what its ends
-// are characters of, in full: AppleScript can't use one whose ends are
-// counted "in the container", the way it writes them itself. When such a
-// reference comes back Cocoa looks for the objects at its ends among the
-// characters of the text, and doesn't find them, as text objects are made
-// afresh each time. So ends that are spelt out are put back as they would be
-// if the script had written the range.
+BOOL IWSIsTextElementKey(NSString *key)
+{
+    return [@[IWSParagraphsKey, IWSWordsKey, IWSCharactersKey, IWSAttributeRunsKey] containsObject:key];
+}
+
+// Ranges of the elements of text, "characters 5 thru 9 of …", as Cocoa
+// evaluates them, with two things put right.
+//
+// - A reference to a range that is given to a script has to say what its
+//   ends are characters of, in full: AppleScript can't use one whose ends
+//   are counted "in the container", the way it writes them itself. When such
+//   a reference comes back Cocoa looks for the objects at its ends among the
+//   characters of the text, and doesn't find them, as text objects are made
+//   afresh each time. So an end that is spelt out as an element of the text
+//   the range is in is put back as it would be if the script had written
+//   the range.
+// - To Cocoa a range is its elements, and whatever is asked of the range is
+//   asked of each of them: "word 1 of characters 5 thru 20 of …" is the
+//   first word of each of sixteen characters. A range of characters is how
+//   a stretch of text is referred to here (the selection, for one), so one
+//   that something is asked of (a property, elements of its own) is one
+//   stretch of text instead. Asked for by itself it is still the list of
+//   its characters. Ranges of words, paragraphs and attribute runs answer
+//   for each of their elements, as in any application; setting a property
+//   of one, deleting it or making something beside it treats it as a
+//   stretch too, and that is done in TextEditing.m.
 @interface IWSTextRangeSpecifier : NSObject
 @end
 
 @implementation IWSTextRangeSpecifier
 
-// Two specifiers that say the same thing.
-static BOOL IWSSameSpecifier(NSScriptObjectSpecifier *one, NSScriptObjectSpecifier *other)
+static void IWSCountInContainer(NSRangeSpecifier *range, NSScriptObjectSpecifier *end, id text)
 {
-    if (!one || !other) return !one && !other;
-    return [[[one descriptor] description] isEqualToString:[[other descriptor] description]];
-}
-
-static void IWSCountInContainer(NSRangeSpecifier *range, NSScriptObjectSpecifier *end)
-{
-    if (![end isKindOfClass:[NSIndexSpecifier class]] || ![end containerSpecifier] || [end containerIsRangeContainerObject]) return;
-    if (![[end key] isEqualToString:[range key]] || !IWSSameSpecifier([end containerSpecifier], [range containerSpecifier])) return;
+    if (![end containerSpecifier] || [end containerIsRangeContainerObject] || ![[end key] isEqualToString:[range key]]) return;
+    id container = [[end containerSpecifier] objectsByEvaluatingSpecifier];
+    if (!IWSIsText(container) || [container storage] != [text storage] || !NSEqualRanges([container storageRange], [text storageRange])) return;
     [end setContainerSpecifier:nil];
     [end setContainerIsRangeContainerObject:YES];
 }
 
+// NO if the range isn't one of elements of a text object.
+static BOOL IWSCountEndsInText(NSRangeSpecifier *range, id text)
+{
+    if (!IWSIsText(text) || !IWSIsTextElementKey([range key])) return NO;
+    IWSCountInContainer(range, [range startSpecifier], text);
+    IWSCountInContainer(range, [range endSpecifier], text);
+    return YES;
+}
+
+static char IWSIsOneStretchKey, IWSIsCountedInKey;
+static NSInteger IWSReadingPlace;
+
 - (id)objectsByEvaluatingWithContainers:(id)containers
 {
-    if ([self isKindOfClass:[NSRangeSpecifier class]]) {
-        IWSCountInContainer((NSRangeSpecifier *)self, [(NSRangeSpecifier *)self startSpecifier]);
-        IWSCountInContainer((NSRangeSpecifier *)self, [(NSRangeSpecifier *)self endSpecifier]);
+    NSRangeSpecifier *range = (NSRangeSpecifier *)self;
+    BOOL isText = IWSCountEndsInText(range, containers);
+    objc_setAssociatedObject(self, &IWSIsOneStretchKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    id elements = ZKOrig(id, containers);
+    BOOL isContainer = [range childSpecifier] || objc_getAssociatedObject(self, &IWSIsCountedInKey);
+    BOOL isStretch = isText && isContainer && [[range key] isEqualToString:IWSCharactersKey];
+    if (!isStretch || ![elements isKindOfClass:[NSArray class]] || ![elements count]) return elements;
+    NSRange stretch = [[elements objectAtIndex:0] storageRange];
+    for (id element in elements) {
+        if (!IWSIsText(element)) return elements;
+        stretch = NSUnionRange(stretch, [element storageRange]);
     }
-    return ZKOrig(id, containers);
+    objc_setAssociatedObject(self, &IWSIsOneStretchKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return IWSTextRange(containers, stretch);
+}
+
+// Cocoa answers a get with a list if a specifier on the way to the value
+// names several objects, and won't have a place before or after several
+// objects at all. It asks each specifier with this (a method of Foundation's
+// own, found with class-dump). A range that has just come out as one
+// stretch names one object, and so does any range of text in a place.
+- (BOOL)_specifiesSingleIndexedObjectPerContainer
+{
+    if (objc_getAssociatedObject(self, &IWSIsOneStretchKey)) return YES;
+    if (IWSReadingPlace && IWSIsTextElementKey([(NSRangeSpecifier *)self key])) return YES;
+    return ZKOrig(BOOL);
+}
+
+// A place before or after a range is found by this alone.
+- (NSInteger *)indicesOfObjectsByEvaluatingWithContainer:(id)container count:(NSInteger *)count
+{
+    IWSCountEndsInText((NSRangeSpecifier *)self, container);
+    return ZKOrig(NSInteger *, container, count);
+}
+
+@end
+
+// "after characters 5 thru 20 of …": Cocoa turns a place down as it reads it
+// from the event, if it is before or after more than one object.
+@interface IWSTextPlaceSpecifier : NSObject
+@end
+
+@implementation IWSTextPlaceSpecifier
+
+- (id)_initFromRecord:(NSAppleEventDescriptor *)record
+{
+    IWSReadingPlace++;
+    id place = ZKOrig(id, record);
+    IWSReadingPlace--;
+    return place;
+}
+
+@end
+
+// "count of words of characters 5 thru 20 of …" arrives as a count of the
+// range, with words as the class of thing to count in it.
+@interface IWSTextCountCommand : NSObject
+@end
+
+@implementation IWSTextCountCommand
+
+- (id)performDefaultImplementation
+{
+    NSScriptObjectSpecifier *receivers = [(NSScriptCommand *)self receiversSpecifier];
+    if ([receivers isKindOfClass:[NSRangeSpecifier class]] && [[(NSScriptCommand *)self arguments] objectForKey:@"ObjectClass"]) {
+        objc_setAssociatedObject(receivers, &IWSIsCountedInKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return ZKOrig(id);
 }
 
 @end
@@ -336,7 +424,9 @@ static NSUInteger IWSAttributeEnd(NSUInteger location, NSUInteger end, id (^attr
 + (void)load
 {
     IWSAddMethods("IWSTextStorage", "TMAScriptTextStorage");
-    IWSAddMethods("IWSTextRangeSpecifier", "NSScriptObjectSpecifier");
+    IWSAddMethods("IWSTextRangeSpecifier", "NSRangeSpecifier");
+    IWSAddMethods("IWSTextPlaceSpecifier", "NSPositionalSpecifier");
+    IWSAddMethods("IWSTextCountCommand", "NSCountCommand");
     IWSCopyMethods("IWSTextFormatting", "TMAScriptTextStorage");
     IWSAddMethods("IWSTextSubstorage", "TMAScriptTextSubstorage");
 }

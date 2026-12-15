@@ -44,7 +44,7 @@ tell application "Pages"
 			-- Text of the body.
 			set selection of D to words 2 thru 3 of body text of D
 			set s to selection of D
-			my check("words of the body", {my joined(s), character offset of s, length of s}, {"brave new", {7, 8, 9, 10, 11, 12, 13, 14, 15}, {1, 1, 1, 1, 1, 1, 1, 1, 1}})
+			my check("words of the body", {my joined(s), character offset of s, length of s}, {"brave new", 7, 9})
 			set bold of s to true
 			my check("formatting the selection", bold of every word of paragraph 1 of body text of D, {false, true, true, false})
 			set selection of D to word 2 of paragraph 2 of body text of D

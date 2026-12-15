@@ -63,7 +63,9 @@ void IWSPerformGrouped(id documentRoot, void (^block)(void));
 // document), or the object `at` names if it isn't a container of such
 // things (text: the command's Location argument says where in it), or the
 // object of the tell block if there is no `at`. It returns a specifier for
-// what it made, or nil to leave the command to iWork.
+// what it made, or nil to leave the command to the next creator registered
+// for the class (comments are made in text, and in Keynote on slides), and
+// after the last to iWork.
 void IWSRegisterCommandHandler(Class commandClass, BOOL (^handler)(id command));
 void IWSRegisterCreator(FourCharCode classCode, id (^creator)(NSCreateCommand *command, id container));
 id IWSCommandSubject(NSScriptCommand *command);

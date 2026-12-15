@@ -333,7 +333,7 @@ typedef struct {
 - (id)initWithStorage:(id)storage selection:(id)selection level:(NSUInteger)level;
 - (id)initWithTheme:(id)theme style:(id)style updatedName:(NSString *)name;
 // TSWPReplaceTextCommand
-- (id)initWithStorage:(id)storage range:(NSRange)range insertText:(NSString *)text;
+- (id)initWithStorage:(id)storage selection:(id)selection insertText:(NSString *)text updateSelection:(BOOL)updateSelection;
 // TSWPFormatTextCommand
 - (id)initWithStorage:(id)storage selection:(id)selection overridePropertyMap:(id)map coalesceable:(BOOL)coalesceable;
 // TSWPPadding

@@ -121,6 +121,8 @@ static id IWSAuthor(id root, NSString *name)
 // make new comment at <some text> with properties {text:…, author:…}
 static id IWSMakeComment(NSCreateCommand *command, id container)
 {
+    // (Keynote has comments on slides, which are made there.)
+    if (container && !IWSIsText(container)) return nil;
     // The text commented on is all of what `at` names.
     id location = [[command arguments] objectForKey:@"Location"];
     if ([location isKindOfClass:[NSPositionalSpecifier class]]) {

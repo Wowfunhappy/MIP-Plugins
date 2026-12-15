@@ -20,11 +20,6 @@
 
 #pragma mark Elements of text
 
-static BOOL IWSIsTextElementKey(NSString *key)
-{
-    return [@[IWSParagraphsKey, IWSWordsKey, IWSCharactersKey, IWSAttributeRunsKey] containsObject:key];
-}
-
 // The text objects that a specifier for elements of a text object stands
 // for, in order, or nil if that isn't what it is.
 static NSArray *IWSTextElements(NSScriptObjectSpecifier *specifier, id text)
@@ -75,7 +70,12 @@ static BOOL IWSIsParagraphBreak(unichar character)
 void IWSReplaceText(id storage, NSRange range, NSString *string)
 {
     string = IWSNormalizedText(string);
-    id command = [[NSClassFromString(@"TSWPReplaceTextCommand") alloc] initWithStorage:storage range:range insertText:string];
+    // Not updating the selection: the command would otherwise leave the
+    // insertion point after the new text, as typing does, and the window
+    // goes to wherever that is (in Keynote, to another slide, or to the
+    // presenter notes, which it opens for the purpose).
+    id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:range];
+    id command = [[NSClassFromString(@"TSWPReplaceTextCommand") alloc] initWithStorage:storage selection:selection insertText:string updateSelection:NO];
     IWSEnqueue(IWSDocumentRoot(storage), command);
 }
 
@@ -175,8 +175,10 @@ static BOOL IWSSetText(NSSetCommand *command)
     return YES;
 }
 
-// set <a property> of <a range of text>: the range becomes the one receiver,
-// and the command goes on as usual.
+// set <a property> of <a range of words, paragraphs or attribute runs>: the
+// range becomes the one receiver, a stretch of text with what is between
+// its elements, and the command goes on as usual. (A range of characters is
+// a stretch already, by Text.m.)
 static BOOL IWSGatherRange(NSSetCommand *command)
 {
     NSScriptObjectSpecifier *receivers = [command receiversSpecifier], *key = [command keySpecifier];

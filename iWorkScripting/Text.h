@@ -32,6 +32,9 @@ id IWSTextElementObject(id parent, id storage, NSString *key, NSRange range, NSU
 // Is this a rich text object (TMAScriptTextStorage)?
 BOOL IWSIsText(id object);
 
+// Is this the key of elements of text (one of the four above)?
+BOOL IWSIsTextElementKey(NSString *key);
+
 // A text object for a range (in the storage's own terms) inside another.
 id IWSTextRange(id parent, NSRange range);
 

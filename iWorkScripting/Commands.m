@@ -36,7 +36,9 @@ static NSMutableDictionary *IWSCreators(void)
 
 void IWSRegisterCreator(FourCharCode classCode, id (^creator)(NSCreateCommand *command, id container))
 {
-    [IWSCreators() setObject:[creator copy] forKey:@(classCode)];
+    NSMutableArray *creators = [IWSCreators() objectForKey:@(classCode)];
+    if (!creators) [IWSCreators() setObject:(creators = [NSMutableArray array]) forKey:@(classCode)];
+    [creators addObject:[creator copy]];
 }
 
 static BOOL IWSHandle(Class commandClass, id command)
@@ -131,9 +133,9 @@ static BOOL IWSIsLayoutKey(NSString *key)
 
 - (id)performDefaultImplementation
 {
-    id (^creator)(NSCreateCommand *, id) = [IWSCreators() objectForKey:@([[self createClassDescription] appleEventCode])];
+    NSArray *creators = [IWSCreators() objectForKey:@([[self createClassDescription] appleEventCode])];
     id container = nil;
-    if (creator) {
+    if (creators) {
         // What the new object is to be made in: the container that `at`
         // points into, or failing that the object it names (text, for
         // one, isn't a container of the things made in it), or the object
@@ -143,12 +145,12 @@ static BOOL IWSIsLayoutKey(NSString *key)
             [location setInsertionClassDescription:[self createClassDescription]];
             [location evaluate];
             container = [location insertionContainer];
-            if (!container) {
-                // Not a container of such things: no error yet, that is for the creator to say.
-                [self setScriptErrorNumber:noErr];
-                [self setScriptErrorString:nil];
-                container = [[location objectSpecifier] objectsByEvaluatingSpecifier];
-            }
+            // Not a container of such things, or a place that Cocoa can't
+            // make out (after a range of text): no error yet, that is for
+            // the creator to say.
+            [self setScriptErrorNumber:noErr];
+            [self setScriptErrorString:nil];
+            if (!container) container = [[location objectSpecifier] objectsByEvaluatingSpecifier];
         } else if ([location isKindOfClass:[NSScriptObjectSpecifier class]]) {
             container = [location objectsByEvaluatingSpecifier];
         } else {
@@ -158,8 +160,12 @@ static BOOL IWSIsLayoutKey(NSString *key)
     }
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject(container), ^{
-        if (creator) result = creator(self, container);
-        // A creator that neither makes the object nor says why leaves it to iWork.
+        // A creator that neither makes the object nor says why leaves it
+        // to the next, and the last to iWork.
+        for (id (^creator)(NSCreateCommand *, id) in creators) {
+            result = creator(self, container);
+            if (result || [self scriptErrorNumber] != noErr) break;
+        }
         if (!result && [self scriptErrorNumber] == noErr) result = ZKOrig(id);
     });
     return result;

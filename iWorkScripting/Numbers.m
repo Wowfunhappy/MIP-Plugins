@@ -493,40 +493,6 @@ static BOOL IWSCollectSelection(id value, NSMutableArray *ranges, NSMutableArray
 
 @end
 
-// A range of text whose ends are given in full, as the selection is. Cocoa
-// evaluates each end to an object and looks for it among the characters of
-// the text, where it isn't found: the objects for characters are made anew
-// each time. The ends are indexes into this text, and that is the answer.
-// (nil leaves the evaluation to Cocoa.)
-@interface IWSNumbersText : NSObject
-@end
-
-@implementation IWSNumbersText
-
-- (NSArray *)indicesOfObjectsByEvaluatingObjectSpecifier:(NSScriptObjectSpecifier *)specifier
-{
-    if (![specifier isKindOfClass:[NSRangeSpecifier class]]) return nil;
-    NSIndexSpecifier *start = (NSIndexSpecifier *)[(NSRangeSpecifier *)specifier startSpecifier], *end = (NSIndexSpecifier *)[(NSRangeSpecifier *)specifier endSpecifier];
-    for (NSIndexSpecifier *each in @[start ?: [NSNull null], end ?: [NSNull null]]) {
-        if (![each isMemberOfClass:[NSIndexSpecifier class]] || [each containerIsRangeContainerObject] || ![[each key] isEqualToString:[specifier key]]) return nil;
-        id text = [[each containerSpecifier] objectsByEvaluatingSpecifier];
-        if (![text isKindOfClass:NSClassFromString(@"TMAScriptTextStorage")] || [text storage] != [self storage] || !NSEqualRanges([text storageRange], [self storageRange])) return nil;
-    }
-    NSInteger count = [[self valueForKey:[specifier key]] count];
-    NSInteger first = [start index] < 0 ? [start index] + count : [start index], last = [end index] < 0 ? [end index] + count : [end index];
-    if (first < 0 || last >= count || first > last) return nil;
-    NSMutableArray *indices = [NSMutableArray array];
-    for (NSInteger index = first; index <= last; index++) [indices addObject:@(index)];
-    return indices;
-}
-
-+ (void)load
-{
-    if (IWSIsNumbers()) IWSAddMethods("IWSNumbersText", "TMAScriptTextStorage");
-}
-
-@end
-
 #pragma mark - Filters
 
 // A table's filter is a set of rules, each a test of the values of one

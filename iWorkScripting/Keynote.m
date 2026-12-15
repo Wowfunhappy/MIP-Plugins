@@ -917,39 +917,6 @@ static BOOL IWSDeleteSlideComments(NSDeleteCommand *command)
     return YES;
 }
 
-// The comments of text have a way of being made already (Annotations.m), by
-// the class of what is made; a comment made at a slide is taken out before
-// it gets there.
-@interface IWSKeynoteCreateCommand : NSObject
-@end
-
-@implementation IWSKeynoteCreateCommand
-
-- (id)performDefaultImplementation
-{
-    NSCreateCommand *command = (NSCreateCommand *)self;
-    if ([[command createClassDescription] appleEventCode] != 'comt') return ZKOrig(id);
-    id location = [[command arguments] objectForKey:@"Location"], container = nil;
-    if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
-        [location setInsertionClassDescription:[command createClassDescription]];
-        [location evaluate];
-        container = [location insertionContainer] ?: [[location objectSpecifier] objectsByEvaluatingSpecifier];
-    } else if ([location isKindOfClass:[NSScriptObjectSpecifier class]]) {
-        container = [location objectsByEvaluatingSpecifier];
-    } else {
-        container = IWSCommandSubject(command);
-    }
-    if ([container isKindOfClass:[NSArray class]]) container = [container firstObject];
-    if (!IWSIsSlideProxy(container) && !IWSIsMasterProxy(container)) return ZKOrig(id);
-    __block id result = nil;
-    IWSPerformGrouped(IWSDocumentRoot(IWSSlide(container)), ^{
-        result = IWSMakeSlideComment(command, container);
-    });
-    return result;
-}
-
-@end
-
 #pragma mark - Links
 
 // Keynote's links to slides are URLs without a scheme: "?slide=next",
@@ -1364,15 +1331,7 @@ static id IWSSelection(id root)
 {
     id selection = IWSSelection([self documentRoot]);
     if ([selection isKindOfClass:[NSArray class]]) return IWSDescriptorForObjects(selection);
-    NSScriptObjectSpecifier *specifier = [selection objectSpecifier];
-    if ([specifier isKindOfClass:[NSRangeSpecifier class]]) {
-        // A range that comes back from an application is of use to
-        // AppleScript only if each end says in full what it is a character
-        // of: "characters (character 3 of …) thru (character 9 of …) of …".
-        [[(NSRangeSpecifier *)specifier startSpecifier] setContainerSpecifier:[specifier containerSpecifier]];
-        [[(NSRangeSpecifier *)specifier endSpecifier] setContainerSpecifier:[specifier containerSpecifier]];
-    }
-    return [specifier descriptor] ?: [NSAppleEventDescriptor listDescriptor];
+    return [[selection objectSpecifier] descriptor] ?: [NSAppleEventDescriptor listDescriptor];
 }
 
 - (void)setScriptSelection:(id)value
@@ -1426,41 +1385,6 @@ static id IWSSelection(id root)
     } else {
         IWSFail(errAECoercionFail, @"The selection can be slides of the document, items of one slide, text, or cells of a table.");
     }
-}
-
-@end
-
-// A range of characters as the selection is answered with (above) comes back
-// from a script as AppleScript keeps it, each end with its container in
-// full, and Cocoa evaluates only ranges whose ends have none. The ends of a
-// range that are elements of the range's own container are made so.
-@interface IWSKeynoteRangeSpecifier : NSObject
-@end
-
-@implementation IWSKeynoteRangeSpecifier
-
-static void IWSMakeRangeEndRelative(NSRangeSpecifier *range, NSScriptObjectSpecifier *end)
-{
-    NSScriptObjectSpecifier *container = [end containerSpecifier];
-    if (!container || ![[[container descriptor] data] isEqualToData:[[[range containerSpecifier] descriptor] data]]) return;
-    [end setContainerSpecifier:nil];
-    [end setContainerIsRangeContainerObject:YES];
-}
-
-- (id)objectsByEvaluatingWithContainers:(id)containers
-{
-    NSRangeSpecifier *range = (NSRangeSpecifier *)self;
-    IWSMakeRangeEndRelative(range, [range startSpecifier]);
-    IWSMakeRangeEndRelative(range, [range endSpecifier]);
-    return ZKOrig(id, containers);
-}
-
-- (NSInteger *)indicesOfObjectsByEvaluatingWithContainer:(id)container count:(NSInteger *)count
-{
-    NSRangeSpecifier *range = (NSRangeSpecifier *)self;
-    IWSMakeRangeEndRelative(range, [range startSpecifier]);
-    IWSMakeRangeEndRelative(range, [range endSpecifier]);
-    return ZKOrig(NSInteger *, container, count);
 }
 
 @end
@@ -1567,11 +1491,13 @@ static void IWSMakeRangeEndRelative(NSRangeSpecifier *range, NSScriptObjectSpeci
     IWSCopyMethods("IWSKeynoteItemLink", "TMAScriptInfoProxy");
     IWSAddMethods("IWSKeynoteItemContainer", "TMAScriptDrawableContainerInfoProxy");
     IWSAddMethods("IWSKeynoteDocument", "KNMacDocument");
-    IWSAddMethods("IWSKeynoteRangeSpecifier", "NSRangeSpecifier");
     IWSAddMethods("IWSKeynoteMoveCommand", "NSMoveCommand");
     IWSAddMethods("IWSKeynoteCloneCommand", "KNMacCloneCommand");
-    IWSAddMethods("IWSKeynoteCreateCommand", "TMAScriptCreateCommand");
     IWSRegisterCreator('KnBd', ^id(NSCreateCommand *command, id container) { return IWSMakeBuild(command, container); });
+    // Comments are made in text too (Annotations.m).
+    IWSRegisterCreator('comt', ^id(NSCreateCommand *command, id container) {
+        return IWSIsSlideProxy(container) || IWSIsMasterProxy(container) ? IWSMakeSlideComment(command, container) : nil;
+    });
     IWSAddMethods("IWSKeynoteMasterItem", "TMAScriptInfoProxy");
     IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteBuilds(command) || IWSDeleteSlideComments(command) || IWSDeleteMasterItems(command); });
     // After Text.m has put its "link" on text, whichever of the two files
