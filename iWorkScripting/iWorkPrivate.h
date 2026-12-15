@@ -39,10 +39,125 @@ enum {
     TSDGeometry = 512, TSDGeometryPosition, TSDFill = 516, TSDStroke,
     TSDOpacity, TSDReflection, TSDShadow, TSDExternalTextWrap, TSDHeadLineEnd,
     TSDTailLineEnd, TSDHyperlinkURL, TSDAspectRatioLocked, TSDPathSource,
+    // Tables (TSTTableStyle)
+    TSTBandedRows = 769, TSTBandedCellFill, TSTTableStrokePresetList = 787,
+    // Cells (TSTCellStyle)
+    TSTCellTextWrap = 896, TSTCellFill = 898, TSTCellTopStroke, TSTCellBottomStroke,
+    TSTCellLeftStroke, TSTCellRightStroke, TSTCellVerticalAlignment, TSTCellPadding,
 };
 
 // The kind of TSWPStorage attribute that holds smart fields (links among them).
 enum { TSWPSmartFieldAttribute = 6 };
+
+// Tables address cells with these.
+typedef struct {
+    unsigned short row;
+    unsigned char column;
+    unsigned char reserved;
+} IWSCellID;
+
+typedef struct {
+    IWSCellID origin;
+    struct {
+        unsigned short columns;
+        unsigned short rows;
+    } size;
+} IWSCellRange;
+
+// TSUFormatType, and the format of a cell (TSUFormatStruct).
+enum {
+    IWSFormatTypeAutomatic = 255, IWSFormatTypeNumber, IWSFormatTypeCurrency, IWSFormatTypePercent,
+    IWSFormatTypeScientific, IWSFormatTypeText, IWSFormatTypeDateTime, IWSFormatTypeFraction,
+    IWSFormatTypeCheckbox, IWSFormatTypeStepper, IWSFormatTypeSlider, IWSFormatTypePopUpMenu,
+    IWSFormatTypeRating, IWSFormatTypeDuration, IWSFormatTypeBase, IWSFormatTypeCustomNumber,
+    IWSFormatTypeCustomText, IWSFormatTypeCustomDateTime,
+};
+
+typedef struct {
+    int type;
+    union {
+        struct {
+            unsigned int currencyCodeIndex:16;
+            unsigned int decimalPlaces:8;
+            unsigned int negativeStyle:3;
+            unsigned int showThousandsSeparator:1;
+            unsigned int useAccountingStyle:1;
+        } number;
+        struct {
+            unsigned int accuracy:8;
+        } fraction;
+        struct {
+            unsigned int suppressDateFormat:1;
+            unsigned int suppressTimeFormat:1;
+            __unsafe_unretained NSString *dateTimeFormat;
+        } date;
+        struct {
+            unsigned int useAutomaticUnits:1;
+            int smallestUnit;
+            int largestUnit;
+            int style;
+        } duration;
+        struct {
+            unsigned int formatID;
+            void *data;
+        } custom;
+        struct {
+            double minimum;
+            double maximum;
+            double increment;
+            int displayFormatType;
+            unsigned int orientation:2;
+            unsigned int position:2;
+        } control;
+        struct {
+            int initialValue;
+            unsigned int formatID;
+            __unsafe_unretained id data;
+        } multipleChoiceList;
+    };
+} IWSCellFormat;
+
+// TSTCell keeps everything in one struct, mPrivate, that iWork reads with
+// inline functions. This is the beginning of that struct.
+enum {
+    IWSCellValueEmpty = 0, IWSCellValueNumber = 2, IWSCellValueString = 3,
+    IWSCellValueDate = 5, IWSCellValueBoolean, IWSCellValueDuration,
+    IWSCellValueFormulaError, IWSCellValueRichText,
+};
+
+typedef struct {
+    unsigned int unused:8;
+    unsigned int valueType:8;
+    unsigned int flags:16;
+    union {
+        double number;
+        struct {
+            unsigned int ID;
+            __unsafe_unretained NSString *string;
+        } string;
+        __unsafe_unretained NSDate *date;
+    } value;
+    unsigned int cellStyleID;
+    __unsafe_unretained id cellStyle;
+    unsigned int textStyleID;
+    __unsafe_unretained id textStyle;
+    unsigned int conditionalStyleSetID;
+    __unsafe_unretained id conditionalStyleSet;
+    unsigned char conditionalAppliedRule;
+    unsigned int formulaID;
+    void *formula;
+    unsigned int formulaErrorID;
+    __unsafe_unretained id formulaError;
+    unsigned int richTextPayloadID;
+    __unsafe_unretained id richTextPayload;
+    unsigned int commentStorageID;
+    __unsafe_unretained id commentStorage;
+    unsigned int importWarningSetID;
+    __unsafe_unretained id importWarningSet;
+    unsigned int explicitFormatFlags:16;
+    unsigned int currentFormatID;
+    IWSCellFormat currentFormat;
+} IWSCellFields;
 
 @interface NSObject (TSKit)
 // TSPObject
@@ -58,11 +173,18 @@ enum { TSWPSmartFieldAttribute = 6 };
 - (id)theme;
 // TSKFindReplaceController
 - (void)invalidateSearchResults;
+- (id)annotationAuthorStorage;
+// TSKAnnotationAuthorStorage, TSKAnnotationAuthor, TSKAddAnnotationAuthorCommand
+- (id)authorWithName:(NSString *)name;
+- (id)nextAuthorColor;
++ (NSString *)defaultAuthorName;
+- (id)initWithContext:(id)context name:(NSString *)name color:(id)color;
+- (id)initWithDocumentRoot:(id)documentRoot annotationAuthor:(id)author;
 // TSKCommandController
 - (void)enqueueCommand:(id)command;
 - (void)openGroup;
-- (void)closeGroup;
 - (void)enableProgressiveEnqueuingInCurrentGroup;
+- (void)closeGroup;
 // NSDocument subclasses (TPMacDocument, KNMacDocument, TNMacDocument)
 - (id)documentRoot;
 @end
@@ -294,7 +416,144 @@ enum { TSWPSmartFieldAttribute = 6 };
 - (id)initWithSheet:(id)sheet drawableInfos:(NSArray *)infos indexes:(NSIndexSet *)indexes coalesceable:(BOOL)coalesceable;
 @end
 
+@interface NSObject (TSTables)
+// TSTTableInfo
+- (id)tableModel;
+- (id)masterLayout;
+- (void)updateCell:(id)cell atCellID:(IWSCellID)cellID fromAttributedString:(NSAttributedString *)string andTextTableBlock:(id)block pasteSource:(int)source pasteAsPlainTextRules:(BOOL)plain;
+// TSTTableModel
+- (id)tableStyle;
+- (id)dataStore;
+- (int)hidingStateForRow:(unsigned short)row;
+- (int)hidingStateForColumn:(unsigned char)column;
+- (BOOL)tableNameEnabled;
+- (BOOL)hasAlternatingRows;
+// TSTMergeRegionMap, TSTMergeRegionMapIterator
+- (IWSCellRange)mergedRangeForCellID:(IWSCellID)cellID;
+- (id)iterator;
+- (BOOL)hasNextMergeRegion;
+- (IWSCellRange)nextMergeRegion;
+// TSTMasterLayout
+- (void)validate;
+- (void)strokesForCellID:(IWSCellID)cellID top:(id *)top left:(id *)left bottom:(id *)bottom right:(id *)right;
+// TSTTableStyle
+- (unsigned int)maskForStrokePreset:(NSUInteger)preset;
+// TSTTableSelection
+- (id)initWithTableModel:(id)model andCellRange:(IWSCellRange)range;
+// TSTFormula
++ (id)formulaForCell:(id)cell atCellID:(IWSCellID)cellID inTable:(id)tableInfo;
+- (NSString *)formulaDetokenizedText;
+// TSTRichTextPayload
+- (id)storage;
+// TSTPopUpMenuModel
+- (NSArray *)choices;
+- (NSString *)displayStringAtIndex:(NSUInteger)index;
+- (int)valueTypeOfItemAtIndex:(NSUInteger)index;
+- (double)numberAtIndex:(NSUInteger)index;
+- (BOOL)booleanAtIndex:(NSUInteger)index;
+- (NSDate *)dateAtIndex:(NSUInteger)index;
+// The commands
+- (id)initWithTableInfo:(id)tableInfo newCell:(id)cell cellID:(IWSCellID)cellID;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection desiredAutomaticState:(BOOL)automatic;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection desiredFormatType:(int)type desiredFormatIsGenericNumber:(BOOL)generic forceExplicit:(BOOL)explicit;
+- (BOOL)moreThanMaxUniqueChoices;
+- (id)initWithTableInfo:(id)tableInfo rowOrColumn:(int)direction atIndex:(unsigned short)index count:(unsigned short)count toSize:(double)size;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection properties:(id)map context:(id)context;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection presetIndex:(NSUInteger)preset context:(id)context stroke:(id)stroke;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection cellFormat:(IWSCellFormat)format;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection numberOfDecimalPlaces:(unsigned char)places intendedFormatType:(int)type;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection showThousandsSeparator:(BOOL)flag intendedFormatType:(int)type;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection negativeNumberStyle:(int)style intendedFormatType:(int)type;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection currencyCode:(NSString *)code;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection useAccountingStyle:(BOOL)flag;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection dateFormatString:(NSString *)date timeFormatString:(NSString *)time;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection minimum:(double)minimum formatType:(int)type;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection maximum:(double)maximum formatType:(int)type;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection increment:(double)increment formatType:(int)type;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection fractionAccuracy:(int)accuracy;
+- (id)initWithTableInfo:(id)tableInfo columnOrRow:(int)direction hideOrShow:(int)action forAction:(int)reason hidingIndex:(unsigned short)index count:(unsigned short)count;
+- (id)initWithTableInfo:(id)tableInfo cellID:(IWSCellID)cellID commentStorage:(id)storage;
+- (id)initWithTableInfo:(id)tableInfo tableNameEnabled:(BOOL)flag;
+- (id)initWithTableInfo:(id)tableInfo properties:(id)map;
+// TSUNumberFormat, TSUNumberFormatter, TSUFormatObject
++ (id)numberFormatFromFormatStruct:(IWSCellFormat)format;
+- (id)initWithTSUFormatFormatStruct:(IWSCellFormat)format;
+- (NSString *)currencyCode;
++ (NSString *)currencySymbolForCurrencyCode:(NSString *)code;
++ (NSArray *)availableCurrencyCodes;
+- (NSString *)formatName;
+- (NSString *)dateFormat;
+- (NSString *)timeFormat;
+// TSDStroke, TSDStrokePattern
++ (id)strokeWithColor:(id)color width:(CGFloat)width cap:(int)cap join:(int)join pattern:(id)pattern;
++ (id)emptyStroke;
++ (id)solidPattern;
++ (id)shortDashPattern;
++ (id)mediumDashPattern;
++ (id)longDashPattern;
++ (id)roundDashPattern;
+- (BOOL)isNullStroke;
+- (BOOL)isRoundDash;
+- (BOOL)isDash;
+// TSDCommentStorage
+- (id)initWithContext:(id)context text:(NSString *)text creationDate:(NSDate *)date author:(id)author;
+- (id)author;
+@end
+
+@interface NSObject (TNumbers)
+// TNDocumentRoot
+- (NSArray *)sheets;
+- (BOOL)validNameForNewSheet:(NSString *)name;
+// TNSheet
+- (double)contentScale;
+- (BOOL)inPortraitPageOrientation;
+- (BOOL)isAutofitOn;
+// TNMacDocument, TNSheetScriptInfoProxy
+- (NSArray *)scriptAllSheets;
+- (id)sheet;
+- (id)p_scriptingDocumentWindowController;
+- (void)setScriptActiveSheet:(id)sheetProxy;
+// TNDocumentRoot's pasteboard controller, TSPPasteboard
+- (id)pasteboardController;
++ (id)pasteboardWithUniqueName;
+- (void)copySheet:(id)sheet toPasteboard:(id)pasteboard;
+- (BOOL)hasSheetOnPasteboard:(id)pasteboard;
+- (id)sheetFromPasteboard:(id)pasteboard;
+- (id)makeStyleMapper;
+// TNMacDocumentWindowController, TNUIState
+- (id)uiState;
+- (id)uiStateForSheet:(id)sheet;
+// The commands
+- (id)initWithDocumentRoot:(id)documentRoot sheet:(id)sheet sourceIndex:(NSUInteger)source destIndex:(NSUInteger)destination context:(id)context;
+- (id)initWithDocumentRoot:(id)documentRoot sheet:(id)sheet sheetUIState:(id)state styleMapper:(id)mapper atIndex:(NSUInteger)index;
+- (id)initWithSheet:(id)sheet newContentScale:(double)scale coalescable:(BOOL)coalescable context:(id)context;
+- (id)initWithSheet:(id)sheet portraitOrientationBool:(BOOL)portrait context:(id)context;
+- (id)initWithSheet:(id)sheet context:(id)context;
+@end
+
+@interface NSObject (TMAScriptingTables)
+// TMAScriptTableInfoProxy
+- (id)tableInfo;
+// TMAScriptCellRangeWrapper
++ (id)rangeWrapperWithTableInfoProxy:(id)proxy cellRange:(IWSCellRange)range;
+- (id)tableInfoProxy;
+- (IWSCellRange)cellRange;
+- (id)p_textStyle;
+- (int)p_formatTypeForScriptFormatValue:(id)value;
+// TMAScriptCellWrapper
+- (id)initWithTableInfoProxy:(id)proxy cellID:(IWSCellID)cellID;
+- (int)p_getCell:(id *)cell;
+- (id)scriptValue;
+- (void)setScriptValue:(id)value;
+- (id)scriptFormattedValue;
+- (id)scriptFormula;
+@end
+
 @interface NSObject (TMAScripting)
+// TMAScriptCreateCommand
+- (id)p_subjectsSpecifier;
+- (id)scriptHandleCreateCommand:(NSScriptCommand *)command;
 // TMAScriptTextStorage
 - (id)initWithStorage:(id)storage container:(id)container key:(NSString *)key rangeProvider:(NSRange (^)(void))rangeProvider;
 - (id)storage;
@@ -357,4 +616,20 @@ enum { TSWPSmartFieldAttribute = 6 };
 - (NSValue *)iwsRangeValue;
 - (id)iwsValueForProperty:(int)property;
 - (void)iwsSetValue:(id)value forProperty:(int)property;
+@end
+
+@protocol TSDStroke
+- (id)color;
+- (CGFloat)width;
+- (int)cap;
+- (int)join;
+- (id)pattern;
+@end
+
+@protocol TSDCommentStorage
+- (NSString *)text;
+@end
+
+@protocol TNSheet
+- (void)setName:(NSString *)name;
 @end

@@ -2,7 +2,7 @@
 <!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
 <dictionary title="iWork Scripting Terminology">
     <suite name="iWork Item Additions" code="IWdr" description="The look and arrangement of shapes, text items, images, lines and other iWork items. The iWork items of a slide, sheet, page or group are in stacking order, the rearmost first, and the standard move command changes that order: move an item to the end of its slide to bring it to the front, to the beginning to send it to the back, or to before or after another item. To group items, make new group at their slide with data a list of the items; to ungroup, move every iWork item of the group to the slide. The standard duplicate command copies items.">
-        <enumeration name="item stroke type" code="tSTp" description="The kinds of stroke of an iWork item.">
+        <enumeration name="stroke kind" code="tSTp" description="The kinds of line around an item or between cells. Cells have the plain and dashed ones only.">
             <enumerator name="no stroke" code="noST" description="No stroke."/>
             <enumerator name="solid" code="sold" description="A solid line."/>
             <enumerator name="short dash" code="dshs" description="A line of short dashes."/>
@@ -16,7 +16,7 @@
             <enumerator name="pen" code="IWsP" description="A line drawn as with a pen."/>
             <enumerator name="picture frame" code="IWsI" description="A picture frame. It can be read but not set."/>
         </enumeration>
-        <enumeration name="item shape type" code="tDST" description="The kinds of shape.">
+        <enumeration name="shape kind" code="tDST" description="The kinds of shape.">
             <enumerator name="plain rectangle" code="rect" description="A rectangle with square corners. (AppleScript keeps the word rectangle for a type of its own.)"/>
             <enumerator name="rounded rectangle" code="rrct" description="A rectangle with rounded corners."/>
             <enumerator name="oval" code="oval" description="An oval."/>
@@ -31,7 +31,7 @@
             <enumerator name="star" code="star" description="A star."/>
             <enumerator name="custom" code="IWcu" description="A shape drawn with the pen tool, edited point by point, or of a kind that iWork has no name for. It can be read but not set."/>
         </enumeration>
-        <enumeration name="line endpoint type" code="tLEp" description="The kinds of end of a line.">
+        <enumeration name="endpoint kind" code="tLEp" description="The kinds of end of a line.">
             <enumerator name="no endpoint" code="noLE" description="A plain end."/>
             <enumerator name="simple arrow" code="arsm" description="An arrowhead of two strokes."/>
             <enumerator name="filled arrow" code="arfl" description="A filled arrowhead."/>
@@ -88,7 +88,7 @@
             <property name="flipped horizontally" code="IWfh" type="boolean" description="Is the item mirrored left to right? (To flip an item top to bottom, as Flip Vertically does, flip it horizontally and add 180 to its rotation.)">
                 <cocoa key="scriptFlippedHorizontally"/>
             </property>
-            <property name="shape type" code="pSpT" type="item shape type" description="The kind of shape. Setting it reshapes the shape within its bounds.">
+            <property name="shape type" code="pSpT" type="shape kind" description="The kind of shape. Setting it reshapes the shape within its bounds.">
                 <cocoa key="scriptShapeType"/>
             </property>
             <property name="corner radius" code="IWcr" description="The radius of the corners of a rounded rectangle or a callout, in points; missing value for other shapes.">
@@ -101,7 +101,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptPointCount"/>
             </property>
-            <property name="stroke type" code="pSST" type="item stroke type" description="The kind of line drawn around the item.">
+            <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>
             </property>
             <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one.">
@@ -164,7 +164,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptGradientAngle"/>
             </property>
-            <property name="stroke type" code="pSST" type="item stroke type" description="The kind of line drawn around the item.">
+            <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>
             </property>
             <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one.">
@@ -207,7 +207,7 @@
             </property>
         </class-extension>
         <class-extension extends="line">
-            <property name="stroke type" code="pSST" type="item stroke type" description="The kind of line drawn around the item.">
+            <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>
             </property>
             <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one.">
@@ -218,10 +218,10 @@
             <property name="stroke width" code="pSKW" type="real" description="The width of the item's stroke, in points; 0 if it has no stroke. Setting it gives an item without a stroke a solid one, and setting it to 0 removes the stroke.">
                 <cocoa key="scriptStrokeWidth"/>
             </property>
-            <property name="head endpoint type" code="pLHT" type="line endpoint type" description="The shape of the line's end at its end point.">
+            <property name="head endpoint type" code="pLHT" type="endpoint kind" description="The shape of the line's end at its end point.">
                 <cocoa key="scriptHeadEndpointType"/>
             </property>
-            <property name="tail endpoint type" code="pLTT" type="line endpoint type" description="The shape of the line's end at its start point.">
+            <property name="tail endpoint type" code="pLTT" type="endpoint kind" description="The shape of the line's end at its start point.">
                 <cocoa key="scriptTailEndpointType"/>
             </property>
             <property name="shadow" code="pSdw" type="boolean" description="Does the item have a shadow?">
@@ -244,7 +244,7 @@
             </property>
         </class-extension>
         <class-extension extends="image">
-            <property name="stroke type" code="pSST" type="item stroke type" description="The kind of line drawn around the item.">
+            <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>
             </property>
             <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one.">
@@ -282,7 +282,7 @@
             </property>
         </class-extension>
         <class-extension extends="movie">
-            <property name="stroke type" code="pSST" type="item stroke type" description="The kind of line drawn around the item.">
+            <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>
             </property>
             <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one.">

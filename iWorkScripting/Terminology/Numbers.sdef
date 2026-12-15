@@ -5,4 +5,24 @@
 ]>
 <dictionary title="Numbers Scripting Terminology" xmlns:xi="http://www.w3.org/2003/XInclude">
     <xi:include href="Common.sdef" xpointer="xpointer(/dictionary/suite)"/>
+    <suite name="Numbers Additions" code="NmAd" description="More about Numbers documents.">
+        <enumeration name="page orientation kind" code="NsOk">
+            <enumerator name="portrait orientation" code="NsPo" description="Pages are taller than wide."/>
+            <enumerator name="landscape orientation" code="NsLa" description="Pages are wider than tall."/>
+        </enumeration>
+
+        <class-extension extends="sheet" description="A sheet can be duplicated, and moved to another place among the sheets of its document.">
+            <property name="content scale" code="NsCS" description="The size at which the sheet's content is printed, as a percentage, or missing value while auto fit chooses it. Setting it turns auto fit off.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptContentScale"/>
+            </property>
+            <property name="auto fit" code="NsAF" type="boolean" description="Is the content scaled to fit the width of the page when printed?">
+                <cocoa key="scriptAutoFit"/>
+            </property>
+            <property name="page orientation" code="NsOr" type="page orientation kind" description="The orientation of the pages the sheet is printed on.">
+                <cocoa key="scriptPageOrientation"/>
+            </property>
+        </class-extension>
+    </suite>
 </dictionary>

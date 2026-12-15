@@ -106,6 +106,11 @@ static NSArray *IWSItemsOfStandardCommand(id command)
     id containers = [command evaluatedReceivers];
     NSScriptObjectSpecifier *key = [command keySpecifier];
     if (containers && key) IWSCollectItems([key objectsByEvaluatingWithContainers:containers], items);
+    // Slides, sheets and pages are of the same family of classes as items,
+    // and have moving and duplicating of their own.
+    for (id item in items) {
+        if ([item isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")] && ![item isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")]) return @[];
+    }
     return items;
 }
 

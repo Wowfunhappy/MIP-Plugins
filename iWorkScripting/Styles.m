@@ -488,10 +488,11 @@ static NSUInteger IWSTextIndex(id text)
     for (NSString *class in @[@"TPMacDocument", @"KNMacDocument", @"TNMacDocument"]) {
         IWSCopyMethods("IWSDocumentStyles", [class UTF8String]);
     }
-    // tell document 1 to make new paragraph style with properties {…}
+    // make new paragraph style at end of paragraph styles of document 1, or
+    // tell document 1 to make new paragraph style, with properties {…}
     for (Class class in @[[IWSParagraphStyle class], [IWSCharacterStyle class], [IWSListStyle class]]) {
         IWSRegisterCreator([class classCode], ^id(NSCreateCommand *command, id container) {
-            if (![container isKindOfClass:[NSDocument class]] || [[command arguments] objectForKey:@"Location"]) return nil;
+            if (![container isKindOfClass:[NSDocument class]]) return nil;
             IWSStyle *style = [[class alloc] init];
             IWSApplyProperties(command, style);
             if ([command scriptErrorNumber] == noErr) IWSAddStyle(container, style);

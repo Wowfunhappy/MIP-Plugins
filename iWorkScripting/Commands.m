@@ -138,6 +138,21 @@ id IWSCommandSubject(NSScriptCommand *command)
     return result;
 }
 
+// iWork's make hands the work to the object of the tell block it is in
+// ("tell slide 1 to make new shape"), if that object makes things, and so
+// "make new row at end of rows of table 1" fails anywhere but in "tell table
+// 1". The object that "at" names is as good.
+- (id)p_subjectsSpecifier
+{
+    id subject = ZKOrig(id);
+    NSPositionalSpecifier *location = [[self evaluatedArguments] objectForKey:@"Location"];
+    if (![location isKindOfClass:[NSPositionalSpecifier class]]) return subject;
+    [location setInsertionClassDescription:[self createClassDescription]];
+    [location evaluate];
+    id container = [location insertionContainer];
+    return [container respondsToSelector:@selector(scriptHandleCreateCommand:)] ? container : subject;
+}
+
 + (void)load
 {
     IWSAddMethods("IWSFindReplaceController", "TSKFindReplaceController");

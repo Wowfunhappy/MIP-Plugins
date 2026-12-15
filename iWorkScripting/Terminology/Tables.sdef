@@ -1,0 +1,248 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd"
+[
+    <!ELEMENT class (cocoa?, access-group*, type?, (contents | documentation | element | property | responds-to | synonym | xref)*)>
+]>
+<dictionary title="iWork Scripting Terminology">
+    <suite name="Table Additions" code="iWtb" description="More about tables and their cells, in every iWork app.">
+
+        <enumeration name="negative number style" code="TbNs">
+            <enumerator name="minus sign" code="NSmi" description="-100"/>
+            <enumerator name="red text" code="NSrd" description="100, in red."/>
+            <enumerator name="parentheses" code="NSpa" description="(100)"/>
+            <enumerator name="red parentheses" code="NSrp" description="(100), in red."/>
+        </enumeration>
+        <enumeration name="fraction kind" code="TbFk">
+            <enumerator name="up to one digit" code="FAd1" description="7/8"/>
+            <enumerator name="up to two digits" code="FAd2" description="23/24"/>
+            <enumerator name="up to three digits" code="FAd3" description="445/553"/>
+            <enumerator name="halves" code="FAh2" description="1/2"/>
+            <enumerator name="quarters" code="FAh4" description="3/4"/>
+            <enumerator name="eighths" code="FAh8" description="7/8"/>
+            <enumerator name="sixteenths" code="FA16" description="15/16"/>
+            <enumerator name="tenths" code="FA10" description="9/10"/>
+            <enumerator name="hundredths" code="FA1C" description="99/100"/>
+        </enumeration>
+        <enumeration name="duration unit" code="TbDU">
+            <enumerator name="duration weeks" code="DUwk" description="Weeks."/>
+            <enumerator name="duration days" code="DUdy" description="Days."/>
+            <enumerator name="duration hours" code="DUhr" description="Hours."/>
+            <enumerator name="duration minutes" code="DUmn" description="Minutes."/>
+            <enumerator name="duration seconds" code="DUsc" description="Seconds."/>
+            <enumerator name="duration milliseconds" code="DUms" description="Milliseconds."/>
+        </enumeration>
+        <enumeration name="duration unit style" code="TbDs">
+            <enumerator name="no unit labels" code="DSno" description="1:30:00"/>
+            <enumerator name="short unit labels" code="DSsh" description="1h 30m"/>
+            <enumerator name="long unit labels" code="DSlg" description="1 hour 30 minutes"/>
+        </enumeration>
+
+        <record-type name="border" code="TbBd" description="A line at an edge of a cell.">
+            <property name="stroke color" code="pSKC" type="color" description="The color of the line.">
+                <cocoa key="strokeColor"/>
+            </property>
+            <property name="stroke width" code="pSKW" type="real" description="The width of the line, in points.">
+                <cocoa key="strokeWidth"/>
+            </property>
+            <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line.">
+                <cocoa key="strokeType"/>
+            </property>
+        </record-type>
+
+        <class-extension extends="table">
+            <property name="name visible" code="TbNV" type="boolean" description="Is the table's name shown above it?">
+                <cocoa key="scriptNameVisible"/>
+            </property>
+            <property name="alternating rows" code="TbAR" type="boolean" description="Does every other row of the body have the table style's alternating row color?">
+                <cocoa key="scriptAlternatingRows"/>
+            </property>
+            <property name="merged ranges" code="TbMs" access="r" description="The ranges of merged cells in the table.">
+                <type type="range" list="yes"/>
+                <cocoa key="scriptMergedRanges"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="range">
+            <property name="value" code="NMCv" description="The values of the cells: for a row or a column a list with a value for each cell, for another range a list of rows, each a list. To set it, give such a list (missing value empties a cell; cells beyond the end of the list are left alone) or one value for every cell. All the cells change in one step.">
+                <type type="any"/>
+                <cocoa key="scriptValue"/>
+            </property>
+            <property name="formatted value" code="NMfv" access="r" description="The values of the cells as the table shows them, in lists like those of value.">
+                <type type="any"/>
+                <cocoa key="scriptFormattedValue"/>
+            </property>
+            <property name="formula" code="NMCf" description="The formulas of the cells, each text that begins with “=” or missing value for a cell without a formula, in lists like those of value. When setting it, missing value leaves a cell as it is.">
+                <type type="any"/>
+                <cocoa key="scriptFormula"/>
+            </property>
+
+            <property name="bold" code="pBld" type="boolean" description="Is the text of the cells bold?">
+                <cocoa key="scriptBold"/>
+            </property>
+            <property name="italic" code="pItl" type="boolean" description="Is the text of the cells italic?">
+                <cocoa key="scriptItalic"/>
+            </property>
+            <property name="underline type" code="pUnd" type="underline kind" description="How the text of the cells is underlined.">
+                <cocoa key="scriptUnderlineType"/>
+            </property>
+            <property name="strikethrough type" code="pStk" type="strikethrough kind" description="How the text of the cells is struck through.">
+                <cocoa key="scriptStrikethroughType"/>
+            </property>
+
+            <property name="top border" code="TbBT" description="The line along the top of the range, or missing value for none. When setting it, what the record leaves out stays as it is.">
+                <type type="border"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTopBorder"/>
+            </property>
+            <property name="bottom border" code="TbBB" description="The line along the bottom of the range, or missing value for none.">
+                <type type="border"/>
+                <type type="missing value"/>
+                <cocoa key="scriptBottomBorder"/>
+            </property>
+            <property name="left border" code="TbBL" description="The line along the left side of the range, or missing value for none.">
+                <type type="border"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLeftBorder"/>
+            </property>
+            <property name="right border" code="TbBR" description="The line along the right side of the range, or missing value for none.">
+                <type type="border"/>
+                <type type="missing value"/>
+                <cocoa key="scriptRightBorder"/>
+            </property>
+            <property name="outside border" code="TbBO" description="The line around the range. It is missing value if there is none or if the four sides differ.">
+                <type type="border"/>
+                <type type="missing value"/>
+                <cocoa key="scriptOutsideBorder"/>
+            </property>
+            <property name="inner horizontal border" code="TbBH" description="The lines between the rows of the range, or missing value for none.">
+                <type type="border"/>
+                <type type="missing value"/>
+                <cocoa key="scriptInnerHorizontalBorder"/>
+            </property>
+            <property name="inner vertical border" code="TbBV" description="The lines between the columns of the range, or missing value for none.">
+                <type type="border"/>
+                <type type="missing value"/>
+                <cocoa key="scriptInnerVerticalBorder"/>
+            </property>
+
+            <property name="decimal places" code="TbDP" description="The number of decimal places that numbers, currencies and percentages are shown with, or missing value for as many as needed.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDecimalPlaces"/>
+            </property>
+            <property name="thousands separator" code="TbTS" type="boolean" description="Are numbers shown with a thousands separator?">
+                <cocoa key="scriptThousandsSeparator"/>
+            </property>
+            <property name="negative style" code="TbNS" description="How negative numbers are shown, or missing value if the cells don't have a number format.">
+                <type type="negative number style"/>
+                <type type="missing value"/>
+                <cocoa key="scriptNegativeStyle"/>
+            </property>
+            <property name="currency code" code="TbCC" description="The three-letter code of the currency of cells with the currency format, like “USD”, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCurrencyCode"/>
+            </property>
+            <property name="currency symbol" code="TbCS" access="r" description="The symbol of the currency of cells with the currency format, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCurrencySymbol"/>
+            </property>
+            <property name="accounting style" code="TbAS" type="boolean" description="Do cells with the currency format have the currency symbol at the edge of the cell?">
+                <cocoa key="scriptAccountingStyle"/>
+            </property>
+            <property name="fraction accuracy" code="TbFA" description="How exact the fractions in cells with the fraction format are, or missing value for other cells.">
+                <type type="fraction kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFractionAccuracy"/>
+            </property>
+            <property name="date format" code="TbDF" description="The pattern that dates are shown with, like “EEEE, MMMM d, y”, or missing value if the cells show no date.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDateFormat"/>
+            </property>
+            <property name="time format" code="TbTF" description="The pattern that times are shown with, like “h:mm a”, or missing value if the cells show no time.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTimeFormat"/>
+            </property>
+            <property name="automatic duration units" code="TbDA" type="boolean" description="Do cells with the duration format choose their units by the values in them?">
+                <cocoa key="scriptAutomaticDurationUnits"/>
+            </property>
+            <property name="largest duration unit" code="TbDL" description="The largest unit that durations are shown in, or missing value if the cells don't have the duration format.">
+                <type type="duration unit"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLargestDurationUnit"/>
+            </property>
+            <property name="smallest duration unit" code="TbDS" description="The smallest unit that durations are shown in, or missing value if the cells don't have the duration format.">
+                <type type="duration unit"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSmallestDurationUnit"/>
+            </property>
+            <property name="duration style" code="TbDY" description="How the units of durations are labeled, or missing value if the cells don't have the duration format.">
+                <type type="duration unit style"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDurationStyle"/>
+            </property>
+            <property name="minimum value" code="TbMn" description="The least value of a slider or stepper, or missing value for other cells.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMinimumValue"/>
+            </property>
+            <property name="maximum value" code="TbMx" description="The greatest value of a slider or stepper, or missing value for other cells.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMaximumValue"/>
+            </property>
+            <property name="increment" code="TbIn" description="The step of a slider or stepper, or missing value for other cells.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptIncrement"/>
+            </property>
+            <property name="pop up menu items" code="TbPI" access="r" description="The items of a pop-up menu cell (a list of text, numbers, dates or booleans), or missing value for other cells. The value of the cell is one of them.">
+                <type type="any"/>
+                <cocoa key="scriptPopUpMenuItems"/>
+            </property>
+            <property name="custom format name" code="TbCF" access="r" description="The name of the custom format of the cells, or missing value if they have none.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCustomFormatName"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="cell">
+            <property name="formula" code="NMCf" description="The formula of the cell, as text that begins with “=”, or missing value if the cell has none.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFormula"/>
+            </property>
+            <property name="formula error" code="TbFE" access="r" description="What is wrong, if the formula of the cell has an error (its value is then missing value); otherwise missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFormulaError"/>
+            </property>
+            <property name="merged range" code="TbMR" access="r" description="The range of merged cells that the cell belongs to, or missing value if it isn't merged.">
+                <type type="range"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMergedRange"/>
+            </property>
+            <property name="comment" code="comt" description="The text of the comment on the cell, or missing value if there is none.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptComment"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="row">
+            <property name="hidden" code="pHdn" type="boolean" description="Is the row hidden? (Also true for a row that a filter hides.)">
+                <cocoa key="scriptHidden"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="column">
+            <property name="hidden" code="pHdn" type="boolean" description="Is the column hidden?">
+                <cocoa key="scriptHidden"/>
+            </property>
+        </class-extension>
+    </suite>
+</dictionary>
