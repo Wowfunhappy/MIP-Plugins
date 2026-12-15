@@ -12,6 +12,7 @@
 //
 
 #import "iWorkScripting.h"
+#import "Text.h"
 
 static NSMutableArray *IWSHandlers(Class commandClass)
 {
@@ -97,10 +98,52 @@ id IWSCommandSubject(NSScriptCommand *command)
 
 @end
 
+// Text that belongs to a locked item (or to an item of a locked group).
+// iWork refuses changes to a locked item, as the app does, but not to its text.
+static BOOL IWSIsLockedText(id object)
+{
+    if (!IWSIsText(object)) return NO;
+    for (id info = [[object storage] parentInfo]; [info isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]; info = [info parentInfo]) {
+        if ([info isLocked]) return YES;
+    }
+    return NO;
+}
+
+static NSArray *IWSObjectList(id objects)
+{
+    if ([objects isKindOfClass:[NSArray class]]) return objects;
+    return objects ? @[objects] : @[];
+}
+
 @interface IWSSetCommand : NSSetCommand
 @end
 
 @implementation IWSSetCommand
+
+// A value that names an object that isn't there ("master slide "Nope" of
+// document 1") reached the setter as nothing, and the script was told that the
+// property couldn't be set to it. It is told that the object isn't there, as
+// it would be if it asked for it. (AppleScript turns errAENoSuchObject, in
+// answer to set, into a failure to set; the message stays.)
+- (BOOL)iws_valueIsMissing
+{
+    id value = [[self arguments] objectForKey:@"Value"];
+    if ([value isKindOfClass:[NSAppleEventDescriptor class]] && [value descriptorType] == typeObjectSpecifier) {
+        value = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:value];
+    }
+    // A property can be missing value; an element can't.
+    if (![value isKindOfClass:[NSScriptObjectSpecifier class]] || [value isKindOfClass:[NSPropertySpecifier class]] || [value objectsByEvaluatingSpecifier]) return NO;
+    [self setScriptErrorOffendingObjectDescriptor:[value descriptor]];
+    NSString *className = [[value keyClassDescription] className];
+    if ([value isKindOfClass:[NSIndexSpecifier class]]) {
+        [self setScriptErrorNumber:errAEIllegalIndex];
+    } else if ([value isKindOfClass:[NSNameSpecifier class]]) {
+        IWSFail(errAENoSuchObject, @"There is no %@ named “%@”.", className, [value name]);
+    } else {
+        IWSFail(errAENoSuchObject, @"There is no such %@.", className);
+    }
+    return YES;
+}
 
 // iWork sets the position, size, rotation and lock of an item by way of the
 // Arrange inspector, as if by hand, with undo groups of its own that close
@@ -115,6 +158,10 @@ static BOOL IWSIsLayoutKey(NSString *key)
 {
     id receivers = [self evaluatedReceivers];
     id first = [receivers isKindOfClass:[NSArray class]] ? [receivers firstObject] : receivers;
+    if ([self iws_valueIsMissing]) return nil;
+    for (id receiver in IWSObjectList(receivers)) {
+        if (IWSIsLockedText(receiver)) return IWSFail(errAEEventFailed, @"You can’t change the text of a locked iWork item.");
+    }
     if ([first isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] && IWSIsLayoutKey([[self keySpecifier] key])) {
         return IWSHandle([NSSetCommand class], self) ? nil : ZKOrig(id);
     }
@@ -132,8 +179,27 @@ static BOOL IWSIsLayoutKey(NSString *key)
 
 @implementation IWSDeleteCommand
 
+// iWork deletes an item as the Delete key does, which passes over a locked
+// item without a word. The script is told, as it is when it sets a property
+// of one, and nothing is deleted.
+- (BOOL)iws_refusesLockedObjects
+{
+    NSScriptObjectSpecifier *key = [self keySpecifier];
+    id containers = [self evaluatedReceivers];
+    if (!key || !containers) return NO;
+    for (id object in IWSObjectList([key objectsByEvaluatingWithContainers:containers])) {
+        if ([object isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] && ![object canExecuteCommand:self]) return YES;
+        if (IWSIsLockedText(object)) {
+            IWSFail(errAEEventFailed, @"You can’t change the text of a locked iWork item.");
+            return YES;
+        }
+    }
+    return NO;
+}
+
 - (id)performDefaultImplementation
 {
+    if ([self iws_refusesLockedObjects]) return nil;
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject([self evaluatedReceivers]), ^{
         if (!IWSHandle([NSDeleteCommand class], self)) result = ZKOrig(id);
@@ -174,6 +240,7 @@ static BOOL IWSIsLayoutKey(NSString *key)
             container = IWSCommandSubject(self);
         }
         if ([container isKindOfClass:[NSArray class]]) container = [container firstObject];
+        if (IWSIsLockedText(container)) return IWSFail(errAEEventFailed, @"You can’t change the text of a locked iWork item.");
     }
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject(container), ^{

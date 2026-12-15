@@ -46,6 +46,9 @@
         </enumeration>
 
         <class-extension extends="iWork item">
+            <element type="iWork item" description="The items of a group, for a group reached as an iWork item (iWork item 3 of slide 1). Any other item has none.">
+                <cocoa key="scriptAllItems"/>
+            </element>
             <property name="properties" code="pALL" type="record" access="r" description="All of the item's properties.">
                 <cocoa key="scriptingProperties"/>
             </property>

@@ -1,7 +1,8 @@
 -- Exercises the terminology of the Keynote Additions suite: references to
--- placeholders, slides (order, outline, backgrounds, current slide), master
--- slides, builds, comments on slides, links, movies and sound, and the
--- selection. Makes its own document and closes it without saving.
+-- placeholders, slides (order, outline, backgrounds, transitions, current
+-- slide), master slides, builds, comments on slides, links, movies and sound,
+-- export, the size of the slides and the variants of themes, and the
+-- selection. Makes its own documents and closes them without saving.
 -- Returns "OK", or raises an error that names the check that failed.
 
 property imagePath : missing value
@@ -49,8 +50,10 @@ on run
 			my testLinks(theDocument)
 			my testMedia(theDocument)
 			my testNotes(theDocument)
+			my testExport(theDocument)
 			my testSelection(theDocument)
 			my testGeometry(theDocument)
+			my testSize()
 			if frontmost and not wasFrontmost then error "Keynote test failed: Keynote came to the front"
 		on error message number errorNumber
 			close theDocument saving no
@@ -78,6 +81,24 @@ on testPlaceholders(theDocument)
 			my check("placeholder is the title", object text of default title item of theSlide, "The title")
 			my check("default title item", (get default title item of theSlide), default title item of theSlide)
 			my check("default body item resolves", width of default body item of theSlide, width of text item 2 of theSlide)
+			my check("a placeholder is a text item", {class of default title item of theSlide, class of default body item of theSlide}, {text item, text item})
+			try
+				delete default body item of theSlide
+				error "Keynote test failed: default body item deleted"
+			on error message number errorNumber
+				my checkFailed("default body item deleted", errorNumber)
+				if message does not contain "body showing" then error "Keynote test failed: deleting the default body item doesn't say what to do"
+			end try
+			my check("default body item kept", count of iWork items of theSlide, 2)
+			set hiddenBody to make new slide at end of slides of theDocument with properties {base slide:master slide "Title - Center" of theDocument}
+			try
+				set object text of default body item of hiddenBody to "Hidden text"
+				error "Keynote test failed: text put in a placeholder that isn't shown"
+			on error message number errorNumber
+				my checkFailed("text put in a placeholder that isn't shown", errorNumber)
+			end try
+			my check("hidden placeholder unchanged", {body showing of hiddenBody, object text of default body item of hiddenBody}, {false, ""})
+			delete hiddenBody
 			set theMaster to master slide "Title & Bullets" of theDocument
 			my check("master placeholders", (get every iWork item of theMaster), {text item 1 of theMaster, text item 2 of theMaster})
 			my check("master placeholder geometry", position of text item 1 of theMaster, position of text item 1 of theSlide)
@@ -138,6 +159,7 @@ on testSlides(theDocument)
 			-- skipped, slide number
 			set skipped of slide 2 of theDocument to true
 			my check("skipped", skipped of every slide of theDocument, {false, true, false, false})
+			my check("slide number is the index, skipped or not", slide number of every slide of theDocument, {1, 2, 3, 4})
 			set skipped of slide 2 of theDocument to false
 			my check("slide number not showing", slide number showing of slide 1 of theDocument, false)
 			set slide number showing of slide 1 of theDocument to true
@@ -149,6 +171,21 @@ on testSlides(theDocument)
 			set base slide of slide 3 of theDocument to master slide "Title - Center" of theDocument
 			my check("change master", name of base slide of slide 3 of theDocument, "Title - Center")
 			set base slide of slide 3 of theDocument to master slide "Blank" of theDocument
+			try
+				set base slide of slide 3 of theDocument to master slide "No Such Master" of theDocument
+				error "Keynote test failed: master slide that isn't there"
+			on error message number errorNumber
+				if errorNumber is not -10006 then my checkFailed("master slide that isn't there", errorNumber)
+				if message does not contain "There is no master slide named" then error "Keynote test failed: master slide that isn't there isn't named"
+			end try
+			my check("master unchanged", name of base slide of slide 3 of theDocument, "Blank")
+
+			-- transitions: a duration given with an effect is the duration
+			set transition properties of slide 2 of theDocument to {transition effect:dissolve, transition duration:1.0}
+			my check("transition", {transition effect, transition duration} of (get transition properties of slide 2 of theDocument), {dissolve, 1.0})
+			set transition properties of slide 2 of theDocument to {transition effect:magic move, transition duration:1.0, transition delay:0.0}
+			my check("transition duration equal to the slide's", {transition effect, transition duration} of (get transition properties of slide 2 of theDocument), {magic move, 1.0})
+			set transition properties of slide 2 of theDocument to {transition effect:no transition effect}
 
 			-- current slide
 			set current slide of theDocument to slide 3 of theDocument
@@ -322,6 +359,18 @@ on testBuilds(theDocument)
 				error "Keynote test failed: target on another slide accepted"
 			on error message number errorNumber
 				my checkFailed("target on another slide", errorNumber)
+			end try
+			try
+				make new build at theSlide with properties {target:shape1, effect:"Pop"}
+				error "Keynote test failed: second build in accepted"
+			on error message number errorNumber
+				my checkFailed("second build in", errorNumber)
+			end try
+			try
+				make new build at theSlide with properties {target:shape2, kind:build out, effect:"Dissolve", delivery:"By Row"}
+				error "Keynote test failed: a shape delivered by row"
+			on error message number errorNumber
+				my checkFailed("make a build delivered by row", errorNumber)
 			end try
 			my check("failed makes made nothing", count of builds of theSlide, 4)
 
@@ -571,6 +620,47 @@ on testNotes(theDocument)
 	end tell
 end testNotes
 
+-- Export takes the options of the Export panel: the presenter notes in a
+-- PDF, the skipped slides in a PDF and in slide images.
+on testExport(theDocument)
+	set exportFolder to POSIX path of (path to temporary items) & "Keynote Test Export/"
+	do shell script "rm -rf " & quoted form of exportFolder & "; mkdir -p " & quoted form of exportFolder
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			set presenter notes of slide 1 of theDocument to "Notes to export"
+			set skipped of slide 3 of theDocument to true
+			export theDocument to POSIX file (exportFolder & "notes.pdf") as PDF with properties {export style:SlideWithNotes}
+			export theDocument to POSIX file (exportFolder & "slides.pdf") as PDF with properties {export style:IndividualSlides}
+			export theDocument to POSIX file (exportFolder & "all.pdf") as PDF with properties {export style:SlideWithNotes, skipped slides:true}
+			try
+				export theDocument to POSIX file (exportFolder & "handouts.pdf") as PDF with properties {export style:Handouts}
+				error "Keynote test failed: handouts exported"
+			on error message number errorNumber
+				my checkFailed("handouts exported", errorNumber)
+			end try
+			export theDocument to POSIX file (exportFolder & "images") as slide images with properties {image format:PNG}
+			export theDocument to POSIX file (exportFolder & "all images") as slide images with properties {image format:PNG, skipped slides:true}
+			set skipped of slide 3 of theDocument to false
+			set presenter notes of slide 1 of theDocument to ""
+		end using terms from
+	end tell
+	my check("PDF with notes", my pdfText(exportFolder & "notes.pdf"), "3 True")
+	my check("PDF without notes", my pdfText(exportFolder & "slides.pdf"), "3 False")
+	my check("PDF with skipped slides", my pdfText(exportFolder & "all.pdf"), "4 True")
+	my check("slide images", do shell script "ls " & quoted form of (exportFolder & "images") & " | wc -l | tr -d ' '", "3")
+	my check("slide images with skipped slides", do shell script "ls " & quoted form of (exportFolder & "all images") & " | wc -l | tr -d ' '", "4")
+	do shell script "rm -rf " & quoted form of exportFolder
+end testExport
+
+-- The number of pages of a PDF, and whether it shows the notes.
+on pdfText(thePath)
+	return do shell script "/usr/bin/python -c 'import sys
+from Quartz import PDFDocument
+from Foundation import NSURL
+d = PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(sys.argv[1]))
+print d.pageCount(), u\"Notes to export\" in d.string()' " & quoted form of thePath
+end pdfText
+
 on testSelection(theDocument)
 	tell application "Keynote"
 		using terms from script "Keynote Scripting"
@@ -677,6 +767,7 @@ on testGeometry(theDocument)
 				make new text item with properties {object text:"Some text that grows", position:{300, 300}}
 				make new image with properties {file:POSIX file imagePath, position:{500, 100}, width:200}
 				make new chart with properties {position:{600, 300}}
+				make new line with properties {start point:{500, 600}, end point:{200, 650}}
 				make new group with data {shape 1, text item 1}
 			end tell
 			set current slide of theDocument to slide 1 of theDocument
@@ -686,9 +777,54 @@ on testGeometry(theDocument)
 			set shown to my geometryOf(theSlide)
 			my check("geometry on a slide that isn't current", away, shown)
 			set current slide of theDocument to slide 1 of theDocument
+			my check("line ends on a slide that isn't current", {start point, end point} of line 1 of theSlide, {{500, 600}, {200, 650}})
+
+			-- the frame of a photo is what its mask shows
+			set photoSlide to make new slide at end of slides of theDocument with properties {base slide:master slide "Photo" of theDocument}
+			set current slide of theDocument to slide 1 of theDocument
+			set away to {position, width, height} of image 1 of photoSlide
+			set current slide of theDocument to photoSlide
+			my check("photo on a slide that isn't current", away, {position, width, height} of image 1 of photoSlide)
+			set current slide of theDocument to slide 1 of theDocument
+			delete photoSlide
 		end using terms from
 	end tell
 end testGeometry
+
+-- A wide presentation is made with the size of its slides, in the theme's
+-- wide variant; a theme set later suits the size, which stays.
+on testSize()
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			set theDocument to make new document with properties {document theme:theme "White", width:1920, height:1080}
+			try
+				set theSlide to make new slide at end of slides of theDocument with properties {base slide:master slide "Title & Bullets" of theDocument}
+				my check("wide document", {width of theDocument, height of theDocument, name of document theme of theDocument, id of document theme of theDocument}, {1920, 1080, "White", "Application/White/Wide"})
+				set {x, y} to position of default title item of theSlide
+				set titleWidth to width of default title item of theSlide
+				if x + titleWidth / 2 < 940 or x + titleWidth / 2 > 980 or titleWidth < 1500 then error "Keynote test failed: title of a wide slide"
+				my check("wide theme by its id", id of theme id "Application/White/Wide", "Application/White/Wide")
+				set document theme of theDocument to theme "Black"
+				my check("theme set to a wide document", {width of theDocument, height of theDocument, id of document theme of theDocument}, {1920, 1080, "Application/Black/Wide"})
+				set properties of theDocument to {width:1024, height:768}
+				my check("size set", {width, height} of theDocument, {1024, 768})
+				set document theme of theDocument to theme "White"
+				my check("standard theme for a standard size", id of document theme of theDocument, "Application/White/Standard")
+				try
+					set width of theDocument to 100
+					error "Keynote test failed: width of 100"
+				on error message number errorNumber
+					if errorNumber is not -10006 then my checkFailed("width of 100", errorNumber)
+				end try
+				my check("size kept", {width, height} of theDocument, {1024, 768})
+			on error message number errorNumber
+				close theDocument saving no
+				error message number errorNumber
+			end try
+			close theDocument saving no
+		end using terms from
+	end tell
+end testSize
 
 on geometryOf(theSlide)
 	set theGeometry to {}
@@ -696,6 +832,7 @@ on geometryOf(theSlide)
 		using terms from script "Keynote Scripting"
 			repeat with anItem in (get every iWork item of theSlide)
 				set end of theGeometry to {class of anItem, position of anItem, width of anItem, height of anItem}
+				if class of anItem is line then set end of theGeometry to {start point of anItem, end point of anItem}
 			end repeat
 			tell group 1 of theSlide
 				repeat with anItem in (get every iWork item)

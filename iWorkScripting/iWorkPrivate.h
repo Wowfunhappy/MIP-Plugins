@@ -224,6 +224,9 @@ typedef struct {
 - (void)openGroup;
 - (void)enableProgressiveEnqueuingInCurrentGroup;
 - (void)closeGroup;
+// TSKCommand
+- (BOOL)process;
+- (void)commit;
 // NSDocument subclasses (TPMacDocument, KNMacDocument, TNMacDocument)
 - (id)documentRoot;
 @end
@@ -374,6 +377,8 @@ typedef struct {
 // TSDImageInfo
 - (id)imageData;
 - (CGSize)naturalSize;
+- (BOOL)isMasked;
+- (id)geometryWithMask;
 // TSDGroupInfo, KNAbstractSlide and the other containers of drawables
 - (NSArray *)childInfos;
 - (id)ungroupedGeometryForChildInfo:(id)info;
@@ -992,18 +997,35 @@ typedef struct {
 - (NSArray *)slideNodes;
 - (id)slideNodeWithUniqueIdentifier:(NSString *)identifier;
 - (BOOL)containsMasterWithName:(NSString *)name;
+- (void)changeShowSizeTo:(CGSize)size;
+// TSATemplateManager, TSATemplateInfo, KNMacThemeDescription
++ (id)sharedManager;
+- (id)templateInfoForIdentifier:(NSString *)identifier;
+- (id)applicationTemplateWithName:(NSString *)name variantIndex:(NSUInteger)index;
+- (NSString *)displayName;
+- (id)initWithIdentifier:(NSString *)identifier name:(NSString *)name;
 // KNSlideNode
 - (id)slide;
 - (NSString *)uniqueIdentifier;
+- (BOOL)hasNote;
+// KNSlide, KNCommandSlideNodeSetProperty
+- (id)note;
+- (id)initWithSlideNode:(id)node property:(NSString *)property value:(id)value;
 // KNAbstractSlide (KNSlide, KNMasterSlide)
 - (id)master;
 - (BOOL)isSlideNumberVisible;
+- (id)titlePlaceholder;
+- (id)bodyPlaceholder;
+- (BOOL)isTitleVisible;
+- (BOOL)isBodyVisible;
 - (id)commandToChangePlaceholderProperty:(NSString *)property oldValue:(id)oldValue newValue:(id)newValue;
 - (id)backgroundFill;
 - (id)commandToChangeBackgroundFillTo:(id)fill;
 - (NSArray *)infosToDisplay;
 - (NSArray *)builds;
 - (NSArray *)buildsOrderedByFirstChunk;
+- (id)inBuildForDrawable:(id)info;
+- (id)outBuildForDrawable:(id)info;
 - (id)commandToAddBuildWithEffect:(NSString *)effect buildType:(int)type drawable:(id)info isExpandedActionSequence:(BOOL)expanded;
 - (id)commandToRemoveBuild:(id)build;
 - (NSIndexSet *)indexesOfBuildChunks:(NSArray *)chunks;
@@ -1044,6 +1066,13 @@ typedef struct {
 - (BOOL)isShowingMasterSlides;
 - (void)p_setMasterSlidesVisible:(BOOL)visible;
 - (void)setSelection:(id)selection onModel:(id)model withFlags:(NSUInteger)flags;
+// KNMacDocumentWindowController, KNMacPlaybackPresentationController, KNPlaybackController
+- (BOOL)isPlayingShow;
+- (id)playbackPresentationController;
+- (id)playbackController;
+- (id)currentSlideNode;
+// TSUPair
++ (id)pairWithFirst:(id)first second:(id)second;
 // KNMacAbstractScriptingSlide, KNMacScriptingSlide
 + (id)scriptingSlideWithNode:(id)node container:(id)document;
 - (id)presenterNotes;
@@ -1097,6 +1126,7 @@ typedef struct {
 - (id)initWithTextStorage:(id)text key:(NSString *)key index:(NSUInteger)index;
 - (NSUInteger)index;
 // TMAScriptInfoProxy
+- (id)initWithInfo:(id)info inContainer:(id)container withContainerIdentifier:(NSString *)identifier;
 - (id)info;
 - (id)containerIdentifier;
 - (id)scriptObjectText;
@@ -1191,6 +1221,11 @@ typedef struct {
 @protocol KNBuild
 - (double)duration;
 - (double)delay;
+@end
+
+@protocol TSUPair
+- (id)first;
+- (id)second;
 @end
 
 @protocol TSWPTab

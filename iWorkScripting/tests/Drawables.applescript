@@ -241,6 +241,19 @@ on testItems(theDocument)
 			set naturalSize to natural size of theImage
 			if (count of naturalSize) is not 2 or item 1 of naturalSize ≤ 0 or item 2 of naturalSize ≤ 0 then error "Drawables test failed: natural size"
 			my check("image file name", file name of theImage, "Drawables Test.jpg")
+			-- an image is made from its file name as from its file
+			set otherImage to make new image at theSlide with properties {file name:POSIX file (my imagePath), position:{600, 300}}
+			my check("make image from a file name", {class of otherImage, file name of otherImage, position of otherImage}, {image, "Drawables Test.jpg", {600, 300}})
+			delete otherImage
+			repeat with theProperties in {{file:POSIX file "/nonexistent/picture.jpg"}, {file name:POSIX file "/nonexistent/picture.jpg"}}
+				try
+					make new image at theSlide with properties (contents of theProperties)
+					error "Drawables test failed: image made from a file that isn't there"
+				on error message number errorNumber
+					if errorNumber is not -43 then error message number errorNumber
+				end try
+			end repeat
+			my check("one image", count of images of theSlide, 1)
 			set imageFile to file of theImage
 			my checkSameFile("image file is a copy of the original", imageFile, my imagePath)
 			set stroke type of theImage to solid
@@ -305,6 +318,9 @@ on testItems(theDocument)
 			set theGroup to make new group at theSlide with data {shape 1 of theSlide, image 1 of theSlide}
 			my check("make group", class of theGroup, group)
 			my check("group items", class of iWork items of theGroup, {shape, image})
+			my check("items of a group reached as an item", class of iWork items of iWork item 4 of theSlide, {shape, image})
+			my check("item of a group reached as an item", iWork item 2 of iWork item 4 of theSlide, image 1 of theGroup)
+			my check("other items have none", count of iWork items of iWork item 5 of theSlide, 0)
 			my check("the group is where its frontmost item was", class of iWork items of theSlide, {text item, text item, text item, group, line})
 			set theProperties to properties of theGroup
 			my check("properties of group", class of theProperties, group)
@@ -333,6 +349,8 @@ on testItems(theDocument)
 		
 			-- Locked items refuse changes.
 			set theShape to shape 1 of theSlide
+			set object text of theShape to "Locked"
+			set textSize to size of object text of theShape
 			set locked of theShape to true
 			try
 				set fill color of theShape to {0, 0, 0}
@@ -352,6 +370,31 @@ on testItems(theDocument)
 			on error message number errorNumber
 				if errorNumber is not -10000 then error message number errorNumber
 			end try
+			try
+				delete theShape
+				error "Drawables test failed: locked item deleted"
+			on error message number errorNumber
+				if errorNumber is not -10000 then error message number errorNumber
+			end try
+			try
+				set size of object text of theShape to textSize + 10
+				error "Drawables test failed: text of a locked item formatted"
+			on error message number errorNumber
+				if errorNumber is not -10000 then error message number errorNumber
+			end try
+			try
+				delete word 1 of object text of theShape
+				error "Drawables test failed: text of a locked item deleted"
+			on error message number errorNumber
+				if errorNumber is not -10000 then error message number errorNumber
+			end try
+			try
+				make new word at end of object text of theShape with data " more"
+				error "Drawables test failed: text made in a locked item"
+			on error message number errorNumber
+				if errorNumber is not -10000 then error message number errorNumber
+			end try
+			my check("text of locked item unchanged", {object text of theShape, size of object text of theShape}, {"Locked", textSize})
 			my checkColor("locked item unchanged", fill color of theShape, {0, 65535, 65535})
 			set locked of theShape to false
 		

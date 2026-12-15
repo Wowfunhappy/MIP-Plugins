@@ -217,9 +217,9 @@ static BOOL IWSGetLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *ge
 // shows nothing: with its slide in Keynote, and by itself (or with the
 // group it is in) in Numbers, where nothing on a sheet depends on what else
 // is there.
-static BOOL IWSGetTemporaryLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
+static BOOL IWSWithTemporaryLayout(id info, BOOL (^block)(id layout))
 {
-    id info = [proxy info], outermost = info, slide = [info parentInfo];
+    id outermost = info, slide = [info parentInfo];
     while ([slide isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]) {
         outermost = slide;
         slide = [slide parentInfo];
@@ -234,7 +234,8 @@ static BOOL IWSGetTemporaryLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeo
     @try {
         [canvas setInfosToDisplay:infos];
         [canvas layoutIfNeeded];
-        found = IWSGetGeometryOfLayout([[canvas layoutController] layoutForInfo:info], forRotation, geometry);
+        id layout = [[canvas layoutController] layoutForInfo:info];
+        found = layout && block(layout);
     }
     @catch (NSException *exception) {
         found = NO;
@@ -243,6 +244,13 @@ static BOOL IWSGetTemporaryLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeo
         [canvas teardown];
     }
     return found;
+}
+
+static BOOL IWSGetTemporaryLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
+{
+    return IWSWithTemporaryLayout([proxy info], ^BOOL(id layout) {
+        return IWSGetGeometryOfLayout(layout, forRotation, geometry);
+    });
 }
 
 // A table is as large as its rows and columns that aren't hidden.
@@ -311,6 +319,9 @@ static BOOL IWSGetModelGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geo
     }
     if (!IWSHasGeometryInModel(info)) return NO;
     if ([info isKindOfClass:NSClassFromString(@"TSDGroupInfo")] && !IWSGroupFitsChildren(info)) return NO;
+    // What shows of a masked image (a photo placeholder's, for one) is the
+    // part inside its mask, and that is what the inspector gives.
+    if ([info isKindOfClass:NSClassFromString(@"TSDImageInfo")] && [info isMasked]) infoGeometry = [info geometryWithMask];
     IWSSetGeometry(geometry, [[[NSClassFromString(@"TSDLayoutGeometry") alloc] initWithInfoGeometry:infoGeometry] geometryByTransformingBy:transform]);
     return YES;
 }
@@ -1046,8 +1057,26 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
     return value;
 }
 
-- (id)scriptStartPoint { return [self iws_endOnPage:NO] ?: [self iws_point:ZKOrig(id) movedBy:-1]; }
-- (id)scriptEndPoint { return [self iws_endOnPage:YES] ?: [self iws_point:ZKOrig(id) movedBy:-1]; }
+// In Keynote the window has layouts for the slide it shows only. The line of
+// another slide is laid out with its slide on a canvas of its own.
+- (id)iws_endOnSlide:(BOOL)head
+{
+    if (!IWSIsKeynote()) return nil;
+    __block id value = nil;
+    BOOL (^read)(id) = ^BOOL(id layout) {
+        if (![layout respondsToSelector:@selector(tailPoint)]) return NO;
+        CGPoint point = CGPointApplyAffineTransform(head ? [layout headPoint] : [layout tailPoint], [layout pureTransformInRoot]);
+        value = [NSClassFromString(@"TMAScriptUtilities") scriptValueForPoint:point];
+        return YES;
+    };
+    id info = [self info];
+    id layout = [[[self container] interactiveCanvasControllerForInfoProxy:self] layoutForInfo:info];
+    if (!layout || !read(layout)) IWSWithTemporaryLayout(info, read);
+    return value;
+}
+
+- (id)scriptStartPoint { return [self iws_endOnPage:NO] ?: [self iws_endOnSlide:NO] ?: [self iws_point:ZKOrig(id) movedBy:-1]; }
+- (id)scriptEndPoint { return [self iws_endOnPage:YES] ?: [self iws_endOnSlide:YES] ?: [self iws_point:ZKOrig(id) movedBy:-1]; }
 
 // iWork moves an end by dragging the line's handle, which is there to drag
 // only when the line is on the screen and has been selected for a while. A
@@ -1283,6 +1312,14 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
     id command = [info commandToFlipWithOrientation:0];
     if (!command) { IWSFail(errAEEventFailed, @"This item can't be flipped."); return; }
     IWSEnqueue(IWSDocumentRoot(info), command);
+}
+
+// A script that goes through the items of a slide, sheet or page reaches a
+// group as "iWork item 3", and asks for the items of that: only a group has
+// any.
+- (NSArray *)scriptAllItems
+{
+    return @[];
 }
 
 + (void)load
@@ -1534,6 +1571,23 @@ static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
     return [group objectSpecifier];
 }
 
+// make new image with properties {file name:POSIX file "…"}: the file name,
+// which puts another picture in an image, is taken for the file to make one
+// from. iWork made nothing of it, and said nothing.
+- (NSURL *)iws_useFileNameAsFile:(NSScriptCommand *)command
+{
+    NSMutableDictionary *arguments = [[command arguments] mutableCopy];
+    NSMutableDictionary *properties = [arguments[@"KeyDictionary"] mutableCopy];
+    id name = properties[@"scriptFileName"];
+    NSURL *file = [name isKindOfClass:[NSURL class]] ? name : [name isKindOfClass:[NSString class]] && [name isAbsolutePath] ? [NSURL fileURLWithPath:name] : nil;
+    if (!file) return nil;
+    [properties removeObjectForKey:@"scriptFileName"];
+    properties[@"sourceURL"] = file;
+    arguments[@"KeyDictionary"] = properties;
+    [command setArguments:arguments];
+    return [(NSCreateCommand *)command resolvedKeyDictionary][@"sourceURL"];
+}
+
 // iWork's "make" has a line in its dictionary but never gets to the code
 // that makes one (it looks for the shape class twice), and answers nothing.
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command
@@ -1542,6 +1596,7 @@ static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
     if ([className isEqualToString:@"TMAScriptGroupInfoProxy"]) return [self iws_makeGroup:command];
     if (![className isEqualToString:@"TMAScriptLineInfoProxy"]) {
         NSURL *file = [(NSCreateCommand *)command resolvedKeyDictionary][@"sourceURL"];
+        if (!file && [className isEqualToString:@"TMAScriptImageInfoProxy"]) file = [self iws_useFileNameAsFile:command];
         if (!file && [className isEqualToString:@"TMAScriptImageInfoProxy"]) {
             return IWSFail(errAEParamMissed, @"An image is made from a file: make new image with properties {file:…}.");
         }

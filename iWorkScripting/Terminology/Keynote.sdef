@@ -49,7 +49,7 @@
             </property>
         </class>
 
-        <class-extension extends="comment" description="A comment on a slide is a note stuck on it. Make one at the slide: make new comment at slide 1 with properties {text:&quot;…&quot;}.">
+        <class-extension extends="comment" description="In Keynote a comment is on a slide or on some text of an item. A comment on a slide is a note stuck on it. Make one at the slide: make new comment at slide 1 with properties {text:&quot;…&quot;}. A comment on text is made at the text: make new comment at word 3 of object text of shape 1 of slide 1 with properties {text:&quot;…&quot;}. The comments of a slide are those on the slide; those on its text are the comments of the text.">
             <property name="position" code="sipo" description="Where the top left corner of a comment on a slide is, in points; missing value for a comment on text.">
                 <type type="point"/>
                 <type type="missing value"/>
@@ -82,6 +82,15 @@
             <element type="comment">
                 <cocoa key="scriptSlideComments"/>
             </element>
+            <property name="slide number" code="KSdN" type="integer" access="r" description="The index of the slide in the document: slide 3 has slide number 3, whether slides before it are skipped or not. (The number a slide shows leaves skipped slides out.)">
+                <cocoa key="slideNumber"/>
+            </property>
+            <property name="default title item" code="sdti" type="text item" access="r" description="The slide's title placeholder, a text item, also when the slide doesn't show it (title showing false). It can't be deleted; set title showing to hide it.">
+                <cocoa key="scriptingTitlePlaceholder"/>
+            </property>
+            <property name="default body item" code="sdbi" type="text item" access="r" description="The slide's body placeholder, a text item, also when the slide doesn't show it (body showing false). It can't be deleted; set body showing to hide it.">
+                <cocoa key="scriptingBodyPlaceholder"/>
+            </property>
             <property name="indent level" code="pILv" type="integer" description="How far the slide is indented in the navigator, from 1. A slide can be one level deeper than the slide before it; the slides indented under a slide form a group with it, and go in or out with it.">
                 <cocoa key="scriptIndentLevel"/>
             </property>
@@ -127,8 +136,17 @@
             </property>
         </class-extension>
 
-        <class-extension extends="document" description="The slide that the window shows, and what is selected in it.">
-            <property name="current slide" code="crsl" type="slide" description="The slide that the document's window shows. Setting it shows another slide.">
+        <class-extension extends="document" description="The size of the slides and the theme; the slide that the window shows, and what is selected in it.">
+            <property name="document theme" code="Kndt" type="theme" description="The theme of the document. Each theme comes in two variants, Standard (slides of 1024 by 768 points) and Wide (1920 by 1080); the document has the one nearer to the proportions of its slides, and keeps the size of its slides when it is given another theme. To make a wide presentation: make new document with properties {document theme:theme &quot;White&quot;, width:1920, height:1080}.">
+                <cocoa key="themeDescription"/>
+            </property>
+            <property name="width" code="sitw" type="integer" description="The width of the slides, in points, from 200 to 4000. A new size scales the slides and their masters to fit, keeping their proportions, and centres them; give the width and height together (set properties of document 1 to {width:…, height:…}) to change both at once.">
+                <cocoa key="widthInPoints"/>
+            </property>
+            <property name="height" code="sith" type="integer" description="The height of the slides, in points, from 200 to 4000. See width.">
+                <cocoa key="heightInPoints"/>
+            </property>
+            <property name="current slide" code="crsl" type="slide" description="The slide that the document's window shows; while the slideshow plays, the slide that it shows. Setting it shows another slide in the window.">
                 <cocoa key="scriptingCurrentSlide"/>
             </property>
             <property name="selection" code="sele" description="What is selected in the document's window: a list of slides, or of the iWork items selected on the current slide; the text that is selected, if text is being edited; the range of cells selected in a table. Set it to any of those to select them.">

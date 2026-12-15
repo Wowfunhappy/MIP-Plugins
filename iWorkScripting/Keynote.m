@@ -2,6 +2,7 @@
 //  Keynote.m
 //  What is particular to Keynote: the order and outline of the slides, their
 //  backgrounds, builds, comments and links, master slides, movies and sound,
+//  the size of the slides and the variants of themes, the options of export,
 //  and the selection.
 //
 //  A presentation (KNShow) keeps its slides in a tree of KNSlideNodes, the
@@ -209,6 +210,26 @@ static NSURL *IWSFileURL(id value)
     return ((id (*)(id, SEL, id))inherited)(self, _cmd, proxy);
 }
 
+// The title and body of a slide are text items among its items, and iWork
+// answered for them as shapes when they were reached as its default title
+// item and default body item: one object, of two classes.
+static id IWSPlaceholderProxy(id slideProxy, id proxy, NSString *identifier)
+{
+    Class textItemClass = NSClassFromString(@"TMAScriptTextInfoProxy");
+    if (![proxy info] || [proxy isKindOfClass:textItemClass]) return proxy;
+    return [[textItemClass alloc] initWithInfo:[proxy info] inContainer:slideProxy withContainerIdentifier:identifier];
+}
+
+- (id)scriptingTitlePlaceholder
+{
+    return IWSPlaceholderProxy(self, ZKOrig(id), @"scriptingTitlePlaceholder");
+}
+
+- (id)scriptingBodyPlaceholder
+{
+    return IWSPlaceholderProxy(self, ZKOrig(id), @"scriptingBodyPlaceholder");
+}
+
 // The comments of a slide are its "comment" elements, not shapes.
 - (NSArray *)childInfos
 {
@@ -392,6 +413,65 @@ static id IWSOpaqueModelColor(NSColor *color)
     id data = [NSImageRep imageRepClassForType:[[NSWorkspace sharedWorkspace] typeOfFile:[url path] error:NULL] ?: @""] ? [NSClassFromString(@"TSPData") dataFromURL:url context:[IWSSlide(self) context]] : nil;
     if (!data) { IWSFail(errAEEventFailed, @"The file “%@” isn’t an image that can be read.", [url lastPathComponent]); return; }
     IWSSetSlideFill(self, [[NSClassFromString(@"TSDImageFill") alloc] initWithImageData:data technique:IWSImageFillScaleToFill tintColor:nil size:CGSizeZero originalImageData:nil]);
+}
+
+@end
+
+// Whether a slide has presenter notes is kept in its node, for the slide
+// navigator's mark and for the exporters and printing, which leave out the
+// notes of a slide that hasn't any. Keynote sets it as the notes are typed;
+// notes given by a script left it unset. With undo the flag goes back with
+// the notes; otherwise it is set as the app sets it, outside the undo history.
+static void IWSUpdateHasNote(id node, BOOL undoable)
+{
+    id slide = [node slide];
+    if (![slide isKindOfClass:NSClassFromString(@"KNSlide")]) return;
+    BOOL hasNote = [[[slide note] containedStorage] length] > 0;
+    if (hasNote == [node hasNote]) return;
+    id command = [[NSClassFromString(@"KNCommandSlideNodeSetProperty") alloc] initWithSlideNode:node property:@"KNSlideNodeHasNoteProperty" value:@(hasNote)];
+    if (undoable) {
+        IWSEnqueue(IWSDocumentRoot(node), command);
+    } else if ([command process]) {
+        [command commit];
+    }
+}
+
+@interface IWSKeynoteScriptingSlide : NSObject
+@end
+
+@implementation IWSKeynoteScriptingSlide
+
+// The dictionary has it as the index of the slide in the document, the n of
+// "slide n". iWork answered with the number the slide shows: none (-1) for a
+// skipped slide, and one less for each skipped slide before it.
+- (NSUInteger)slideNumber
+{
+    id node = [self slideNode];
+    NSUInteger index = [IWSSlideNodes(IWSDocumentRoot(node)) indexOfObjectIdenticalTo:node];
+    return index == NSNotFound ? 0 : index + 1;
+}
+
+// Keynote sets the duration, delay and start of a transition when they differ
+// from those of the transition the slide has, and then the new effect brings
+// its own: a duration of 1 second given with Dissolve, the duration of a slide
+// without a transition, gave Dissolve's 1.5. The effect is set first.
+- (void)setTransitionProperties:(NSDictionary *)properties
+{
+    id effect = [properties isKindOfClass:[NSDictionary class]] ? properties[@"KNTransitionEffectName"] : nil;
+    if (!effect || [properties count] == 1) {
+        ZKOrig(void, properties);
+        return;
+    }
+    ZKOrig(void, @{@"KNTransitionEffectName": effect});
+    NSMutableDictionary *others = [properties mutableCopy];
+    [others removeObjectForKey:@"KNTransitionEffectName"];
+    if ([[NSScriptCommand currentCommand] scriptErrorNumber] == noErr) ZKOrig(void, others);
+}
+
+- (void)setPresenterNotes:(id)notes
+{
+    ZKOrig(void, notes);
+    IWSUpdateHasNote([self slideNode], YES);
 }
 
 @end
@@ -687,25 +767,38 @@ static id IWSMakeBuild(NSCreateCommand *command, id container)
     if (![name isKindOfClass:[NSString class]]) return IWSFail(errAECoercionFail, @"The effect of a build is the name of an effect.");
     NSString *identifier = IWSEffectIdentifier(info, type, name);
     if (!identifier) return nil;
+    // As in the Animate inspector, an item has one build in and one build
+    // out, and any number of actions.
+    id existing = type == IWSBuildIn ? [slide inBuildForDrawable:info] : type == IWSBuildOut ? [slide outBuildForDrawable:info] : nil;
+    if (existing) {
+        return IWSFail(errAEEventFailed, @"The item already has a build %@ (“%@”); change that build’s effect instead.", type == IWSBuildIn ? @"in" : @"out", [existing localizedEffect]);
+    }
 
+    id root = IWSDocumentRoot(slide);
     NSArray *before = [[slide builds] copy];
     id insert = [slide commandToAddBuildWithEffect:identifier buildType:type drawable:info isExpandedActionSequence:NO];
-    if (insert) IWSEnqueue(IWSDocumentRoot(slide), insert);
+    if (insert) IWSEnqueue(root, insert);
     IWSBuild *made = nil;
     for (id build in [slide builds]) {
         if (![before containsObject:build] && [build drawable] == info) made = IWSBuildObject(container, build);
     }
-    if (!made) return IWSFail(errAEEventFailed, @"This item can’t have that build.");
-
     [properties removeObjectsForKeys:@[@"scriptTarget", @"scriptKind", @"scriptEffect"]];
     for (NSString *key in @[@"scriptDelivery", @"scriptBuildDuration", @"scriptBuildDelay", @"scriptTrigger"]) {
-        if ([command scriptErrorNumber] != noErr) break;
+        if (!made || [command scriptErrorNumber] != noErr) break;
         if (properties[key]) [made setValue:properties[key] forKey:key];
     }
     NSPositionalSpecifier *location = [[command arguments] objectForKey:@"Location"];
-    if ([location isKindOfClass:[NSPositionalSpecifier class]] && [[location insertionKey] isEqualToString:IWSBuildsKey] && [command scriptErrorNumber] == noErr) {
+    if (made && [location isKindOfClass:[NSPositionalSpecifier class]] && [[location insertionKey] isEqualToString:IWSBuildsKey] && [command scriptErrorNumber] == noErr) {
         NSInteger index = [location insertionIndex];
         if (index >= 0 && index < (NSInteger)[IWSOrderedBuilds(container) count] - 1) IWSMoveBuild(made, index);
+    }
+    if (!made) return IWSFail(errAEEventFailed, @"This item can’t have that build.");
+    // A build whose other properties couldn't be set is taken out again (in
+    // the same step for Undo).
+    if ([command scriptErrorNumber] != noErr) {
+        id remove = [slide commandToRemoveBuild:made.build];
+        if (remove) IWSEnqueue(root, remove);
+        return nil;
     }
     return [made objectSpecifier];
 }
@@ -1174,6 +1267,101 @@ static BOOL IWSDeleteMasterItems(NSDeleteCommand *command)
     return YES;
 }
 
+// "delete default body item of slide 2": Cocoa would set the property to
+// nothing, which it can't, and say just that.
+static BOOL IWSDeletePlaceholder(NSDeleteCommand *command)
+{
+    NSString *key = [[command keySpecifier] key];
+    BOOL isTitle = [key isEqualToString:@"scriptingTitlePlaceholder"];
+    if (!isTitle && ![key isEqualToString:@"scriptingBodyPlaceholder"]) return NO;
+    IWSFail(errAEEventFailed, isTitle ? @"The default title item of a slide can’t be deleted; set the slide’s title showing to false to hide it." : @"The default body item of a slide can’t be deleted; set the slide’s body showing to false to hide it.");
+    return YES;
+}
+
+// The title or body placeholder of a slide that doesn't show it, which an
+// item or text belongs to; nil for any other.
+static id IWSHiddenPlaceholder(id object)
+{
+    id info = [object isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] ? [object info] : IWSIsText(object) ? [[object storage] parentInfo] : nil;
+    id slide = [info parentInfo];
+    if (![info isKindOfClass:NSClassFromString(@"KNPlaceholderInfo")] || ![slide isKindOfClass:NSClassFromString(@"KNSlide")]) return nil;
+    if (info == [slide titlePlaceholder] && ![slide isTitleVisible]) return info;
+    if (info == [slide bodyPlaceholder] && ![slide isBodyVisible]) return info;
+    return nil;
+}
+
+// What a script puts in a placeholder that its slide doesn't show would never
+// be seen.
+static BOOL IWSSetHiddenPlaceholder(NSSetCommand *command)
+{
+    id receivers = [command evaluatedReceivers];
+    for (id receiver in [receivers isKindOfClass:[NSArray class]] ? receivers : @[receivers ?: [NSNull null]]) {
+        id placeholder = IWSHiddenPlaceholder(receiver);
+        if (!placeholder) continue;
+        BOOL isTitle = placeholder == [[placeholder parentInfo] titlePlaceholder];
+        IWSFail(errAEEventFailed, isTitle ? @"The slide doesn’t show its title; set its title showing to true first." : @"The slide doesn’t show its body; set its body showing to true first.");
+        return YES;
+    }
+    return NO;
+}
+
+#pragma mark - Slide size and themes
+
+// Each of Keynote's themes comes in two variants, each a template of its own:
+// Standard, with slides of 1024 by 768 points, and Wide, 1920 by 1080. The
+// themes of the application are the standard ones. A document is made from,
+// or given, the variant whose proportions are nearer to those of its slides;
+// iWork would take the standard one, and a wide document would get the
+// standard masters shrunk to fit in the middle of its slides.
+static id IWSThemeVariant(id templateInfo, CGSize size)
+{
+    if (![templateInfo isKindOfClass:NSClassFromString(@"TSAApplicationTemplateInfo")] || size.width <= 0 || size.height <= 0) return templateInfo;
+    // Halfway between 4:3 and 16:9.
+    NSUInteger variant = size.width / size.height > (4.0 / 3 + 16.0 / 9) / 2 ? 1 : 0;
+    return [[NSClassFromString(@"TSATemplateManager") sharedManager] applicationTemplateWithName:[templateInfo name] variantIndex:variant] ?: templateInfo;
+}
+
+// The sizes Keynote's own setters of width and height take.
+static BOOL IWSIsSlideDimension(id value)
+{
+    return [value isKindOfClass:[NSNumber class]] && [value doubleValue] >= 200 && [value doubleValue] <= 4000;
+}
+
+@interface IWSKeynoteApplication : NSObject
+@end
+
+@implementation IWSKeynoteApplication
+
+// A document made from a wide variant has it for its theme, which isn't
+// among the application's themes: theme id "Application/White/Wide".
+- (id)valueInOrderedThemeDescriptionsWithUniqueID:(id)identifier
+{
+    id info = [identifier isKindOfClass:[NSString class]] ? [[NSClassFromString(@"TSATemplateManager") sharedManager] templateInfoForIdentifier:identifier] : nil;
+    if (!info) return nil;
+    return [[NSClassFromString(@"KNMacThemeDescription") alloc] initWithIdentifier:[info identifier] name:[info displayName]];
+}
+
+@end
+
+@interface IWSKeynoteDocumentController : NSObject
+@end
+
+@implementation IWSKeynoteDocumentController
+
+// make new document with properties {document theme:theme "White", width:1920, height:1080}
+- (id)makeDocumentForScriptingFromTemplateInfo:(id)info error:(NSError **)error
+{
+    NSScriptCommand *command = [NSScriptCommand currentCommand];
+    if ([command isKindOfClass:[NSCreateCommand class]]) {
+        NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
+        id width = properties[@"widthInPoints"], height = properties[@"heightInPoints"];
+        if (IWSIsSlideDimension(width) && IWSIsSlideDimension(height)) info = IWSThemeVariant(info, CGSizeMake([width doubleValue], [height doubleValue]));
+    }
+    return ZKOrig(id, info, error);
+}
+
+@end
+
 #pragma mark - The document
 
 @interface IWSKeynoteDocument : NSObject
@@ -1181,11 +1369,106 @@ static BOOL IWSDeleteMasterItems(NSDeleteCommand *command)
 
 @implementation IWSKeynoteDocument
 
+#pragma mark Slide size and theme
+
+// Keynote changes the size of the slides as the Document inspector does: the
+// slides and the masters are scaled to fit the new size, keeping their
+// proportions, and centred in it. A width and a height given together are one
+// change, not two that would each scale the slides.
+- (void)setScriptingProperties:(NSDictionary *)properties
+{
+    id width = properties[@"widthInPoints"], height = properties[@"heightInPoints"];
+    if (IWSIsSlideDimension(width) && IWSIsSlideDimension(height)) {
+        id root = [self documentRoot];
+        CGSize size = CGSizeMake([width integerValue], [height integerValue]);
+        if (!CGSizeEqualToSize(size, [[root show] size])) [root changeShowSizeTo:size];
+        NSMutableDictionary *others = [properties mutableCopy];
+        [others removeObjectsForKeys:@[@"widthInPoints", @"heightInPoints"]];
+        properties = others;
+    }
+    ZKOrig(void, properties);
+}
+
+// A theme is applied in the variant that suits the slides, which keep their
+// size. (iWork would give them the size of the theme's standard variant.)
+- (void)setThemeDescription:(id)description
+{
+    if ([description isKindOfClass:[NSScriptObjectSpecifier class]]) description = [description objectsByEvaluatingSpecifier];
+    id root = [self documentRoot];
+    CGSize size = [[root show] size];
+    id info = [description isKindOfClass:NSClassFromString(@"KNMacThemeDescription")] ? [[NSClassFromString(@"TSATemplateManager") sharedManager] templateInfoForIdentifier:[description identifier]] : nil;
+    id variant = IWSThemeVariant(info, size);
+    if (variant && ![[variant identifier] isEqualToString:[info identifier]]) {
+        description = [[NSClassFromString(@"KNMacThemeDescription") alloc] initWithIdentifier:[variant identifier] name:[description name]];
+    }
+    ZKOrig(void, description);
+    if ([[NSScriptCommand currentCommand] scriptErrorNumber] == noErr && !CGSizeEqualToSize([[root show] size], size)) [root changeShowSizeTo:size];
+}
+
+#pragma mark Export
+
+// The options of "export" are those of the Export panel, where a PDF has the
+// slides, with or without their presenter notes. iWork took the export style
+// for the layouts of printing, which the PDF exporter doesn't have: every
+// style gave the slides alone.
+enum { IWSExportIndividualSlides = 0, IWSExportSlideWithNotes = 1, IWSExportOutline = 2, IWSExportHandouts = 3 };
+
+#define IWSExportPDF    @"com.apple.iWork.Keynote.exportPDF"
+#define IWSExportImages @"com.apple.iWork.Keynote.exportIMG"
+
+- (id)handleExportScriptCommand:(NSScriptCommand *)command
+{
+    NSDictionary *arguments = [command evaluatedArguments];
+    NSDictionary *options = arguments[@"ExportProperties"];
+    NSInteger style = [options isKindOfClass:[NSDictionary class]] ? [options[@"KNPrintWhatTag"] integerValue] : IWSExportIndividualSlides;
+    if ([arguments[@"ExportFormat"] isEqual:IWSExportPDF] && (style == IWSExportOutline || style == IWSExportHandouts)) {
+        return IWSFail(errAEEventFailed, @"A PDF has the slides, with or without their presenter notes: export style IndividualSlides or SlideWithNotes. Keynote prints outlines and handouts, but doesn’t export them.");
+    }
+    // Notes changed a paragraph or a word at a time are seen to here.
+    for (id node in IWSSlideNodes([self documentRoot])) IWSUpdateHasNote(node, NO);
+    return ZKOrig(id, command);
+}
+
+// The export style in the terms of the exporters; and slide images, for
+// which iWork passed on the options of images alone, include the skipped
+// slides if the script asks for them, as a PDF does.
+- (id)exportInfoForURL:(NSURL *)url scriptExportFormat:(NSString *)format options:(NSDictionary *)options
+{
+    if ([format isEqualToString:IWSExportPDF] && [options[@"KNPrintWhatTag"] integerValue] == IWSExportSlideWithNotes) {
+        NSMutableDictionary *withNotes = [options mutableCopy];
+        withNotes[@"KNPrintWhatTag"] = @(IWSExportIndividualSlides);
+        withNotes[@"KNPrintSlidesWithNotes"] = @YES;
+        options = withNotes;
+    }
+    id <TSUPair> info = ZKOrig(id, url, format, options);
+    if ([format isEqualToString:IWSExportImages] && options[@"KNPrintHiddenSlides"] && [[info second] isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *imageOptions = [[info second] mutableCopy];
+        imageOptions[@"KNPrintHiddenSlides"] = options[@"KNPrintHiddenSlides"];
+        info = [NSClassFromString(@"TSUPair") pairWithFirst:[info first] second:imageOptions];
+    }
+    return info;
+}
+
+#pragma mark Slides
+
+// iWork answered for a master slide that isn't there with an object for no
+// slide at all, and a script that set a slide's base slide to it was told
+// that the slide couldn't be set to it, rather than that there is no such
+// master slide.
+- (id)valueInOrderedMastersWithName:(NSString *)name
+{
+    id master = ZKOrig(id, name);
+    return [master slideNode] ? master : nil;
+}
+
 // iWork answers with the slide that the document was last saved showing,
-// which isn't the slide in the window after the selection has changed.
+// which isn't the slide in the window after the selection has changed. While
+// the slideshow plays, the current slide is the one it shows.
 - (id)scriptingCurrentSlide
 {
-    id node = [[IWSWindowController([self documentRoot]) slideTreeEditor] slideNodeToEdit];
+    id controller = IWSWindowController([self documentRoot]);
+    id node = [controller isPlayingShow] ? [[[controller playbackPresentationController] playbackController] currentSlideNode] : nil;
+    if (!node) node = [[controller slideTreeEditor] slideNodeToEdit];
     if (node && [[node slide] isKindOfClass:NSClassFromString(@"KNSlide")]) return IWSSlideProxy(node);
     return ZKOrig(id);
 }
@@ -1486,11 +1769,14 @@ static id IWSSelection(id root)
     IWSAddMethods("IWSKeynoteSlide", "KNMacAbstractScriptingSlide");
     IWSCopyMethods("IWSKeynoteSlideBuilds", "KNMacAbstractScriptingSlide");
     IWSCopyMethods("IWSKeynoteSlideComments", "KNMacAbstractScriptingSlide");
+    IWSAddMethods("IWSKeynoteScriptingSlide", "KNMacScriptingSlide");
     IWSCopyMethods("IWSKeynoteMasterSlide", "KNMacScriptingMasterSlide");
     IWSCopyMethods("IWSTextCommentGeometry", "IWSComment");
     IWSCopyMethods("IWSKeynoteItemLink", "TMAScriptInfoProxy");
     IWSAddMethods("IWSKeynoteItemContainer", "TMAScriptDrawableContainerInfoProxy");
     IWSAddMethods("IWSKeynoteDocument", "KNMacDocument");
+    IWSAddMethods("IWSKeynoteApplication", "KNMacApplication");
+    IWSAddMethods("IWSKeynoteDocumentController", "TMADocumentController");
     IWSAddMethods("IWSKeynoteMoveCommand", "NSMoveCommand");
     IWSAddMethods("IWSKeynoteCloneCommand", "KNMacCloneCommand");
     IWSRegisterCreator('KnBd', ^id(NSCreateCommand *command, id container) { return IWSMakeBuild(command, container); });
@@ -1499,7 +1785,8 @@ static id IWSSelection(id root)
         return IWSIsSlideProxy(container) || IWSIsMasterProxy(container) ? IWSMakeSlideComment(command, container) : nil;
     });
     IWSAddMethods("IWSKeynoteMasterItem", "TMAScriptInfoProxy");
-    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteBuilds(command) || IWSDeleteSlideComments(command) || IWSDeleteMasterItems(command); });
+    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteBuilds(command) || IWSDeleteSlideComments(command) || IWSDeleteMasterItems(command) || IWSDeletePlaceholder(command); });
+    IWSRegisterCommandHandler([NSSetCommand class], ^BOOL(id command) { return IWSSetHiddenPlaceholder(command); });
     // After Text.m has put its "link" on text, whichever of the two files
     // is loaded first.
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationWillFinishLaunching:) name:NSApplicationWillFinishLaunchingNotification object:nil];
