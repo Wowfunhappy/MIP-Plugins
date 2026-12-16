@@ -69,7 +69,8 @@ id IWSTextRange(id parent, NSRange range)
 
 BOOL IWSIsTextElementKey(NSString *key)
 {
-    return [@[IWSParagraphsKey, IWSWordsKey, IWSCharactersKey, IWSAttributeRunsKey] containsObject:key];
+    // Misspelled words (below) are replaced and deleted as words are.
+    return [@[IWSParagraphsKey, IWSWordsKey, IWSCharactersKey, IWSAttributeRunsKey, @"scriptMisspelledWords"] containsObject:key];
 }
 
 // Ranges of the elements of text, "characters 5 thru 9 of …", as Cocoa
@@ -160,7 +161,11 @@ static NSInteger IWSReadingPlace;
 
 // "after characters 5 thru 20 of …": Cocoa turns a place down as it reads it
 // from the event, if it is before or after more than one object.
+// The original initializer releases the specifier and answers nil if the
+// place can't be read; ARC would take this method for an initializer by its
+// name and release the specifier again.
 @interface IWSTextPlaceSpecifier : NSObject
+- (id)_initFromRecord:(NSAppleEventDescriptor *)record __attribute__((objc_method_family(none)));
 @end
 
 @implementation IWSTextPlaceSpecifier
@@ -541,6 +546,78 @@ IWS_COLOR(CharacterBackgroundColor, TSWPTextBackground)
 - (double)scriptTracking { return [[self iwsValueForProperty:TSWPTracking] doubleValue] * 100; }
 - (void)setScriptTracking:(double)percent { [self iwsSetValue:@(percent / 100) forProperty:TSWPTracking]; }
 
+// The Shadow of the inspector's font options: a drop shadow of the
+// characters, a TSDShadow like that of an item. Turning it off keeps its
+// settings, as the checkbox does.
+static id <TSDShadow> IWSMutableTextShadow(id text)
+{
+    id shadow = [text iwsValueForProperty:TSWPTextShadow];
+    if (![shadow isKindOfClass:NSClassFromString(@"TSDShadow")]) shadow = [NSClassFromString(@"TSDShadow") defaultDisabledShadow];
+    return [shadow mutableCopy];
+}
+
+- (BOOL)scriptShadow
+{
+    id shadow = [self iwsValueForProperty:TSWPTextShadow];
+    return [shadow isKindOfClass:NSClassFromString(@"TSDShadow")] && [shadow isEnabled];
+}
+
+- (void)setScriptShadow:(BOOL)flag
+{
+    id shadow = IWSMutableTextShadow(self);
+    [shadow setEnabled:flag];
+    [self iwsSetValue:shadow forProperty:TSWPTextShadow];
+}
+
+- (double)scriptShadowAngle { return [(id)IWSMutableTextShadow(self) angle]; }
+- (double)scriptShadowOffset { return [(id)IWSMutableTextShadow(self) offset]; }
+- (double)scriptShadowBlur { return [(id)IWSMutableTextShadow(self) radius]; }
+- (double)scriptShadowOpacity { return round([IWSMutableTextShadow(self) opacity] * 100); }
+- (NSColor *)scriptShadowColor { return [IWSColorFromModel([(id)IWSMutableTextShadow(self) TSUColor]) colorWithAlphaComponent:1.0]; }
+
+- (void)iws_setTextShadowValue:(id)value from:(double)minimum to:(double)maximum name:(NSString *)name with:(void (^)(id shadow, double number))change
+{
+    if (![value isKindOfClass:[NSNumber class]] || [value doubleValue] < minimum || [value doubleValue] > maximum) {
+        IWSFail(errAEEventFailed, @"%@ must be a number between %g and %g.", name, minimum, maximum);
+        return;
+    }
+    id shadow = IWSMutableTextShadow(self);
+    change(shadow, [value doubleValue]);
+    [self iwsSetValue:shadow forProperty:TSWPTextShadow];
+}
+
+- (void)setScriptShadowAngle:(id)value
+{
+    [self iws_setTextShadowValue:value from:0 to:360 name:@"Shadow angle" with:^(id shadow, double number) { [shadow setAngle:number]; }];
+}
+
+// The model keeps a drop shadow within 50 points of the text.
+- (void)setScriptShadowOffset:(id)value
+{
+    [self iws_setTextShadowValue:value from:0 to:50 name:@"Shadow offset" with:^(id shadow, double number) { [shadow setOffset:number]; }];
+}
+
+- (void)setScriptShadowBlur:(id)value
+{
+    [self iws_setTextShadowValue:value from:0 to:100 name:@"Shadow blur" with:^(id shadow, double number) { [shadow setRadius:number]; }];
+}
+
+- (void)setScriptShadowOpacity:(id)value
+{
+    [self iws_setTextShadowValue:value from:0 to:100 name:@"Shadow opacity" with:^(id shadow, double number) { [(id <TSDShadow>)shadow setOpacity:number / 100]; }];
+}
+
+- (void)setScriptShadowColor:(id)color
+{
+    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"Shadow color must be a color."); return; }
+    id <TSDShadow> shadow = IWSMutableTextShadow(self);
+    // The shadow's colour carries its opacity too.
+    CGFloat opacity = [shadow opacity];
+    [(id)shadow setTSUColor:IWSModelColor([color colorWithAlphaComponent:1.0])];
+    [shadow setOpacity:opacity];
+    [self iwsSetValue:shadow forProperty:TSWPTextShadow];
+}
+
 #pragma mark Paragraphs
 
 IWS_ENUMERATION(Alignment, TSWPAlignment, 4, 'aaut', 0, 'alft', 1, 'arit', 2, 'actr', 3, 'ajst')
@@ -569,6 +646,156 @@ IWS_BOOLEAN(PreventWidowsAndOrphans, TSWPWidowControl)
     if (!IWSIsColorOrNone(color)) return;
     id fill = [color isKindOfClass:[NSColor class]] ? [NSClassFromString(@"TSDColorFill") colorWithColor:IWSModelColor(color)] : nil;
     [self iwsSetValue:fill forProperty:TSWPParagraphFill];
+}
+
+// The inspector's Borders & Rules: a line above or below the paragraph, or
+// both, or a box around it, at an offset from the text. The line is a
+// TSDStroke, of one of the kinds of line of the inspector's menu (a stroke
+// kind of Drawables.sdef); a paragraph without a border has none.
+static const unsigned int IWSBorderPositions[] = { 2, 'IWpb', 1, 'IWpt', 3, 'IWpB', 4, 'IWpx' };
+
+static id IWSParagraphBorder(id text)
+{
+    id stroke = [text iwsValueForProperty:TSWPParagraphStroke];
+    return [stroke respondsToSelector:@selector(isNullStroke)] && ![stroke isNullStroke] ? stroke : nil;
+}
+
+static FourCharCode IWSParagraphBorderKind(id stroke)
+{
+    id pattern = [(id <TSDStroke>)stroke pattern];
+    Class patterns = NSClassFromString(@"TSDStrokePattern");
+    if ([pattern isEqual:[patterns shortDashPattern]]) return 'dshs';
+    if ([pattern isEqual:[patterns longDashPattern]]) return 'dshl';
+    if ([pattern isRoundDash]) return 'IWrd';
+    if ([pattern isDash]) return 'dshm';
+    return 'sold';
+}
+
+// A new border line, of the kind given, keeping the colour and width of the
+// one there was. Dots are round, as the inspector draws them.
+static id IWSParagraphBorderStroke(id current, FourCharCode kind, id color, double width)
+{
+    Class patterns = NSClassFromString(@"TSDStrokePattern");
+    id pattern = nil;
+    switch (kind) {
+        case 'sold': pattern = [patterns solidPattern]; break;
+        case 'dshs': pattern = [patterns shortDashPattern]; break;
+        case 'dshm': pattern = [patterns mediumDashPattern]; break;
+        case 'dshl': pattern = [patterns longDashPattern]; break;
+        case 'IWrd': pattern = [patterns roundDashPattern]; break;
+    }
+    if (!pattern) {
+        IWSFail(errAEEventFailed, @"A border is a solid, dashed or dotted line, or no stroke.");
+        return nil;
+    }
+    color = color ?: (current ? [(id <TSDStroke>)current color] : IWSModelColor([NSColor blackColor]));
+    if (width <= 0) width = current ? [(id <TSDStroke>)current width] : 1;
+    return [NSClassFromString(@"TSDStroke") strokeWithColor:color width:width cap:(kind == 'IWrd' ? kCGLineCapRound : kCGLineCapButt) join:kCGLineJoinMiter pattern:pattern];
+}
+
+// A paragraph that gets a border has it below, unless it had a position.
+- (void)iws_setParagraphBorder:(id)stroke
+{
+    IWSPerformGrouped([self iwsDocumentRoot], ^{
+        int position = [[self iwsValueForProperty:TSWPParagraphBorderType] intValue];
+        if (stroke && position == 0) [self iwsSetValue:@2 forProperty:TSWPParagraphBorderType];
+        if (!stroke && position != 0) [self iwsSetValue:@0 forProperty:TSWPParagraphBorderType];
+        [self iwsSetValue:stroke forProperty:TSWPParagraphStroke];
+    });
+}
+
+- (FourCharCode)scriptParagraphBorderType
+{
+    id stroke = IWSParagraphBorder(self);
+    return stroke ? IWSParagraphBorderKind(stroke) : 'noST';
+}
+
+- (void)setScriptParagraphBorderType:(FourCharCode)kind
+{
+    id current = IWSParagraphBorder(self);
+    if (kind == 'noST') {
+        if (current) [self iws_setParagraphBorder:nil];
+        return;
+    }
+    id stroke = IWSParagraphBorderStroke(current, kind, nil, 0);
+    if (stroke) [self iws_setParagraphBorder:stroke];
+}
+
+- (id)scriptParagraphBorderColor
+{
+    id stroke = IWSParagraphBorder(self);
+    return stroke ? IWSColorFromModel([(id <TSDStroke>)stroke color]) : nil;
+}
+
+- (void)setScriptParagraphBorderColor:(id)color
+{
+    if (!IWSIsColorOrNone(color)) return;
+    id current = IWSParagraphBorder(self);
+    if (![color isKindOfClass:[NSColor class]]) {
+        if (current) [self iws_setParagraphBorder:nil];
+        return;
+    }
+    id stroke = IWSParagraphBorderStroke(current, current ? IWSParagraphBorderKind(current) : 'sold', IWSModelColor([color colorWithAlphaComponent:1]), 0);
+    if (stroke) [self iws_setParagraphBorder:stroke];
+}
+
+- (double)scriptParagraphBorderWidth
+{
+    id stroke = IWSParagraphBorder(self);
+    return stroke ? [(id <TSDStroke>)stroke width] : 0;
+}
+
+- (void)setScriptParagraphBorderWidth:(double)width
+{
+    if (width < 0 || width > 100) {
+        IWSFail(errAECoercionFail, @"The width of a border is from 0 to 100 points.");
+        return;
+    }
+    id current = IWSParagraphBorder(self);
+    if (width == 0) {
+        if (current) [self iws_setParagraphBorder:nil];
+        return;
+    }
+    id stroke = IWSParagraphBorderStroke(current, current ? IWSParagraphBorderKind(current) : 'sold', nil, width);
+    if (stroke) [self iws_setParagraphBorder:stroke];
+}
+
+- (id)scriptParagraphBorderPosition
+{
+    if (!IWSParagraphBorder(self)) return nil;
+    int position = [[self iwsValueForProperty:TSWPParagraphBorderType] intValue];
+    return @(IWSCodeForValue(IWSBorderPositions, 8, position));
+}
+
+- (void)setScriptParagraphBorderPosition:(id)value
+{
+    FourCharCode code = [value isKindOfClass:[NSNumber class]] ? [value unsignedIntValue] : 0;
+    int position = IWSValueForCode(IWSBorderPositions, 8, code);
+    if (IWSCodeForValue(IWSBorderPositions, 8, position) != code) {
+        IWSFail(errAECoercionFail, @"A border is above, below, above and below, or around the paragraph.");
+        return;
+    }
+    id current = IWSParagraphBorder(self);
+    IWSPerformGrouped([self iwsDocumentRoot], ^{
+        [self iwsSetValue:@(position) forProperty:TSWPParagraphBorderType];
+        if (!current) [self iwsSetValue:IWSParagraphBorderStroke(nil, 'sold', nil, 0) forProperty:TSWPParagraphStroke];
+    });
+}
+
+// The model keeps the offset across and down the page; the inspector sets
+// both to the one number.
+- (double)scriptParagraphBorderOffset
+{
+    return [(id)[self iwsValueForProperty:TSWPParagraphRuleOffset] dY];
+}
+
+- (void)setScriptParagraphBorderOffset:(double)offset
+{
+    if (offset < 0 || offset > 100) {
+        IWSFail(errAECoercionFail, @"The offset of a border is from 0 to 100 points.");
+        return;
+    }
+    [self iwsSetValue:[[NSClassFromString(@"TSWPRuleOffset") alloc] initWithDX:offset dY:offset] forProperty:TSWPParagraphRuleOffset];
 }
 
 // Line spacing is one value, a TSWPLineSpacing: a mode and an amount (a
@@ -644,6 +871,100 @@ static const unsigned int IWSTabAlignments[] = { 0, 'alft', 1, 'actr', 2, 'arit'
         [tabs insertTab:[[NSClassFromString(@"TSWPTab") alloc] initWithPosition:[position doubleValue] alignment:value leader:leader]];
     }
     [self iwsSetValue:tabs forProperty:TSWPTabs];
+}
+
+// The Tabs pane's Default Spacing (the distance between the tab stops that
+// follow those set) and Decimal Character (what a decimal tab stop lines
+// up). The pane keeps the spacing within these bounds, and the character to
+// one character.
+- (double)scriptDefaultTabSpacing { return [[self iwsValueForProperty:TSWPDefaultTabStops] doubleValue]; }
+
+- (void)setScriptDefaultTabSpacing:(id)value
+{
+    if (![value isKindOfClass:[NSNumber class]] || [value doubleValue] < 0.0139 || [value doubleValue] > 468) {
+        IWSFail(errAEEventFailed, @"Default tab spacing must be a number of points greater than 0 and at most 468.");
+        return;
+    }
+    [self iwsSetValue:@([value floatValue]) forProperty:TSWPDefaultTabStops];
+}
+
+- (NSString *)scriptDecimalTabCharacter { return [self iwsValueForProperty:TSWPDecimalTab]; }
+
+- (void)setScriptDecimalTabCharacter:(id)value
+{
+    if (![value isKindOfClass:[NSString class]] || [value length] != 1) {
+        IWSFail(errAEEventFailed, @"The decimal tab character must be one character, like \".\" or \",\".");
+        return;
+    }
+    [self iwsSetValue:value forProperty:TSWPDecimalTab];
+}
+
+@end
+
+#pragma mark - Spelling
+
+// The words that the spell checker finds misspelled in some text: those
+// that Check Spelling While Typing underlines, whether it is on or not. The
+// text's own checker (the one that underlines it) is asked to check the
+// text there and then, in the language of each paragraph, and its spelling
+// errors are taken, not its grammar ones. A misspelled word is text like
+// any other: setting it replaces it, as choosing a suggestion does.
+
+#define IWSMisspelledWordsKey @"scriptMisspelledWords"
+
+@interface IWSTextSpelling : NSObject
+@end
+
+@implementation IWSTextSpelling
+
+// Cocoa looks up properties by Cocoa class, and a misspelled word has one of
+// its own: it is TMAScriptTextStorage under another name.
+static Class IWSMisspelledWordClass(void)
+{
+    static Class class;
+    if (!class) {
+        class = objc_allocateClassPair(IWSTextStorageClass(), "IWSMisspelledWordText", 0);
+        if (class) objc_registerClassPair(class);
+        else class = NSClassFromString(@"IWSMisspelledWordText");
+    }
+    return class;
+}
+
+- (NSArray *)scriptMisspelledWords
+{
+    id storage = [self storage];
+    NSRange whole = [self storageRange];
+    NSMutableArray *words = [NSMutableArray array];
+    Class checkerClass = NSClassFromString(@"TSWPMacStorageSpellChecker");
+    if (!whole.length || ![checkerClass canCheckSpelling]) return words;
+    id checker = [checkerClass spellCheckerForStorage:storage];
+    if (!checker) return words;
+    [checker checkRange:whole async:NO];
+    NSUInteger place = whole.location, end = NSMaxRange(whole);
+    while (place < end) {
+        NSRange error = [checker firstErrorInRange:NSMakeRange(place, end - place)];
+        if (error.location == NSNotFound || error.location >= end || !error.length) break;
+        if (NSEqualRanges([checker rangeOfMisspelledWordAtCharIndex:error.location], error) && NSMaxRange(error) <= end) {
+            id word = IWSTextElementObject(self, storage, IWSMisspelledWordsKey, error, [words count], 'IWmW');
+            object_setClass(word, IWSMisspelledWordClass());
+            [words addObject:word];
+        }
+        place = NSMaxRange(error);
+    }
+    return words;
+}
+
+// The spell checker's guesses, as Spelling and Grammar shows them.
+- (NSArray *)scriptSuggestions
+{
+    NSArray *guesses = [NSClassFromString(@"TSWPMacStorageSpellChecker") suggestionsForRange:[self storageRange] inStorage:[self storage]];
+    return guesses ?: @[];
+}
+
++ (void)load
+{
+    IWSCopyMethods("IWSTextSpelling", "TMAScriptTextStorage");
+    IWSMisspelledWordClass();
 }
 
 @end

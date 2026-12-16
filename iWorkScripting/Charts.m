@@ -6,8 +6,10 @@
 //  (the names of the rows and columns, the values, and whether the rows or
 //  the columns are the series); title, legend, chart style, font and
 //  background; their axes and their series as objects with properties of
-//  their own. Makes "make new chart" give a chart of the type and with the
-//  data asked for, in one step for Undo.
+//  their own; and the fills of the chart, its plot area, its legend, its
+//  series and their data symbols, with the same properties as the fills of
+//  cells. Makes "make new chart" give a chart of the type and with the data
+//  asked for, in one step for Undo.
 //
 //  A chart on a page is a TSCHChartDrawableInfo, which owns a TSCHChartInfo:
 //  the chart type, a model (a grid of values with row and column names, cut
@@ -32,7 +34,7 @@
 //  cells they come from.
 //
 
-#import "iWorkScripting.h"
+#import "Tables.h"
 
 #pragma mark Helpers
 
@@ -65,6 +67,19 @@ static BOOL IWSChartFlag(id owner, int property)
 static void IWSChartSetValue(id owner, id value, int property)
 {
     id command = [NSClassFromString(@"TSCHCommandMutateProperties") commandToSetBoxedValue:value ?: [NSNull null] forProperty:property onStyleOwner:owner];
+    if (!command) { IWSFail(errAEEventFailed, @"This chart doesn't have that property."); return; }
+    IWSEnqueue(IWSDocumentRoot(owner), command);
+}
+
+// Changes several properties of one owner in one step for Undo, as the
+// inspector does when one control stands for more than one property (the
+// kind of a trendline and whether there is one). The values are keyed by
+// property number; NSNull is none.
+static void IWSChartSetValues(id owner, NSDictionary *values)
+{
+    id map = [NSClassFromString(@"TSSPropertyMap") propertyMap];
+    for (NSNumber *property in values) [map setBoxedObject:values[property] forProperty:[property intValue]];
+    id command = [NSClassFromString(@"TSCHCommandMutateProperties") commandToMutateStyleOwner:owner withPropertyMap:map];
     if (!command) { IWSFail(errAEEventFailed, @"This chart doesn't have that property."); return; }
     IWSEnqueue(IWSDocumentRoot(owner), command);
 }
@@ -326,6 +341,10 @@ static NSArray *IWSChartRowsFromScript(id value)
 // Whatever changes the formulas ends in a TNCommandChartMediatorSetEditingState,
 // the command of the chart's reference editor, with a new storage.
 enum { IWSFormulasData = 1, IWSFormulasRowLabels = 2, IWSFormulasColumnLabels = 3 };
+
+// The lists of the cells that custom error bars take their lengths from:
+// one formula for each series, or an empty one.
+enum { IWSFormulasPositiveErrors = 4, IWSFormulasNegativeErrors = 5, IWSFormulasXPositiveErrors = 6, IWSFormulasXNegativeErrors = 7 };
 
 enum { IWSEveryRow = 0xffff, IWSEveryColumn = 0xff };
 
@@ -592,14 +611,63 @@ static NSArray *IWSChartCellsOfFormula(id mediator, id formula, NSUInteger count
 
 #pragma mark - Number formats
 
-// The labels of an axis and the value labels of a series have a number
-// format (TSCHNumberFormat) and, beside it, a kind of format, which starts
-// out in Numbers as "same as source data": the format only shows once the
-// kind is "number".
-enum { IWSLabelFormatSameAsSource = 1, IWSLabelFormatNumber = 2 };
+// The labels of an axis and the value labels of a series have a kind of
+// format (TSCHLabelFormatType, the Data Format pop-up menu), which starts
+// out in Numbers as "same as source data", and a format for each kind: a
+// number format (TSCHNumberFormat) for numbers, currencies, percentages,
+// scientific notation and fractions, and format objects (TSUFormatObject)
+// for dates and times and for durations. A format only shows once the
+// labels have its kind; setting a part of one gives them that kind, as
+// choosing the kind in the inspector shows the controls of its format.
+enum {
+    IWSLabelFormatSameAsSource = 1, IWSLabelFormatNumber = 2, IWSLabelFormatCurrency = 3,
+    IWSLabelFormatPercentage = 4, IWSLabelFormatScientific = 5, IWSLabelFormatDateTime = 7,
+    IWSLabelFormatFraction = 8, IWSLabelFormatCustom = 9, IWSLabelFormatDuration = 10,
+    IWSLabelFormatPredefinedCustom = 11
+};
+
+// The kinds of format a script can give labels, with the scripting codes of
+// the stock format enumeration and the number format's own kind of format
+// (TSUFormatType) for each; the custom formats of the document (kinds 9 and
+// 11) are not among them, but are given by name.
+static const int IWSLabelFormatKinds[] = { IWSLabelFormatSameAsSource, IWSLabelFormatNumber, IWSLabelFormatCurrency, IWSLabelFormatPercentage, IWSLabelFormatScientific, IWSLabelFormatDateTime, IWSLabelFormatFraction, IWSLabelFormatDuration };
+static const FourCharCode IWSLabelFormatCodes[] = { 'faut', 'nmbr', 'fcur', 'fper', 'fsci', 'fdtm', 'ffra', 'fdur' };
+static const int IWSLabelNumberFormatTypes[] = { 0, 256, 257, 258, 259, 0, 262, 0 };
+enum { IWSLabelFormatCount = 8 };
 
 // TSCHNumberFormat's number of decimal places for "as many as needed".
 enum { IWSAutomaticDecimalPlaces = 253 };
+
+// The properties that hold the formats of the labels of an axis and of the
+// value labels of a series.
+typedef struct {
+    int number, kind, date, duration;
+} IWSLabelFormatProperties;
+
+static const IWSLabelFormatProperties IWSAxisLabelFormats = { TSCHChartAxisNumberFormat, TSCHChartAxisNumberFormatType, TSCHChartAxisDateFormat, TSCHChartAxisDurationFormat };
+static const IWSLabelFormatProperties IWSValueLabelFormats = { TSCHChartSeriesNumberFormat, TSCHChartSeriesNumberFormatType, TSCHChartSeriesDateFormat, TSCHChartSeriesDurationFormat };
+
+// The negative number styles and fraction accuracies, by the codes of the
+// Table Additions' enumerations. Charts show negative numbers with a minus
+// sign or in parentheses, not in red. A fraction accuracy is a denominator,
+// or minus the number of digits it may have.
+static const FourCharCode IWSChartNegativeStyleCodes[] = { 'NSmi', 'NSrd', 'NSpa', 'NSrp' };
+static const FourCharCode IWSChartFractionCodes[] = { 'FAd1', 'FAd2', 'FAd3', 'FAh2', 'FAh4', 'FAh8', 'FA16', 'FA10', 'FA1C' };
+static const int IWSChartFractionAccuracies[] = { -1, -2, -3, 2, 4, 8, 16, 10, 100 };
+static const FourCharCode IWSChartDurationUnitCodes[] = { 'DUwk', 'DUdy', 'DUhr', 'DUmn', 'DUsc', 'DUms' };
+static const FourCharCode IWSChartDurationStyleCodes[] = { 'DSno', 'DSsh', 'DSlg' };
+
+static int IWSChartIndexOfCode(id value, const FourCharCode *codes, int count)
+{
+    if (![value isKindOfClass:[NSNumber class]]) return -1;
+    for (int index = 0; index < count; index++) if (codes[index] == [value unsignedIntValue]) return index;
+    return -1;
+}
+
+static int IWSChartLabelFormatKind(id owner, IWSLabelFormatProperties properties)
+{
+    return [owner intValueForProperty:properties.kind defaultValue:IWSLabelFormatSameAsSource];
+}
 
 static id IWSChartNumberFormat(id owner, int property)
 {
@@ -607,13 +675,75 @@ static id IWSChartNumberFormat(id owner, int property)
     return [format isKindOfClass:NSClassFromString(@"TSCHNumberFormat")] ? format : nil;
 }
 
-static void IWSChangeChartNumberFormat(id owner, int property, int typeProperty, void (^change)(id format))
+// The number format of labels whose kind of format uses one; nil for the
+// others.
+static id IWSChartNumberFormatShown(id owner, IWSLabelFormatProperties properties, int kind)
 {
-    id format = [IWSChartNumberFormat(owner, property) mutableCopy] ?: [[NSClassFromString(@"TSCHNumberFormat") defaultDecimalNumberFormat] mutableCopy];
+    int current = IWSChartLabelFormatKind(owner, properties);
+    if (kind ? current != kind : (current == IWSLabelFormatSameAsSource || current == IWSLabelFormatDateTime || current == IWSLabelFormatDuration)) return nil;
+    return IWSChartNumberFormat(owner, properties.number);
+}
+
+// Changes the number format of labels and, in the same step, gives them a
+// kind of format: the one asked for, or, for labels that show the source
+// data's format, the number format's own kind.
+static void IWSChangeChartNumberFormat(id owner, IWSLabelFormatProperties properties, int kind, void (^change)(id format))
+{
+    id format = [IWSChartNumberFormat(owner, properties.number) mutableCopy] ?: [[NSClassFromString(@"TSCHNumberFormat") defaultDecimalNumberFormat] mutableCopy];
     if (!format) { IWSFail(errAEEventFailed, @"These labels have no number format."); return; }
+    for (int index = 0; index < IWSLabelFormatCount; index++) {
+        if (kind && IWSLabelFormatKinds[index] == kind && IWSLabelNumberFormatTypes[index]) [format setFormatType:IWSLabelNumberFormatTypes[index]];
+    }
     change(format);
-    IWSChartSetValue(owner, [format copy], property);
-    if ([owner intValueForProperty:typeProperty defaultValue:IWSLabelFormatNumber] <= IWSLabelFormatSameAsSource) IWSChartSetValue(owner, @(IWSLabelFormatNumber), typeProperty);
+    NSMutableDictionary *values = [NSMutableDictionary dictionaryWithObject:[format copy] forKey:@(properties.number)];
+    if (!kind && IWSChartLabelFormatKind(owner, properties) <= IWSLabelFormatSameAsSource) {
+        kind = [NSClassFromString(@"TSCHNumberFormat") supportsFormatType:[format formatType]] ? [NSClassFromString(@"TSCHNumberFormat") labelFormatTypeFromTSUFormatType:[format formatType]] : IWSLabelFormatNumber;
+    }
+    if (kind) values[@(properties.kind)] = @(kind);
+    IWSChartSetValues(owner, values);
+}
+
+// The same for the format of dates and times or of durations.
+static void IWSChangeChartFormatObject(id owner, IWSLabelFormatProperties properties, int kind, void (^change)(id format))
+{
+    int property = kind == IWSLabelFormatDateTime ? properties.date : properties.duration;
+    id format = IWSChartValue(owner, property);
+    if (![format isKindOfClass:NSClassFromString(@"TSUFormatObject")]) {
+        Class formats = NSClassFromString(@"TSUFormatObject");
+        format = kind == IWSLabelFormatDateTime ? [formats defaultDateFormat] : [formats defaultDurationFormat];
+    }
+    format = [format mutableCopy];
+    if (!format) { IWSFail(errAEEventFailed, @"These labels have no format for that."); return; }
+    change(format);
+    IWSChartSetValues(owner, @{ @(property): [format copy], @(properties.kind): @(kind) });
+}
+
+// "number" is answered as the class of that name, which is what a script
+// compiles the word to, as the stock format property of cells does.
+static id IWSChartLabelFormat(id owner, IWSLabelFormatProperties properties)
+{
+    int kind = IWSChartLabelFormatKind(owner, properties);
+    for (int index = 0; index < IWSLabelFormatCount; index++) {
+        if (IWSLabelFormatKinds[index] != kind) continue;
+        return kind == IWSLabelFormatNumber ? [NSAppleEventDescriptor descriptorWithTypeCode:'nmbr'] : @(IWSLabelFormatCodes[index]);
+    }
+    return nil;
+}
+
+static void IWSSetChartLabelFormat(id owner, IWSLabelFormatProperties properties, id value)
+{
+    FourCharCode code = [value isKindOfClass:[NSAppleEventDescriptor class]] ? [value typeCodeValue] : [value isKindOfClass:[NSNumber class]] ? [value unsignedIntValue] : 0;
+    if (code == 'fdcm') code = 'nmbr';
+    int index = IWSChartIndexOfCode(@(code), IWSLabelFormatCodes, IWSLabelFormatCount);
+    if (index < 0) { IWSFail(errAEEventFailed, @"The labels of a chart can have the format automatic (that of the data), number, currency, percent, scientific, fraction, date and time, or duration."); return; }
+    int kind = IWSLabelFormatKinds[index];
+    if (IWSLabelNumberFormatTypes[index]) {
+        IWSChangeChartNumberFormat(owner, properties, kind, ^(id format) { });
+    } else if (kind == IWSLabelFormatDateTime || kind == IWSLabelFormatDuration) {
+        IWSChangeChartFormatObject(owner, properties, kind, ^(id format) { });
+    } else {
+        IWSChartSetValue(owner, @(kind), properties.kind);
+    }
 }
 
 static id IWSChartDecimalPlaces(id owner, int property)
@@ -623,22 +753,508 @@ static id IWSChartDecimalPlaces(id owner, int property)
     return @([format decimalPlaces]);
 }
 
-static void IWSSetChartDecimalPlaces(id owner, id value, int property, int typeProperty)
+static void IWSSetChartDecimalPlaces(id owner, id value, IWSLabelFormatProperties properties)
 {
     value = IWSChartNilForNull(value);
     if (value && !IWSChartIsNumber(value, 0, 30)) { IWSFail(errAEEventFailed, @"Decimal places must be a number between 0 and 30, or missing value for as many as needed."); return; }
-    IWSChangeChartNumberFormat(owner, property, typeProperty, ^(id format) {
+    IWSChangeChartNumberFormat(owner, properties, 0, ^(id format) {
         [format setDecimalPlaces:value ? [value unsignedIntValue] : IWSAutomaticDecimalPlaces];
     });
 }
 
-static void IWSSetChartAffix(id owner, id value, BOOL prefix, int property, int typeProperty)
+static void IWSSetChartAffix(id owner, id value, BOOL prefix, IWSLabelFormatProperties properties)
 {
     if (![value isKindOfClass:[NSString class]]) { IWSFail(errAECoercionFail, @"A prefix or suffix is text."); return; }
-    IWSChangeChartNumberFormat(owner, property, typeProperty, ^(id format) {
+    IWSChangeChartNumberFormat(owner, properties, 0, ^(id format) {
         if (prefix) [format setPrefixString:value];
         else [format setSuffixString:value];
     });
+}
+
+// Numbers, currencies and percentages have a style for negative numbers.
+static id IWSChartNegativeStyle(id owner, IWSLabelFormatProperties properties)
+{
+    int kind = IWSChartLabelFormatKind(owner, properties);
+    if (kind != IWSLabelFormatNumber && kind != IWSLabelFormatCurrency && kind != IWSLabelFormatPercentage) return nil;
+    int style = [IWSChartNumberFormat(owner, properties.number) negativeStyle];
+    return style >= 0 && style < 4 ? @(IWSChartNegativeStyleCodes[style]) : nil;
+}
+
+static void IWSSetChartNegativeStyle(id owner, IWSLabelFormatProperties properties, id value)
+{
+    int style = IWSChartIndexOfCode(value, IWSChartNegativeStyleCodes, 4);
+    if (style < 0) { IWSFail(errAECoercionFail, @"Not a style for negative numbers."); return; }
+    if (style != 0 && style != 2) { IWSFail(errAEEventFailed, @"Charts show negative numbers with a minus sign or in parentheses."); return; }
+    IWSChangeChartNumberFormat(owner, properties, 0, ^(id format) { [format setNegativeStyle:style]; });
+}
+
+static id IWSChartCurrencyCode(id owner, IWSLabelFormatProperties properties)
+{
+    return [IWSChartNumberFormatShown(owner, properties, IWSLabelFormatCurrency) currencyCode];
+}
+
+static void IWSSetChartCurrencyCode(id owner, IWSLabelFormatProperties properties, id code)
+{
+    Class formatter = NSClassFromString(@"TSUNumberFormatter");
+    if (![code isKindOfClass:[NSString class]] || ![[formatter availableCurrencyCodes] containsObject:[code uppercaseString]]) {
+        IWSFail(errAECoercionFail, @"The currency code must be the three letters of a currency, like “USD”.");
+        return;
+    }
+    IWSChangeChartNumberFormat(owner, properties, IWSLabelFormatCurrency, ^(id format) { [format setCurrencyCode:[code uppercaseString]]; });
+}
+
+static BOOL IWSChartAccountingStyle(id owner, IWSLabelFormatProperties properties)
+{
+    return [IWSChartNumberFormatShown(owner, properties, IWSLabelFormatCurrency) useAccountingStyle];
+}
+
+static void IWSSetChartAccountingStyle(id owner, IWSLabelFormatProperties properties, BOOL flag)
+{
+    IWSChangeChartNumberFormat(owner, properties, IWSLabelFormatCurrency, ^(id format) { [format setUseAccountingStyle:flag]; });
+}
+
+static id IWSChartFractionAccuracy(id owner, IWSLabelFormatProperties properties)
+{
+    id format = IWSChartNumberFormatShown(owner, properties, IWSLabelFormatFraction);
+    if (!format) return nil;
+    for (int index = 0; index < 9; index++) if (IWSChartFractionAccuracies[index] == [format fractionAccuracy]) return @(IWSChartFractionCodes[index]);
+    return nil;
+}
+
+static void IWSSetChartFractionAccuracy(id owner, IWSLabelFormatProperties properties, id value)
+{
+    int index = IWSChartIndexOfCode(value, IWSChartFractionCodes, 9);
+    if (index < 0) { IWSFail(errAECoercionFail, @"Not a fraction accuracy."); return; }
+    IWSChangeChartNumberFormat(owner, properties, IWSLabelFormatFraction, ^(id format) { [format setFractionAccuracy:IWSChartFractionAccuracies[index]]; });
+}
+
+static id IWSChartFormatObjectShown(id owner, IWSLabelFormatProperties properties, int kind)
+{
+    if (IWSChartLabelFormatKind(owner, properties) != kind) return nil;
+    id format = IWSChartValue(owner, kind == IWSLabelFormatDateTime ? properties.date : properties.duration);
+    return [format isKindOfClass:NSClassFromString(@"TSUFormatObject")] ? format : nil;
+}
+
+static id IWSChartDateOrTimeFormat(id owner, IWSLabelFormatProperties properties, BOOL time)
+{
+    id format = IWSChartFormatObjectShown(owner, properties, IWSLabelFormatDateTime);
+    NSString *pattern = time ? [format timeFormat] : [format dateFormat];
+    return [pattern length] ? pattern : nil;
+}
+
+static void IWSSetChartDateOrTimeFormat(id owner, IWSLabelFormatProperties properties, id value, BOOL time)
+{
+    value = IWSChartNilForNull(value);
+    if (value && ![value isKindOfClass:[NSString class]]) {
+        IWSFail(errAECoercionFail, @"A date or time format is a pattern like “M/d/yy” or “h:mm a”, or missing value for none.");
+        return;
+    }
+    IWSChangeChartFormatObject(owner, properties, IWSLabelFormatDateTime, ^(id format) {
+        if (time) [format setTimeFormat:value ?: @""];
+        else [format setDateFormat:value ?: @""];
+    });
+}
+
+// The units of a duration format are bits: weeks 1, days 2, … milliseconds 32.
+static id IWSChartDurationUnit(id owner, IWSLabelFormatProperties properties, BOOL largest)
+{
+    id format = IWSChartFormatObjectShown(owner, properties, IWSLabelFormatDuration);
+    if (!format) return nil;
+    int unit = [(largest ? [format durationUnitLargest] : [format durationUnitSmallest]) intValue];
+    for (int index = 0; index < 6; index++) if (unit == 1 << index) return @(IWSChartDurationUnitCodes[index]);
+    return nil;
+}
+
+static void IWSSetChartDurationUnit(id owner, IWSLabelFormatProperties properties, id value, BOOL largest)
+{
+    int index = IWSChartIndexOfCode(value, IWSChartDurationUnitCodes, 6);
+    if (index < 0) { IWSFail(errAECoercionFail, @"Not a duration unit."); return; }
+    id current = IWSChartFormatObjectShown(owner, properties, IWSLabelFormatDuration) ?: [NSClassFromString(@"TSUFormatObject") defaultDurationFormat];
+    int other = [(largest ? [current durationUnitSmallest] : [current durationUnitLargest]) intValue];
+    if (largest ? (1 << index) > other : (1 << index) < other) { IWSFail(errAEEventFailed, @"The smallest duration unit can't be larger than the largest."); return; }
+    IWSChangeChartFormatObject(owner, properties, IWSLabelFormatDuration, ^(id format) {
+        if (largest) [format setDurationUnitLargest:@(1 << index)];
+        else [format setDurationUnitSmallest:@(1 << index)];
+        [format setDurationUnitsAutomatic:@NO];
+    });
+}
+
+static id IWSChartDurationStyle(id owner, IWSLabelFormatProperties properties)
+{
+    id format = IWSChartFormatObjectShown(owner, properties, IWSLabelFormatDuration);
+    int style = [[format durationStyle] intValue];
+    return format && style >= 0 && style < 3 ? @(IWSChartDurationStyleCodes[style]) : nil;
+}
+
+static void IWSSetChartDurationStyle(id owner, IWSLabelFormatProperties properties, id value)
+{
+    int style = IWSChartIndexOfCode(value, IWSChartDurationStyleCodes, 3);
+    if (style < 0) { IWSFail(errAECoercionFail, @"Not a style of duration."); return; }
+    IWSChangeChartFormatObject(owner, properties, IWSLabelFormatDuration, ^(id format) { [format setDurationStyle:@(style)]; });
+}
+
+static BOOL IWSChartAutomaticDurationUnits(id owner, IWSLabelFormatProperties properties)
+{
+    return [[IWSChartFormatObjectShown(owner, properties, IWSLabelFormatDuration) durationUnitsAutomatic] boolValue];
+}
+
+static void IWSSetChartAutomaticDurationUnits(id owner, IWSLabelFormatProperties properties, BOOL flag)
+{
+    IWSChangeChartFormatObject(owner, properties, IWSLabelFormatDuration, ^(id format) { [format setDurationUnitsAutomatic:@(flag)]; });
+}
+
+// A custom format of the document (one made with the Custom Format sheet,
+// for cells or for a chart): the labels' format then refers to it by its
+// key in the document's list. A custom format for numbers is the number
+// format of the labels, one for dates and times their date format.
+// TSCHChartGridValueType: what the values of the chart's data are.
+enum { IWSChartGridValueDate = 2 };
+
+static id IWSChartCustomFormatName(id owner, IWSLabelFormatProperties properties)
+{
+    int kind = IWSChartLabelFormatKind(owner, properties);
+    if (kind != IWSLabelFormatCustom && kind != IWSLabelFormatPredefinedCustom) return nil;
+    for (NSNumber *property in @[ @(properties.number), @(properties.date) ]) {
+        id format = IWSChartValue(owner, [property intValue]);
+        if (![format respondsToSelector:@selector(isCustom)] || ![format isCustom]) continue;
+        return [[[IWSDocumentRoot(owner) customFormatList] customFormatWrapperForKey:[format customFormatListKey]] formatName];
+    }
+    return nil;
+}
+
+static void IWSSetChartCustomFormatName(id owner, IWSLabelFormatProperties properties, id name)
+{
+    if (![name isKindOfClass:[NSString class]]) { IWSFail(errAECoercionFail, @"The name of a custom format is text."); return; }
+    id list = [IWSDocumentRoot(owner) customFormatList];
+    id wrapper = nil;
+    unsigned key = 0;
+    for (NSNumber *number in [list allNumberKeys]) {
+        id candidate = [list customFormatWrapperForKey:[number unsignedIntValue]];
+        if (![[candidate formatName] isEqualToString:name]) continue;
+        wrapper = candidate;
+        key = [number unsignedIntValue];
+        break;
+    }
+    if (!wrapper) { IWSFail(errAEEventFailed, @"The document has no custom format named \"%@\".", name); return; }
+    IWSCellFormat format;
+    memset(&format, 0, sizeof(format));
+    format.type = [wrapper formatType];
+    format.custom.formatID = key;
+    // As in the Data Format menu: custom formats for dates and times for
+    // labels of dates, for numbers for the others.
+    BOOL dates = [owner gridValueType] == IWSChartGridValueDate;
+    if ((format.type == IWSFormatTypeCustomNumber && dates) || (format.type == IWSFormatTypeCustomDateTime && !dates)) {
+        IWSFail(errAEEventFailed, dates ? @"These labels are dates; give them a custom format for dates and times." : @"These labels are numbers; give them a custom format for numbers.");
+        return;
+    }
+    if (format.type == IWSFormatTypeCustomNumber) {
+        id current = IWSChartNumberFormat(owner, properties.number);
+        id numberFormat = [NSClassFromString(@"TSCHNumberFormat") numberFormatWithFormatStruct:format prefixString:[current prefixString] ?: @"" suffixString:[current suffixString] ?: @""];
+        IWSChartSetValues(owner, @{ @(properties.kind): @(IWSLabelFormatCustom), @(properties.number): numberFormat });
+    } else if (format.type == IWSFormatTypeCustomDateTime) {
+        id dateFormat = [[NSClassFromString(@"TSUFormatObject") alloc] initWithTSUFormatFormatStruct:format];
+        IWSChartSetValues(owner, @{ @(properties.kind): @(IWSLabelFormatCustom), @(properties.date): dateFormat });
+    } else {
+        IWSFail(errAEEventFailed, @"A custom format for text doesn't format the labels of a chart.");
+    }
+}
+
+#pragma mark - Lines
+
+// A line that a chart draws for a series (its trendline, its error bars)
+// is a TSDStroke property of the series; one that isn't drawn has a null
+// stroke.
+static id IWSChartStroke(id owner, int property)
+{
+    id stroke = IWSChartValue(owner, property);
+    return stroke && ![stroke isNullStroke] ? stroke : nil;
+}
+
+static id IWSChartStrokeColor(id owner, int property)
+{
+    id stroke = IWSChartStroke(owner, property);
+    return stroke ? [IWSColorFromModel([(id <TSDStroke>)stroke color]) colorWithAlphaComponent:1.0] : nil;
+}
+
+static double IWSChartStrokeWidth(id owner, int property)
+{
+    return [(id <TSDStroke>)IWSChartStroke(owner, property) width];
+}
+
+// The kinds of line of the stroke kind enumeration that the inspector's
+// stroke pop-up menu has.
+static id IWSChartStrokeType(id owner, int property)
+{
+    id stroke = IWSChartStroke(owner, property);
+    if (!stroke) return @((FourCharCode)'noST');
+    id pattern = [(id <TSDStroke>)stroke pattern];
+    Class patterns = NSClassFromString(@"TSDStrokePattern");
+    if ([pattern isEqual:[patterns shortDashPattern]]) return @((FourCharCode)'dshs');
+    if ([pattern isEqual:[patterns longDashPattern]]) return @((FourCharCode)'dshl');
+    if ([pattern isRoundDash]) return @((FourCharCode)'IWrd');
+    if ([pattern isDash]) return @((FourCharCode)'dshm');
+    return @((FourCharCode)'sold');
+}
+
+// Changes a line, which starts as a solid black line one point wide if
+// there is none.
+static void IWSChangeChartStroke(id owner, int property, void (^change)(id stroke))
+{
+    id stroke = IWSChartValue(owner, property) ?: [NSClassFromString(@"TSDStroke") strokeWithColor:IWSModelColor([NSColor blackColor]) width:1];
+    stroke = [stroke mutableCopy];
+    if ([stroke isNullStroke]) [stroke setPattern:[NSClassFromString(@"TSDStrokePattern") solidPattern]];
+    change(stroke);
+    IWSChartSetValue(owner, stroke, property);
+}
+
+static void IWSSetChartStrokeColor(id owner, int property, id color)
+{
+    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"The color of a line must be a color."); return; }
+    IWSChangeChartStroke(owner, property, ^(id stroke) { [stroke setColor:IWSModelColor([color colorWithAlphaComponent:1.0])]; });
+}
+
+static void IWSSetChartStrokeWidth(id owner, int property, id width)
+{
+    if (!IWSChartIsNumber(width, 0, 1000)) { IWSFail(errAEEventFailed, @"The width of a line must be a number of points between 0 and 1000."); return; }
+    IWSChangeChartStroke(owner, property, ^(id stroke) {
+        if ([width doubleValue] > 0) [stroke setWidth:[width doubleValue]];
+        else [stroke setPattern:[NSClassFromString(@"TSDStrokePattern") emptyPattern]];
+    });
+}
+
+static void IWSSetChartStrokeType(id owner, int property, id value)
+{
+    Class patterns = NSClassFromString(@"TSDStrokePattern");
+    id pattern = nil;
+    switch ([value isKindOfClass:[NSNumber class]] ? [value unsignedIntValue] : 0) {
+        case 'noST': pattern = [patterns emptyPattern]; break;
+        case 'sold': pattern = [patterns solidPattern]; break;
+        case 'dshs': pattern = [patterns shortDashPattern]; break;
+        case 'dshm': pattern = [patterns mediumDashPattern]; break;
+        case 'dshl': pattern = [patterns longDashPattern]; break;
+        case 'IWrd': pattern = [patterns roundDashPattern]; break;
+    }
+    if (!pattern) { IWSFail(errAEEventFailed, @"The lines of a chart are solid, dashed (short, medium or long dash), dotted (round dash), or no stroke."); return; }
+    IWSChangeChartStroke(owner, property, ^(id stroke) { [stroke setPattern:pattern]; });
+}
+
+#pragma mark - Shadows
+
+// The shadows a chart casts (of its series, its legend, the trendlines and
+// error bars of a series, and of the text of its labels) are TSDShadow
+// properties; one that isn't cast is null. To a script such a shadow is a
+// "chart shadow" record, or missing value for none; the shadow of a series
+// is given by the shadow properties of items instead.
+static NSString *const IWSChartShadowAngleKey = @"shadowAngle";
+static NSString *const IWSChartShadowBlurKey = @"shadowBlur";
+static NSString *const IWSChartShadowColorKey = @"shadowColor";
+static NSString *const IWSChartShadowOffsetKey = @"shadowOffset";
+static NSString *const IWSChartShadowOpacityKey = @"shadowOpacity";
+
+static id IWSChartShadowOfValue(id shadow)
+{
+    return [shadow isKindOfClass:NSClassFromString(@"TSDShadow")] && [shadow isEnabled] ? shadow : nil;
+}
+
+static id IWSChartShadow(id owner, int property)
+{
+    return IWSChartShadowOfValue([(id <TSSStyle>)owner valueForProperty:property]);
+}
+
+// The shadow that the Shadow checkbox of the Format inspector gives.
+static id IWSDefaultChartShadow(void)
+{
+    CGColorRef black = [[NSClassFromString(@"TSUColor") blackColor] CGColor];
+    return [NSClassFromString(@"TSDShadow") shadowWithAngle:315 offset:6 radius:10 opacity:0.75 color:black enabled:YES];
+}
+
+static id IWSChartShadowRecord(id shadow)
+{
+    if (!shadow) return [NSNull null];
+    NSColor *color = [IWSColorFromModel([shadow TSUColor]) colorWithAlphaComponent:1.0];
+    return @{
+        IWSChartShadowAngleKey: @([shadow angle]), IWSChartShadowBlurKey: @([shadow radius]),
+        IWSChartShadowColorKey: color ?: [NSColor blackColor], IWSChartShadowOffsetKey: @([shadow offset]),
+        IWSChartShadowOpacityKey: @(round([(id <TSDShadow>)shadow opacity] * 100)),
+    };
+}
+
+// A shadow changed by one value of a record, or by one of the shadow
+// properties of a series; NO, with the error set, for a bad value.
+static BOOL IWSChangeChartShadow(id shadow, NSString *key, id value)
+{
+    if ([key isEqualToString:IWSChartShadowColorKey]) {
+        if (![value isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"Shadow color must be a color."); return NO; }
+        // The shadow's color carries its opacity too.
+        CGFloat opacity = [(id <TSDShadow>)shadow opacity];
+        [shadow setTSUColor:IWSModelColor([value colorWithAlphaComponent:1.0])];
+        [(id <TSDShadow>)shadow setOpacity:opacity];
+        return YES;
+    }
+    double maximum = [key isEqualToString:IWSChartShadowAngleKey] ? 360 : [key isEqualToString:IWSChartShadowOpacityKey] ? 100 : 1000;
+    if (!IWSChartIsNumber(value, 0, maximum)) {
+        NSString *name = [key isEqualToString:IWSChartShadowAngleKey] ? @"Shadow angle" : [key isEqualToString:IWSChartShadowBlurKey] ? @"Shadow blur" : [key isEqualToString:IWSChartShadowOffsetKey] ? @"Shadow offset" : @"Shadow opacity";
+        IWSFail(errAEEventFailed, @"%@ must be a number from 0 to %g.", name, maximum);
+        return NO;
+    }
+    double number = [value doubleValue];
+    if ([key isEqualToString:IWSChartShadowAngleKey]) [shadow setAngle:number];
+    else if ([key isEqualToString:IWSChartShadowBlurKey]) [shadow setRadius:number];
+    else if ([key isEqualToString:IWSChartShadowOffsetKey]) [shadow setOffset:number];
+    else [(id <TSDShadow>)shadow setOpacity:number / 100];
+    return YES;
+}
+
+// The shadow (or NSNull) for a chart shadow record or missing value,
+// starting from the shadow there is; nil, with the error set, for a bad
+// record. What the record leaves out stays as it is.
+static id IWSChartShadowFromRecord(id value, id current)
+{
+    value = IWSChartNilForNull(value);
+    if (!value) return [NSNull null];
+    if (![value isKindOfClass:[NSDictionary class]]) return IWSFail(errAECoercionFail, @"A shadow is a record of shadow angle, shadow blur, shadow color, shadow offset and shadow opacity, or missing value for none.");
+    id shadow = [current ?: IWSDefaultChartShadow() mutableCopy];
+    [shadow setEnabled:YES];
+    for (NSString *key in @[ IWSChartShadowAngleKey, IWSChartShadowBlurKey, IWSChartShadowColorKey, IWSChartShadowOffsetKey, IWSChartShadowOpacityKey ]) {
+        if (value[key] && !IWSChangeChartShadow(shadow, key, value[key])) return nil;
+    }
+    return shadow;
+}
+
+static void IWSSetChartShadow(id owner, int property, id value)
+{
+    id shadow = IWSChartShadowFromRecord(value, IWSChartShadow(owner, property));
+    if (shadow) IWSChartSetValue(owner, shadow, property);
+}
+
+#pragma mark - Text
+
+// The text of a chart's title and legend, of the labels and title of an
+// axis and of the value labels of a series has a paragraph style that the
+// chart keeps in a list of its own; the owner of the text names it by its
+// index. The text inspector changes it with a TSCHCommandStyleSwap, which
+// puts a variation of the style in the list and points the owner at it, so
+// that other text that had the same style keeps it.
+//
+// To a script the looks of such text are a "chart font" record.
+static NSString *const IWSChartFontNameKey = @"fontName";
+static NSString *const IWSChartFontSizeKey = @"fontSize";
+static NSString *const IWSChartTextColorKey = @"textColor";
+static NSString *const IWSChartBoldKey = @"bold";
+static NSString *const IWSChartItalicKey = @"italic";
+static NSString *const IWSChartUnderlineKey = @"underlineType";
+static NSString *const IWSChartStrikethroughKey = @"strikethroughType";
+static NSString *const IWSChartTextBackgroundKey = @"characterBackgroundColor";
+static NSString *const IWSChartAlignmentKey = @"alignment";
+static NSString *const IWSChartTextShadowKey = @"textShadow";
+
+static const FourCharCode IWSChartUnderlineCodes[] = { 'noUT', 'sngl', 'dubl' };
+static const FourCharCode IWSChartStrikethroughCodes[] = { 'noSU', 'sStk', 'dStk' };
+// TSWPAlignment: left, right, center, justified, natural.
+static const FourCharCode IWSChartAlignmentCodes[] = { 'alft', 'arit', 'actr', 'ajst', 'aaut' };
+
+static id IWSChartParagraphStyle(id chart, id owner, int indexProperty)
+{
+    int index = [owner intValueForProperty:indexProperty defaultValue:-1];
+    NSArray *styles = [chart paragraphStyles];
+    return index >= 0 && index < (int)[styles count] ? styles[index] : nil;
+}
+
+static NSDictionary *IWSChartFont(id chart, id owner, int indexProperty)
+{
+    id style = IWSChartParagraphStyle(chart, owner, indexProperty);
+    if (!style) return nil;
+    NSMutableDictionary *font = [NSMutableDictionary dictionary];
+    id name = [(id <TSSStyle>)style valueForProperty:TSWPFontName];
+    if ([name isKindOfClass:[NSString class]]) font[IWSChartFontNameKey] = name;
+    font[IWSChartFontSizeKey] = @(round([style floatValueForProperty:TSWPFontSize] * 100) / 100);
+    NSColor *color = IWSColorFromModel([(id <TSSStyle>)style valueForProperty:TSWPFontColor]);
+    if (color) font[IWSChartTextColorKey] = color;
+    font[IWSChartBoldKey] = @([style intValueForProperty:TSWPBold] != 0);
+    font[IWSChartItalicKey] = @([style intValueForProperty:TSWPItalic] != 0);
+    int underline = [style intValueForProperty:TSWPUnderline], strikethrough = [style intValueForProperty:TSWPStrikethru];
+    font[IWSChartUnderlineKey] = @(IWSChartUnderlineCodes[underline >= 0 && underline < 3 ? underline : 0]);
+    font[IWSChartStrikethroughKey] = @(IWSChartStrikethroughCodes[strikethrough >= 0 && strikethrough < 3 ? strikethrough : 0]);
+    id background = [(id <TSSStyle>)style valueForProperty:TSWPTextBackground];
+    font[IWSChartTextBackgroundKey] = (background && background != [NSNull null] ? IWSColorFromModel(background) : nil) ?: [NSNull null];
+    int alignment = [style intValueForProperty:TSWPAlignment];
+    font[IWSChartAlignmentKey] = @(IWSChartAlignmentCodes[alignment >= 0 && alignment < 5 ? alignment : 4]);
+    font[IWSChartTextShadowKey] = IWSChartShadowRecord(IWSChartShadowOfValue([(id <TSSStyle>)style valueForProperty:TSWPTextShadow]));
+    return font;
+}
+
+// The paragraph style properties for a chart font record, given the style
+// there is; nil, with the error set, for a bad record. What the record
+// leaves out stays as it is.
+static NSDictionary *IWSChartFontMutations(id value, id style)
+{
+    if (![value isKindOfClass:[NSDictionary class]]) {
+        return IWSFail(errAECoercionFail, @"A chart font is a record of font name, font size, text color, bold, italic, underline type, strikethrough type, character background color, alignment and text shadow.");
+    }
+    NSMutableDictionary *mutations = [NSMutableDictionary dictionary];
+    id name = value[IWSChartFontNameKey];
+    if (name) {
+        NSFont *font = [name isKindOfClass:[NSString class]] ? [NSFont fontWithName:name size:12] : nil;
+        if (!font) return IWSFail(errAEEventFailed, @"There is no font of that name.");
+        mutations[@(TSWPFontName)] = [font fontName];
+    }
+    id size = value[IWSChartFontSizeKey];
+    if (size) {
+        if (!IWSChartIsNumber(size, 1, 2000)) return IWSFail(errAEEventFailed, @"The font size must be a number of points, 1 or more.");
+        mutations[@(TSWPFontSize)] = @([size floatValue]);
+    }
+    id color = value[IWSChartTextColorKey];
+    if (color) {
+        if (![color isKindOfClass:[NSColor class]]) return IWSFail(errAECoercionFail, @"A text color is a color.");
+        mutations[@(TSWPFontColor)] = IWSModelColor(color);
+    }
+    NSDictionary *flags = @{ IWSChartBoldKey: @(TSWPBold), IWSChartItalicKey: @(TSWPItalic) };
+    for (NSString *key in flags) {
+        id flag = value[key];
+        if (!flag) continue;
+        if (![flag isKindOfClass:[NSNumber class]]) return IWSFail(errAECoercionFail, @"Bold and italic are true or false.");
+        mutations[flags[key]] = @([flag boolValue] ? 1 : 0);
+    }
+    if (value[IWSChartUnderlineKey]) {
+        int underline = IWSChartIndexOfCode(value[IWSChartUnderlineKey], IWSChartUnderlineCodes, 3);
+        if (underline < 0) return IWSFail(errAECoercionFail, @"Not a kind of underline.");
+        mutations[@(TSWPUnderline)] = @(underline);
+    }
+    if (value[IWSChartStrikethroughKey]) {
+        int strikethrough = IWSChartIndexOfCode(value[IWSChartStrikethroughKey], IWSChartStrikethroughCodes, 3);
+        if (strikethrough < 0) return IWSFail(errAECoercionFail, @"Not a kind of strikethrough.");
+        mutations[@(TSWPStrikethru)] = @(strikethrough);
+    }
+    id background = value[IWSChartTextBackgroundKey];
+    if (background) {
+        background = IWSChartNilForNull(background);
+        if (background && ![background isKindOfClass:[NSColor class]]) return IWSFail(errAECoercionFail, @"A character background color is a color, or missing value for none.");
+        mutations[@(TSWPTextBackground)] = background ? IWSModelColor(background) : [NSNull null];
+    }
+    if (value[IWSChartAlignmentKey]) {
+        int alignment = IWSChartIndexOfCode(value[IWSChartAlignmentKey], IWSChartAlignmentCodes, 5);
+        if (alignment < 0) return IWSFail(errAECoercionFail, @"Not an alignment.");
+        mutations[@(TSWPAlignment)] = @(alignment);
+    }
+    if (value[IWSChartTextShadowKey]) {
+        id shadow = IWSChartShadowFromRecord(value[IWSChartTextShadowKey], IWSChartShadowOfValue([(id <TSSStyle>)style valueForProperty:TSWPTextShadow]));
+        if (!shadow) return nil;
+        // Text without a shadow has a disabled one; a paragraph style can't
+        // keep a null.
+        mutations[@(TSWPTextShadow)] = shadow == [NSNull null] ? [NSClassFromString(@"TSDShadow") defaultDisabledShadow] : shadow;
+    }
+    return mutations;
+}
+
+static void IWSSetChartFont(id chart, id owner, int indexProperty, id value)
+{
+    id style = IWSChartParagraphStyle(chart, owner, indexProperty);
+    NSDictionary *mutations = IWSChartFontMutations(value, style);
+    if (![mutations count]) return;
+    if (!style) { IWSFail(errAEEventFailed, @"This text of the chart has no style to change."); return; }
+    NSArray *tuples = [NSClassFromString(@"TSCHChartInfo") swapTuplesForParagraphStyleMutations:mutations forReferencingProperty:indexProperty forStyleOwner:owner];
+    if (![tuples count]) return;
+    IWSEnqueue(IWSDocumentRoot(chart), [[NSClassFromString(@"TSCHCommandStyleSwap") alloc] initWithTuples:tuples]);
 }
 
 #pragma mark - Axes
@@ -740,6 +1356,8 @@ static id IWSChartModelAxis(id chart, int role)
 - (void)setScriptGridlinesShowing:(BOOL)flag { [self iws_setFlag:flag forProperty:TSCHChartAxisShowMajorGridlines]; }
 - (BOOL)scriptMinorGridlinesShowing { return IWSChartFlag([self iws_axis], TSCHChartAxisShowMinorGridlines); }
 - (void)setScriptMinorGridlinesShowing:(BOOL)flag { [self iws_setFlag:flag forProperty:TSCHChartAxisShowMinorGridlines]; }
+- (BOOL)scriptAxisLineShowing { return IWSChartFlag([self iws_axis], TSCHChartAxisShowAxis); }
+- (void)setScriptAxisLineShowing:(BOOL)flag { [self iws_setFlag:flag forProperty:TSCHChartAxisShowAxis]; }
 
 // What the user typed for the ends of the axis; nothing if they are left to
 // the chart.
@@ -793,6 +1411,178 @@ static id IWSChartModelAxis(id chart, int role)
     IWSChartSetValue(axis, @(scale), TSCHChartAxisScale);
 }
 
+// The number of decades a logarithmic value axis shows.
+- (id)scriptDecades
+{
+    id axis = [self iws_axis];
+    return [self iws_has:TSCHChartAxisNumberOfDecades] ? @([axis intValueForProperty:TSCHChartAxisNumberOfDecades defaultValue:2]) : nil;
+}
+
+- (void)setScriptDecades:(id)value
+{
+    if (!IWSChartIsNumber(value, 1, 10)) { IWSFail(errAEEventFailed, @"The decades of an axis are a number from 1 to 10."); return; }
+    id axis = [self iws_axisToChange:YES];
+    if (axis) IWSChartSetValue(axis, @([value intValue]), TSCHChartAxisNumberOfDecades);
+}
+
+#pragma mark Tick marks, labels and gridlines
+
+// Whether the axis has a property: each property belongs to some kinds of
+// axis only (the label interval to a category axis, the decades to a value
+// axis), and the model has none for the others.
+- (BOOL)iws_has:(int)property
+{
+    return [(id <TSSStyle>)[self iws_axis] valueForProperty:property] != nil;
+}
+
+- (id)iws_axisToChange:(BOOL)valuesOnly having:(int)property message:(NSString *)message
+{
+    id axis = [self iws_axisToChange:valuesOnly];
+    if (axis && ![self iws_has:property]) return IWSFail(errAEEventFailed, @"%@", message);
+    return axis;
+}
+
+// The Tick Marks menu: None leaves ShowMajorTickmarks off; the others turn
+// it on and give the TSCHChartAxisTickmarkLocation: 1 inside, 2 centered,
+// 3 outside.
+static const FourCharCode IWSTickMarkCodes[] = { 'ITkn', 'IVin', 'ITkc', 'IVou' };
+
+- (id)scriptTickMarks
+{
+    id axis = [self iws_axis];
+    if (!IWSChartFlag(axis, TSCHChartAxisShowMajorTickmarks)) return @(IWSTickMarkCodes[0]);
+    int location = [axis intValueForProperty:TSCHChartAxisTickmarkLocation defaultValue:2];
+    return @(IWSTickMarkCodes[location >= 1 && location <= 3 ? location : 2]);
+}
+
+- (void)setScriptTickMarks:(id)value
+{
+    int index = IWSChartIndexOfCode(value, IWSTickMarkCodes, 4);
+    if (index < 0) { IWSFail(errAECoercionFail, @"The tick marks of an axis are no tick marks, inside, centered or outside."); return; }
+    id axis = [self iws_axisToChange:NO];
+    if (!axis) return;
+    if (index == 0) IWSChartSetValue(axis, @NO, TSCHChartAxisShowMajorTickmarks);
+    else IWSChartSetValues(axis, @{ @(TSCHChartAxisShowMajorTickmarks): @YES, @(TSCHChartAxisTickmarkLocation): @(index) });
+}
+
+- (BOOL)scriptMinorTickMarksShowing { return IWSChartFlag([self iws_axis], TSCHChartAxisShowMinorTickmarks); }
+- (void)setScriptMinorTickMarksShowing:(BOOL)flag { [self iws_setFlag:flag forProperty:TSCHChartAxisShowMinorTickmarks]; }
+
+// The angle of the labels, in degrees: 0 is Horizontal, 45 Left Diagonal,
+// 90 Left Vertical, 270 Right Vertical, 315 Right Diagonal.
+- (double)scriptLabelAngle { return [[self iws_axis] floatValueForProperty:TSCHChartAxisLabelsOrientation defaultValue:0]; }
+
+- (void)setScriptLabelAngle:(id)value
+{
+    if (!IWSChartIsNumber(value, 0, 360)) { IWSFail(errAEEventFailed, @"The angle of the labels is a number of degrees from 0 to 360."); return; }
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSChartSetValue(axis, @((float)fmod([value doubleValue], 360)), TSCHChartAxisLabelsOrientation);
+}
+
+// Which category labels show: the spacing is 0 for Auto-Fit, 1 for all of
+// them and n for every nth one (Custom Category Intervals). It is a
+// property of the axis across the chart, which is the vertical one in a bar
+// chart.
+- (int)iws_spacingProperty
+{
+    return [(id <TSCHChartAxisID>)[[self iws_axis] axisID] type] == IWSAxisTypeY ? TSCHChartAxisVerticalSpacing : TSCHChartAxisHorizontalSpacing;
+}
+
+- (id)scriptLabelInterval
+{
+    if (![self iws_has:[self iws_spacingProperty]]) return nil;
+    int spacing = [[self iws_axis] intValueForProperty:[self iws_spacingProperty] defaultValue:0];
+    return spacing > 0 ? @(spacing) : nil;
+}
+
+- (void)setScriptLabelInterval:(id)value
+{
+    value = IWSChartNilForNull(value);
+    if (value && !IWSChartIsNumber(value, 1, 50)) { IWSFail(errAEEventFailed, @"The label interval is a number from 1 to 50, or missing value to fit the labels in."); return; }
+    id axis = [self iws_axisToChange:NO having:[self iws_spacingProperty] message:@"Only a category axis has a label interval."];
+    if (axis) IWSChartSetValue(axis, @(value ? [value intValue] : 0), [self iws_spacingProperty]);
+}
+
+- (id)iws_flag:(int)property { return [self iws_has:property] ? @(IWSChartFlag([self iws_axis], property)) : nil; }
+
+- (void)iws_setFlag:(id)value forProperty:(int)property message:(NSString *)message
+{
+    if (![value isKindOfClass:[NSNumber class]]) { IWSFail(errAECoercionFail, @"Not true or false."); return; }
+    id axis = [self iws_axisToChange:NO having:property message:message];
+    if (axis) IWSChartSetValue(axis, @([value boolValue]), property);
+}
+
+- (id)scriptLastLabelShowing { return [self iws_flag:TSCHChartAxisShowLastLabel]; }
+- (id)scriptPlottedToEdges { return [self iws_flag:TSCHChartAxisPlotToEdges]; }
+- (id)scriptSeriesNamesShowing { return [self iws_flag:TSCHChartAxisShowSeriesLabels]; }
+- (id)scriptMinimumLabelShowing { return [self iws_flag:TSCHChartAxisShowMinimumLabel]; }
+
+- (void)setScriptLastLabelShowing:(id)value { [self iws_setFlag:value forProperty:TSCHChartAxisShowLastLabel message:@"Only a category axis shows its last label on purpose."]; }
+- (void)setScriptPlottedToEdges:(id)value { [self iws_setFlag:value forProperty:TSCHChartAxisPlotToEdges message:@"Only the series along a category axis are plotted to its edges."]; }
+- (void)setScriptMinimumLabelShowing:(id)value { [self iws_setFlag:value forProperty:TSCHChartAxisShowMinimumLabel message:@"Only a value axis has a minimum value to label."]; }
+
+- (void)setScriptSeriesNamesShowing:(id)value
+{
+    if (![[IWSChartOfInfo([_chart info]) chartType] supportsCategoryAxisSeriesNames]) { IWSFail(errAEEventFailed, @"Only the category axis of a column or bar chart shows the names of the series."); return; }
+    [self iws_setFlag:value forProperty:TSCHChartAxisShowSeriesLabels message:@"Only the category axis of a column or bar chart shows the names of the series."];
+}
+
+// Where a 3D chart puts the labels of a value axis (TSCHChartAxis3DLabelPosition):
+// 1 automatic, 2 left (top for the horizontal axis of a 3D bar chart), 3
+// right (bottom).
+- (BOOL)iws_has3DLabels
+{
+    id chart = IWSChartOfInfo([_chart info]);
+    return [[chart chartType] isKindOfClass:NSClassFromString(@"TSCH3DChartType")] && ![[self iws_axis] isCategory] && [self iws_has:TSCHChartAxis3DLabelPosition];
+}
+
+- (id)scriptLabelLocation
+{
+    if (![self iws_has3DLabels]) return nil;
+    BOOL horizontal = [[IWSChartOfInfo([_chart info]) chartType] isHorizontal];
+    switch ([[self iws_axis] intValueForProperty:TSCHChartAxis3DLabelPosition defaultValue:1]) {
+        case 2: return @((FourCharCode)(horizontal ? 'avtp' : 'alft'));
+        case 3: return @((FourCharCode)(horizontal ? 'avbt' : 'arit'));
+    }
+    return @((FourCharCode)'faut');
+}
+
+- (void)setScriptLabelLocation:(id)value
+{
+    BOOL horizontal = [[IWSChartOfInfo([_chart info]) chartType] isHorizontal];
+    FourCharCode code = [value isKindOfClass:[NSNumber class]] ? [value unsignedIntValue] : 0;
+    int position = code == 'faut' ? 1 : code == (horizontal ? 'avtp' : 'alft') ? 2 : code == (horizontal ? 'avbt' : 'arit') ? 3 : 0;
+    if (![self iws_has3DLabels]) { IWSFail(errAEEventFailed, @"Only the value axis of a 3D chart has a label location."); return; }
+    if (!position) { IWSFail(errAEEventFailed, horizontal ? @"The labels of this axis are at the top, at the bottom or automatic." : @"The labels of this axis are at the left, at the right or automatic."); return; }
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSChartSetValue(axis, @(position), TSCHChartAxis3DLabelPosition);
+}
+
+// The major gridlines of a 3D chart are another property.
+- (int)iws_gridlineProperty
+{
+    return [[IWSChartOfInfo([_chart info]) chartType] isKindOfClass:NSClassFromString(@"TSCH3DChartType")] ? TSCHChartAxis3DGridlineStroke : TSCHChartAxisMajorGridlineStroke;
+}
+
+- (id)scriptGridlineColor { return IWSChartStrokeColor([self iws_axis], [self iws_gridlineProperty]); }
+- (double)scriptGridlineWidth { return IWSChartStrokeWidth([self iws_axis], [self iws_gridlineProperty]); }
+- (id)scriptGridlineStrokeType { return IWSChartStrokeType([self iws_axis], [self iws_gridlineProperty]); }
+- (id)scriptMinorGridlineColor { return IWSChartStrokeColor([self iws_axis], TSCHChartAxisMinorGridlineStroke); }
+- (double)scriptMinorGridlineWidth { return IWSChartStrokeWidth([self iws_axis], TSCHChartAxisMinorGridlineStroke); }
+- (id)scriptMinorGridlineStrokeType { return IWSChartStrokeType([self iws_axis], TSCHChartAxisMinorGridlineStroke); }
+
+- (id)iws_axisForLine:(int)property
+{
+    return [self iws_axisToChange:NO having:property message:@"This axis has no gridlines."];
+}
+
+- (void)setScriptGridlineColor:(id)color { id axis = [self iws_axisForLine:[self iws_gridlineProperty]]; if (axis) IWSSetChartStrokeColor(axis, [self iws_gridlineProperty], color); }
+- (void)setScriptGridlineWidth:(id)width { id axis = [self iws_axisForLine:[self iws_gridlineProperty]]; if (axis) IWSSetChartStrokeWidth(axis, [self iws_gridlineProperty], width); }
+- (void)setScriptGridlineStrokeType:(id)value { id axis = [self iws_axisForLine:[self iws_gridlineProperty]]; if (axis) IWSSetChartStrokeType(axis, [self iws_gridlineProperty], value); }
+- (void)setScriptMinorGridlineColor:(id)color { id axis = [self iws_axisForLine:TSCHChartAxisMinorGridlineStroke]; if (axis) IWSSetChartStrokeColor(axis, TSCHChartAxisMinorGridlineStroke, color); }
+- (void)setScriptMinorGridlineWidth:(id)width { id axis = [self iws_axisForLine:TSCHChartAxisMinorGridlineStroke]; if (axis) IWSSetChartStrokeWidth(axis, TSCHChartAxisMinorGridlineStroke, width); }
+- (void)setScriptMinorGridlineStrokeType:(id)value { id axis = [self iws_axisForLine:TSCHChartAxisMinorGridlineStroke]; if (axis) IWSSetChartStrokeType(axis, TSCHChartAxisMinorGridlineStroke, value); }
+
 #pragma mark Labels
 
 - (id)scriptDecimalPlaces { return IWSChartDecimalPlaces([self iws_axis], TSCHChartAxisNumberFormat); }
@@ -803,28 +1593,256 @@ static id IWSChartModelAxis(id chart, int role)
 - (void)setScriptDecimalPlaces:(id)value
 {
     id axis = [self iws_axisToChange:NO];
-    if (axis) IWSSetChartDecimalPlaces(axis, value, TSCHChartAxisNumberFormat, TSCHChartAxisNumberFormatType);
+    if (axis) IWSSetChartDecimalPlaces(axis, value, IWSAxisLabelFormats);
 }
 
 - (void)setScriptPrefix:(id)value
 {
     id axis = [self iws_axisToChange:NO];
-    if (axis) IWSSetChartAffix(axis, value, YES, TSCHChartAxisNumberFormat, TSCHChartAxisNumberFormatType);
+    if (axis) IWSSetChartAffix(axis, value, YES, IWSAxisLabelFormats);
 }
 
 - (void)setScriptSuffix:(id)value
 {
     id axis = [self iws_axisToChange:NO];
-    if (axis) IWSSetChartAffix(axis, value, NO, TSCHChartAxisNumberFormat, TSCHChartAxisNumberFormatType);
+    if (axis) IWSSetChartAffix(axis, value, NO, IWSAxisLabelFormats);
 }
 
 - (void)setScriptThousandsSeparator:(BOOL)flag
 {
     id axis = [self iws_axisToChange:NO];
-    if (axis) IWSChangeChartNumberFormat(axis, TSCHChartAxisNumberFormat, TSCHChartAxisNumberFormatType, ^(id format) { [format setShowThousandsSeparator:flag]; });
+    if (axis) IWSChangeChartNumberFormat(axis, IWSAxisLabelFormats, 0, ^(id format) { [format setShowThousandsSeparator:flag]; });
+}
+
+- (id)scriptFormat { return IWSChartLabelFormat([self iws_axis], IWSAxisLabelFormats); }
+- (id)scriptNegativeStyle { return IWSChartNegativeStyle([self iws_axis], IWSAxisLabelFormats); }
+- (id)scriptCurrencyCode { return IWSChartCurrencyCode([self iws_axis], IWSAxisLabelFormats); }
+- (BOOL)scriptAccountingStyle { return IWSChartAccountingStyle([self iws_axis], IWSAxisLabelFormats); }
+- (id)scriptFractionAccuracy { return IWSChartFractionAccuracy([self iws_axis], IWSAxisLabelFormats); }
+- (id)scriptDateFormat { return IWSChartDateOrTimeFormat([self iws_axis], IWSAxisLabelFormats, NO); }
+- (id)scriptTimeFormat { return IWSChartDateOrTimeFormat([self iws_axis], IWSAxisLabelFormats, YES); }
+- (id)scriptLargestDurationUnit { return IWSChartDurationUnit([self iws_axis], IWSAxisLabelFormats, YES); }
+- (id)scriptSmallestDurationUnit { return IWSChartDurationUnit([self iws_axis], IWSAxisLabelFormats, NO); }
+- (id)scriptDurationStyle { return IWSChartDurationStyle([self iws_axis], IWSAxisLabelFormats); }
+- (BOOL)scriptAutomaticDurationUnits { return IWSChartAutomaticDurationUnits([self iws_axis], IWSAxisLabelFormats); }
+
+- (void)setScriptFormat:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartLabelFormat(axis, IWSAxisLabelFormats, value);
+}
+
+- (void)setScriptNegativeStyle:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartNegativeStyle(axis, IWSAxisLabelFormats, value);
+}
+
+- (void)setScriptCurrencyCode:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartCurrencyCode(axis, IWSAxisLabelFormats, value);
+}
+
+- (void)setScriptAccountingStyle:(BOOL)flag
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartAccountingStyle(axis, IWSAxisLabelFormats, flag);
+}
+
+- (void)setScriptFractionAccuracy:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartFractionAccuracy(axis, IWSAxisLabelFormats, value);
+}
+
+- (void)setScriptDateFormat:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartDateOrTimeFormat(axis, IWSAxisLabelFormats, value, NO);
+}
+
+- (void)setScriptTimeFormat:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartDateOrTimeFormat(axis, IWSAxisLabelFormats, value, YES);
+}
+
+- (void)setScriptLargestDurationUnit:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartDurationUnit(axis, IWSAxisLabelFormats, value, YES);
+}
+
+- (void)setScriptSmallestDurationUnit:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartDurationUnit(axis, IWSAxisLabelFormats, value, NO);
+}
+
+- (void)setScriptDurationStyle:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartDurationStyle(axis, IWSAxisLabelFormats, value);
+}
+
+- (void)setScriptAutomaticDurationUnits:(BOOL)flag
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartAutomaticDurationUnits(axis, IWSAxisLabelFormats, flag);
+}
+
+- (id)scriptCustomFormatName { return IWSChartCustomFormatName([self iws_axis], IWSAxisLabelFormats); }
+
+- (void)setScriptCustomFormatName:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartCustomFormatName(axis, IWSAxisLabelFormats, value);
+}
+
+#pragma mark Text
+
+- (id)scriptLabelsFont { return IWSChartFont(IWSChartOfInfo([_chart info]), [self iws_axis], TSCHChartAxisLabelParagraphStyleIndex); }
+- (id)scriptTitleFont { return IWSChartFont(IWSChartOfInfo([_chart info]), [self iws_axis], TSCHChartAxisTitleParagraphStyleIndex); }
+
+- (void)setScriptLabelsFont:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartFont(IWSChartOfInfo([_chart info]), axis, TSCHChartAxisLabelParagraphStyleIndex, value);
+}
+
+- (void)setScriptTitleFont:(id)value
+{
+    id axis = [self iws_axisToChange:NO];
+    if (axis) IWSSetChartFont(IWSChartOfInfo([_chart info]), axis, TSCHChartAxisTitleParagraphStyleIndex, value);
 }
 
 @end
+
+#pragma mark - Fills
+
+// The fills of a chart have the properties of the fills of cells (see
+// IWSAddFillProperties): the chart's own background, the plot area, the
+// legend, every series and the data symbols of a series. The plot area, the
+// legend and the symbols aren't objects of their own for a script; their
+// fills are, as a "chart fill": `plot area fill of chart 1`.
+enum { IWSPlotAreaFill, IWSLegendFill, IWSSymbolFill };
+
+@interface IWSChartFill : NSObject <IWSFillOwner>
+@property (strong) id container;    // the TMAScriptChartInfoProxy, or the IWSChartSeries of the symbols
+@property int part;
++ (id)fillOfPart:(int)part container:(id)container;
+@end
+
+static id IWSChartFillAtIndex(NSArray *fills, NSUInteger index)
+{
+    return [fills count] ? fills[index % [fills count]] : nil;
+}
+
+// The fill that the Fill menu of a pane of the Format inspector gives for a
+// kind (TMAChartFillSupportingInspectorPaneController): the theme's first
+// default fill of that kind, or for a series the one at its index. An
+// advanced image has a tint of the color fill's color at 25% opacity. The
+// Background pane, of the plot area, gives white, and white to black from
+// top to bottom, in place of the theme's color and gradients.
+static id IWSChartMenuFill(long long kind, id theme, NSUInteger index, BOOL plotArea)
+{
+    Class objects = NSClassFromString(@"TSDDefaultRenderingObjects");
+    id white = IWSModelColor([NSColor whiteColor]);
+    if (kind == IWSColorFill) {
+        return plotArea ? [NSClassFromString(@"TSDColorFill") colorWithColor:white] : IWSChartFillAtIndex([objects defaultColorFillsForTheme:theme], index);
+    }
+    if (kind == IWSGradientFill || kind == IWSAdvancedGradientFill) {
+        id gradient = plotArea ? [[NSClassFromString(@"TSDMutableAngleGradient") alloc] initWithStartColor:white endColor:IWSModelColor([NSColor blackColor]) type:0 angle:3 * M_PI_2] : [IWSChartFillAtIndex([objects defaultGradientFillsForTheme:theme], index) mutableCopy];
+        [gradient setIsAdvancedGradient:kind == IWSAdvancedGradientFill];
+        return [gradient copy];
+    }
+    if (kind == IWSImageFill || kind == IWSTintedImageFill) {
+        id image = [IWSChartFillAtIndex([objects defaultImageFillsForTheme:theme], index) mutableCopy];
+        id color = [IWSChartFillAtIndex([objects defaultColorFillsForTheme:theme], index) color];
+        [image setTintColor:kind == IWSTintedImageFill && color ? IWSModelColor([IWSColorFromModel(color) colorWithAlphaComponent:0.25]) : nil];
+        return [image copy];
+    }
+    return nil;
+}
+
+#pragma mark - Chart Colors
+
+// The sets of fills of the Chart Colors menu of the Chart inspector, by the
+// tabs of its popover: colors, images and textures. A set has a fill for
+// each index of series, from the first; a texture becomes an image in a 2D
+// chart. The Fill pane of a series offers the same sets, one fill at a time.
+enum { IWSColorSets, IWSImageSets, IWSTextureSets };
+
+static NSArray *IWSFillSets(int kind)
+{
+    id registry = [NSClassFromString(@"TSCHFillSetRegistry") sharedInstance];
+    if (kind == IWSColorSets) return [registry colorFillSets];
+    return kind == IWSImageSets ? [registry imageFillSets] : [registry textureFillSets];
+}
+
+// The set of a kind with a name (in any case), or at an index from 1 in the
+// order of its tab.
+static id IWSFillSetNamed(int kind, id value)
+{
+    NSArray *sets = IWSFillSets(kind);
+    if ([value isKindOfClass:[NSNumber class]]) {
+        NSInteger index = [value integerValue];
+        return index >= 1 && index <= (NSInteger)[sets count] && index == [value doubleValue] ? sets[index - 1] : nil;
+    }
+    if (![value isKindOfClass:[NSString class]]) return nil;
+    for (id set in sets) {
+        if ([[set identifier] caseInsensitiveCompare:value] == NSOrderedSame) return set;
+    }
+    return nil;
+}
+
+static void IWSFailFillSetName(int kind)
+{
+    NSString *tabs[] = { @"colors", @"images", @"textures" };
+    NSString *names = [[IWSFillSets(kind) valueForKey:@"identifier"] componentsJoinedByString:@", "];
+    IWSFail(errAEEventFailed, @"The %@ of Chart Colors, by name or by index from 1, are: %@.", tabs[kind], names);
+}
+
+// Does every series of a chart have the fill a set gives it, as applying
+// the set leaves it (a texture made an image for a 2D series)?
+static BOOL IWSChartHasFillSet(id chart, id set, id context)
+{
+    id model = [chart model];
+    NSUInteger count = [model numberOfSeries];
+    for (NSUInteger index = 0; index < count; index++) {
+        id series = [model seriesAtIndex:index];
+        id type = [series seriesType];
+        id fill = [[set fillForSeriesIndex:index seriesType:type context:context] convertForChartSeriesType:type context:context];
+        id current = IWSChartValue(series, TSCHChartSeriesFill);
+        if (current != fill && ![current isEqual:fill]) return NO;
+    }
+    return count > 0;
+}
+
+// The set of a kind whose fills the series of a chart have, if any. The
+// chart doesn't keep the set it was given, so it is found from the fills.
+// A texture names its set: as a 3D fill, or as the image of a 2D series,
+// which is named after the set; only that set needs comparing.
+static id IWSChartFillSet(id chart, int kind)
+{
+    id model = [chart model];
+    if ([model numberOfSeries] == 0) return nil;
+    id fill = IWSChartValue([model seriesAtIndex:0], TSCHChartSeriesFill);
+    id context = [IWSDocumentRoot(chart) context];
+    if (kind == IWSTextureSets) {
+        NSString *name = nil;
+        if ([fill isKindOfClass:NSClassFromString(@"TSCH3DFill")]) name = [[fill identifier] textureSetID];
+        else if ([fill isKindOfClass:NSClassFromString(@"TSDImageFill")]) name = [[[fill imageData] filename] stringByDeletingPathExtension];
+        id set = name ? IWSFillSetNamed(kind, name) : nil;
+        return set && IWSChartHasFillSet(chart, set, context) ? set : nil;
+    }
+    if (![fill isKindOfClass:NSClassFromString(kind == IWSColorSets ? @"TSDColorFill" : @"TSDImageFill")]) return nil;
+    for (id set in IWSFillSets(kind)) {
+        if (IWSChartHasFillSet(chart, set, context)) return set;
+    }
+    return nil;
+}
 
 #pragma mark - Series
 
@@ -840,6 +1858,28 @@ enum { IWSSymbolNone = 'ICs0', IWSLineNone = 'ICl0', IWSLineStraight = 'ICl1', I
 
 // The scripting codes of the data symbols, in the order of TSCHChartSymbolType.
 static const FourCharCode IWSSymbolCodes[] = { IWSSymbolNone, 'ICs1', 'ICs2', 'ICs3', 'ICs4', 'ICs5', 'ICs6', 'ICs7' };
+
+// The scripting codes of the kinds of trendline (TSCHTrendLineType), of the
+// error bar settings (TSCHErrorBarSetting) and of the kinds of error bar
+// (TSCHErrorBarType, from 1), in the model's order.
+static const FourCharCode IWSTrendlineCodes[] = { 'ITno', 'ITli', 'ITlg', 'ITpo', 'ITpw', 'ITex', 'ITma' };
+static const FourCharCode IWSErrorBarSettingCodes[] = { 'IEno', 'IEpn', 'IEpo', 'IEng' };
+static const FourCharCode IWSErrorBarKindCodes[] = { 'IEfx', 'IEpc', 'IEsd', 'IEse', 'IEcv' };
+
+// The properties of a series' error bars along its values, and of those
+// along its x values.
+typedef struct {
+    int show, setting, type, fixedValue, percentage, deviations;
+} IWSErrorBarProperties;
+
+static const IWSErrorBarProperties IWSValueErrorBars = {
+    TSCHChartSeriesShowErrorBar, TSCHChartSeriesErrorBarSetting, TSCHChartSeriesErrorBarType,
+    TSCHChartSeriesErrorBarFixedValue, TSCHChartSeriesErrorBarPercentValue, TSCHChartSeriesErrorBarStdDevValue
+};
+static const IWSErrorBarProperties IWSXErrorBars = {
+    TSCHChartSeriesShowErrorBarScatterX, TSCHChartSeriesErrorBarSettingScatterX, TSCHChartSeriesErrorBarTypeScatterX,
+    TSCHChartSeriesErrorBarFixedValueScatterX, TSCHChartSeriesErrorBarPercentValueScatterX, TSCHChartSeriesErrorBarStdDevValueScatterX
+};
 
 @implementation IWSChartSeries
 
@@ -1048,42 +2088,140 @@ static const FourCharCode IWSSymbolCodes[] = { IWSSymbolNone, 'ICs1', 'ICs2', 'I
     IWSChartSetValue(series, fill, TSCHChartSeriesFill);
 }
 
-- (id)iws_stroke
+// The rest of the Fill menu of the series (IWSFillScripting). It offers
+// gradients for 2D columns, bars, areas, wedges and bubbles only, and for a
+// 3D series a texture (TSCH3DFill) in their place, which is a kind of its
+// own (see scriptTexture).
+- (id)iwsFill
 {
-    id stroke = IWSChartValue([self iws_series], TSCHChartSeriesStroke);
-    return stroke && ![stroke isNullStroke] ? stroke : nil;
+    return IWSChartValue([self iws_series], TSCHChartSeriesFill);
 }
 
-- (id)iws_mutableStroke
+- (BOOL)iwsCanChangeFill
 {
-    id stroke = IWSChartValue([self iws_series], TSCHChartSeriesStroke) ?: [NSClassFromString(@"TSDStroke") strokeWithColor:IWSModelColor([NSColor blackColor]) width:1];
-    stroke = [stroke mutableCopy];
-    if ([stroke isNullStroke]) [stroke setPattern:[NSClassFromString(@"TSDStrokePattern") solidPattern]];
-    return stroke;
+    return [self iws_seriesToChange] != nil;
 }
 
-- (id)scriptStrokeColor { return [IWSColorFromModel([[self iws_stroke] color]) colorWithAlphaComponent:1.0]; }
-- (double)scriptStrokeWidth { return [[self iws_stroke] width]; }
+- (BOOL)iwsCanTakeFill:(id)fill
+{
+    if (![fill isKindOfClass:NSClassFromString(@"TSDGradient")] || [[[self iws_series] seriesType] supportsSeriesGradientFill]) return YES;
+    IWSFail(errAEEventFailed, @"A series of this type of chart can't have a gradient fill.");
+    return NO;
+}
+
+- (id)iwsDefaultFillOfKind:(long long)kind
+{
+    return IWSChartMenuFill(kind, [[self iwsDocumentRoot] theme], _index, NO);
+}
+
+- (void)iwsSetFill:(id)fill
+{
+    IWSChartSetValue([self iws_series], fill, TSCHChartSeriesFill);
+}
+
+- (id)scriptBackgroundFillType
+{
+    id fill = [self iwsFill];
+    return [fill isKindOfClass:NSClassFromString(@"TSCH3DFill")] ? nil : IWSFillProperty(fill, IWSFillKindKey);
+}
+
+// A texture, as the Textures tab of the Fill pane's popover gives one to a
+// 2D or 3D series: a texture of a set of Chart Colors, by the name of the
+// set and its index in it.
+- (id)iws_textureIdentifier
+{
+    id fill = [self iwsFill];
+    return [fill isKindOfClass:NSClassFromString(@"TSCH3DFill")] ? [fill identifier] : nil;
+}
+
+- (id)scriptTexture { return [[self iws_textureIdentifier] textureSetID]; }
+
+- (id)scriptTextureIndex
+{
+    id identifier = [self iws_textureIdentifier];
+    return identifier ? @([identifier seriesIndex] + 1) : nil;
+}
+
+// The textures the chart's style gives its series, or for a chart without
+// one those of the theme's first chart style, which the Texture Fill menu
+// item takes its texture from.
+- (id)iws_styleTextureSet
+{
+    id preset = [[self iws_chartInfo] preset];
+    if (!preset) preset = [[[[self iwsDocumentRoot] theme] presetsOfKind:@"TSSChartStylePresetKind"] firstObject];
+    id fill = IWSChartValue([[preset seriesStyles] firstObject], TSCHChartSeries3DColumnFill);
+    return [fill isKindOfClass:NSClassFromString(@"TSCH3DFill")] ? IWSFillSetNamed(IWSTextureSets, [[fill identifier] textureSetID]) : nil;
+}
+
+- (void)iws_setTextureOfSet:(id)set index:(NSUInteger)index
+{
+    id series = [self iws_seriesToChange];
+    if (!series) return;
+    id type = [series seriesType];
+    NSUInteger count = [set countOfDefinedSeriesForSeriesType:type];
+    if (index >= count) { IWSFail(errAEEventFailed, @"The textures of %@ go from 1 to %lu.", [set identifier], (unsigned long)count); return; }
+    id fill = [set fillForSeriesIndex:index seriesType:type context:[[self iwsDocumentRoot] context]];
+    if (![fill isKindOfClass:NSClassFromString(@"TSCH3DFill")]) { IWSFail(errAEEventFailed, @"This series can't have a texture."); return; }
+    [self iwsSetFill:fill];
+}
+
+// A new set keeps the index of the texture, or for a series without one
+// takes its own, as the Texture Fill menu item does.
+- (void)setScriptTexture:(id)value
+{
+    id set = IWSFillSetNamed(IWSTextureSets, value);
+    if (!set) { IWSFailFillSetName(IWSTextureSets); return; }
+    id identifier = [self iws_textureIdentifier];
+    NSUInteger index = identifier ? [identifier seriesIndex] : _index;
+    NSUInteger count = [set countOfDefinedSeriesForSeriesType:[[self iws_series] seriesType]];
+    [self iws_setTextureOfSet:set index:count ? index % count : index];
+}
+
+// A new index keeps the set, or for a series without a texture takes the
+// textures of the chart's style.
+- (void)setScriptTextureIndex:(id)value
+{
+    if (!IWSChartIsNumber(value, 1, 1000) || [value doubleValue] != floor([value doubleValue])) { IWSFail(errAEEventFailed, @"The index of a texture is a whole number, from 1."); return; }
+    id identifier = [self iws_textureIdentifier];
+    id set = identifier ? IWSFillSetNamed(IWSTextureSets, [identifier textureSetID]) : [self iws_styleTextureSet];
+    if (!set) { IWSFail(errAEEventFailed, @"The chart's style has no textures; set the texture of the series by name."); return; }
+    [self iws_setTextureOfSet:set index:[value unsignedIntegerValue] - 1];
+}
+
+// The opacity of the series, in percent. The Format inspector has no
+// control for it; Paste Style gives a series the opacity of a shape.
+- (NSInteger)scriptOpacity
+{
+    return lround([[self iws_series] floatValueForProperty:TSCHChartSeriesOpacity defaultValue:1] * 100);
+}
+
+- (void)setScriptOpacity:(id)value
+{
+    if (!IWSChartIsNumber(value, 0, 100)) { IWSFail(errAEEventFailed, @"An opacity is a percentage from 0 to 100."); return; }
+    id series = [self iws_seriesToChange];
+    if (series) IWSChartSetValue(series, @([value floatValue] / 100), TSCHChartSeriesOpacity);
+}
+
+- (id)scriptStrokeColor { return IWSChartStrokeColor([self iws_series], TSCHChartSeriesStroke); }
+- (double)scriptStrokeWidth { return IWSChartStrokeWidth([self iws_series], TSCHChartSeriesStroke); }
+- (id)scriptStrokeType { return IWSChartStrokeType([self iws_series], TSCHChartSeriesStroke); }
 
 - (void)setScriptStrokeColor:(id)color
 {
-    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"Stroke color must be a color."); return; }
     id series = [self iws_seriesToChange];
-    if (!series) return;
-    id stroke = [self iws_mutableStroke];
-    [stroke setColor:IWSModelColor([color colorWithAlphaComponent:1.0])];
-    IWSChartSetValue(series, stroke, TSCHChartSeriesStroke);
+    if (series) IWSSetChartStrokeColor(series, TSCHChartSeriesStroke, color);
 }
 
 - (void)setScriptStrokeWidth:(id)width
 {
-    if (!IWSChartIsNumber(width, 0, 1000)) { IWSFail(errAEEventFailed, @"Stroke width must be a number of points between 0 and 1000."); return; }
     id series = [self iws_seriesToChange];
-    if (!series) return;
-    id stroke = [self iws_mutableStroke];
-    if ([width doubleValue] > 0) [stroke setWidth:[width doubleValue]];
-    else [stroke setPattern:[NSClassFromString(@"TSDStrokePattern") emptyPattern]];
-    IWSChartSetValue(series, stroke, TSCHChartSeriesStroke);
+    if (series) IWSSetChartStrokeWidth(series, TSCHChartSeriesStroke, width);
+}
+
+- (void)setScriptStrokeType:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartStrokeType(series, TSCHChartSeriesStroke, value);
 }
 
 - (BOOL)scriptValueLabelsShowing { return IWSChartFlag([self iws_series], TSCHChartSeriesShowValueLabels); }
@@ -1094,33 +2232,435 @@ static const FourCharCode IWSSymbolCodes[] = { IWSSymbolNone, 'ICs1', 'ICs2', 'I
     if (series) IWSChartSetValue(series, @(flag), TSCHChartSeriesShowValueLabels);
 }
 
+- (id)scriptValueLabelsFont { return IWSChartFont([self iws_chartInfo], [self iws_series], TSCHChartSeriesLabelParagraphStyleIndex); }
+
+- (void)setScriptValueLabelsFont:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartFont([self iws_chartInfo], series, TSCHChartSeriesLabelParagraphStyleIndex, value);
+}
+
+#pragma mark Value labels' format
+
 - (id)scriptDecimalPlaces { return IWSChartDecimalPlaces([self iws_series], TSCHChartSeriesNumberFormat); }
 - (NSString *)scriptPrefix { return [IWSChartNumberFormat([self iws_series], TSCHChartSeriesNumberFormat) prefixString] ?: @""; }
 - (NSString *)scriptSuffix { return [IWSChartNumberFormat([self iws_series], TSCHChartSeriesNumberFormat) suffixString] ?: @""; }
 - (BOOL)scriptThousandsSeparator { return [IWSChartNumberFormat([self iws_series], TSCHChartSeriesNumberFormat) showThousandsSeparator]; }
+- (id)scriptFormat { return IWSChartLabelFormat([self iws_series], IWSValueLabelFormats); }
+- (id)scriptNegativeStyle { return IWSChartNegativeStyle([self iws_series], IWSValueLabelFormats); }
+- (id)scriptCurrencyCode { return IWSChartCurrencyCode([self iws_series], IWSValueLabelFormats); }
+- (BOOL)scriptAccountingStyle { return IWSChartAccountingStyle([self iws_series], IWSValueLabelFormats); }
+- (id)scriptFractionAccuracy { return IWSChartFractionAccuracy([self iws_series], IWSValueLabelFormats); }
+- (id)scriptDateFormat { return IWSChartDateOrTimeFormat([self iws_series], IWSValueLabelFormats, NO); }
+- (id)scriptTimeFormat { return IWSChartDateOrTimeFormat([self iws_series], IWSValueLabelFormats, YES); }
+- (id)scriptLargestDurationUnit { return IWSChartDurationUnit([self iws_series], IWSValueLabelFormats, YES); }
+- (id)scriptSmallestDurationUnit { return IWSChartDurationUnit([self iws_series], IWSValueLabelFormats, NO); }
+- (id)scriptDurationStyle { return IWSChartDurationStyle([self iws_series], IWSValueLabelFormats); }
+- (BOOL)scriptAutomaticDurationUnits { return IWSChartAutomaticDurationUnits([self iws_series], IWSValueLabelFormats); }
 
 - (void)setScriptDecimalPlaces:(id)value
 {
     id series = [self iws_seriesToChange];
-    if (series) IWSSetChartDecimalPlaces(series, value, TSCHChartSeriesNumberFormat, TSCHChartSeriesNumberFormatType);
+    if (series) IWSSetChartDecimalPlaces(series, value, IWSValueLabelFormats);
 }
 
 - (void)setScriptPrefix:(id)value
 {
     id series = [self iws_seriesToChange];
-    if (series) IWSSetChartAffix(series, value, YES, TSCHChartSeriesNumberFormat, TSCHChartSeriesNumberFormatType);
+    if (series) IWSSetChartAffix(series, value, YES, IWSValueLabelFormats);
 }
 
 - (void)setScriptSuffix:(id)value
 {
     id series = [self iws_seriesToChange];
-    if (series) IWSSetChartAffix(series, value, NO, TSCHChartSeriesNumberFormat, TSCHChartSeriesNumberFormatType);
+    if (series) IWSSetChartAffix(series, value, NO, IWSValueLabelFormats);
 }
 
 - (void)setScriptThousandsSeparator:(BOOL)flag
 {
     id series = [self iws_seriesToChange];
-    if (series) IWSChangeChartNumberFormat(series, TSCHChartSeriesNumberFormat, TSCHChartSeriesNumberFormatType, ^(id format) { [format setShowThousandsSeparator:flag]; });
+    if (series) IWSChangeChartNumberFormat(series, IWSValueLabelFormats, 0, ^(id format) { [format setShowThousandsSeparator:flag]; });
+}
+
+- (void)setScriptFormat:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartLabelFormat(series, IWSValueLabelFormats, value);
+}
+
+- (void)setScriptNegativeStyle:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartNegativeStyle(series, IWSValueLabelFormats, value);
+}
+
+- (void)setScriptCurrencyCode:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartCurrencyCode(series, IWSValueLabelFormats, value);
+}
+
+- (void)setScriptAccountingStyle:(BOOL)flag
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartAccountingStyle(series, IWSValueLabelFormats, flag);
+}
+
+- (void)setScriptFractionAccuracy:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartFractionAccuracy(series, IWSValueLabelFormats, value);
+}
+
+- (void)setScriptDateFormat:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartDateOrTimeFormat(series, IWSValueLabelFormats, value, NO);
+}
+
+- (void)setScriptTimeFormat:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartDateOrTimeFormat(series, IWSValueLabelFormats, value, YES);
+}
+
+- (void)setScriptLargestDurationUnit:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartDurationUnit(series, IWSValueLabelFormats, value, YES);
+}
+
+- (void)setScriptSmallestDurationUnit:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartDurationUnit(series, IWSValueLabelFormats, value, NO);
+}
+
+- (void)setScriptDurationStyle:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartDurationStyle(series, IWSValueLabelFormats, value);
+}
+
+- (void)setScriptAutomaticDurationUnits:(BOOL)flag
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartAutomaticDurationUnits(series, IWSValueLabelFormats, flag);
+}
+
+- (id)scriptCustomFormatName { return IWSChartCustomFormatName([self iws_series], IWSValueLabelFormats); }
+
+- (void)setScriptCustomFormatName:(id)value
+{
+    id series = [self iws_seriesToChange];
+    if (series) IWSSetChartCustomFormatName(series, IWSValueLabelFormats, value);
+}
+
+#pragma mark Trendline
+
+// A trendline is drawn when the series' flag for it is on and it has a
+// kind (TSCHTrendLineType: 0 none, 1 linear, 2 logarithmic, 3 polynomial,
+// 4 power, 5 exponential, 6 moving average); the Trendlines pop-up menu
+// sets both.
+- (BOOL)iws_hasTrendline
+{
+    return [[[self iws_chartInfo] chartType] supportsTrendLines];
+}
+
+- (id)iws_seriesForTrendline
+{
+    id series = [self iws_seriesToChange];
+    if (series && ![self iws_hasTrendline]) return IWSFail(errAEEventFailed, @"This type of chart has no trendlines.");
+    return series;
+}
+
+- (id)scriptTrendline
+{
+    if (![self iws_hasTrendline]) return nil;
+    id series = [self iws_series];
+    int type = IWSChartFlag(series, TSCHChartSeriesShowTrendLine) ? [series intValueForProperty:TSCHChartSeriesTrendLineType defaultValue:0] : 0;
+    return @(IWSTrendlineCodes[type >= 0 && type < 7 ? type : 0]);
+}
+
+- (void)setScriptTrendline:(id)value
+{
+    int type = IWSChartIndexOfCode(value, IWSTrendlineCodes, 7);
+    if (type < 0) { IWSFail(errAECoercionFail, @"Not a kind of trendline."); return; }
+    id series = [self iws_seriesForTrendline];
+    if (!series) return;
+    if (type == 0) IWSChartSetValue(series, @NO, TSCHChartSeriesShowTrendLine);
+    else IWSChartSetValues(series, @{ @(TSCHChartSeriesShowTrendLine): @YES, @(TSCHChartSeriesTrendLineType): @(type) });
+}
+
+- (NSInteger)scriptTrendlineOrder { return [[self iws_series] intValueForProperty:TSCHChartSeriesTrendLineOrder defaultValue:2]; }
+- (NSInteger)scriptTrendlinePeriod { return [[self iws_series] intValueForProperty:TSCHChartSeriesTrendLinePeriod defaultValue:2]; }
+
+// The order of a polynomial trendline is 2 to 6; the period of a moving
+// average is 2 or more, and no more than the number of values.
+- (void)setScriptTrendlineOrder:(id)value
+{
+    if (!IWSChartIsNumber(value, 2, 6) || [value doubleValue] != [value intValue]) { IWSFail(errAEEventFailed, @"The order of a trendline is a whole number from 2 to 6."); return; }
+    id series = [self iws_seriesForTrendline];
+    if (series) IWSChartSetValue(series, @([value intValue]), TSCHChartSeriesTrendLineOrder);
+}
+
+- (void)setScriptTrendlinePeriod:(id)value
+{
+    id series = [self iws_seriesForTrendline];
+    if (!series) return;
+    NSUInteger most = MAX([series numberOfValues], (NSUInteger)2);
+    if (!IWSChartIsNumber(value, 2, most) || [value doubleValue] != [value intValue]) { IWSFail(errAEEventFailed, @"The period of a moving average is a whole number from 2 to the number of values (%lu).", (unsigned long)most); return; }
+    IWSChartSetValue(series, @([value intValue]), TSCHChartSeriesTrendLinePeriod);
+}
+
+- (BOOL)scriptTrendlineEquationShowing { return IWSChartFlag([self iws_series], TSCHChartSeriesTrendLineShowEquation); }
+- (BOOL)scriptTrendlineRSquaredShowing { return IWSChartFlag([self iws_series], TSCHChartSeriesTrendLineShowR2Value); }
+- (BOOL)scriptTrendlineNameShowing { return IWSChartFlag([self iws_series], TSCHChartSeriesTrendLineShowLabel); }
+
+- (void)iws_setTrendlineFlag:(BOOL)flag forProperty:(int)property
+{
+    id series = [self iws_seriesForTrendline];
+    if (series) IWSChartSetValue(series, @(flag), property);
+}
+
+- (void)setScriptTrendlineEquationShowing:(BOOL)flag { [self iws_setTrendlineFlag:flag forProperty:TSCHChartSeriesTrendLineShowEquation]; }
+- (void)setScriptTrendlineRSquaredShowing:(BOOL)flag { [self iws_setTrendlineFlag:flag forProperty:TSCHChartSeriesTrendLineShowR2Value]; }
+- (void)setScriptTrendlineNameShowing:(BOOL)flag { [self iws_setTrendlineFlag:flag forProperty:TSCHChartSeriesTrendLineShowLabel]; }
+
+// The name of the trendline in the legend; without one of its own the
+// legend names it after the series.
+- (id)scriptTrendlineName
+{
+    id name = IWSChartValue([self iws_series], TSCHChartSeriesTrendLineLabelString);
+    return [name isKindOfClass:[NSString class]] && [name length] ? name : nil;
+}
+
+- (void)setScriptTrendlineName:(id)value
+{
+    value = IWSChartNilForNull(value);
+    if (value && ![value isKindOfClass:[NSString class]]) { IWSFail(errAECoercionFail, @"The name of a trendline is text, or missing value for the series' name."); return; }
+    id series = [self iws_seriesForTrendline];
+    // No name of its own is an empty one: the document can't keep a null
+    // for text.
+    if (series) IWSChartSetValue(series, [value length] ? value : @"", TSCHChartSeriesTrendLineLabelString);
+}
+
+// The text of the equation and of the R² value.
+- (id)scriptTrendlineEquationFont { return IWSChartFont([self iws_chartInfo], [self iws_series], TSCHChartSeriesTrendlineEquationParagraphStyleIndex); }
+- (id)scriptTrendlineRSquaredFont { return IWSChartFont([self iws_chartInfo], [self iws_series], TSCHChartSeriesTrendlineRSquaredParagraphStyleIndex); }
+
+- (void)setScriptTrendlineEquationFont:(id)value
+{
+    id series = [self iws_seriesForTrendline];
+    if (series) IWSSetChartFont([self iws_chartInfo], series, TSCHChartSeriesTrendlineEquationParagraphStyleIndex, value);
+}
+
+- (void)setScriptTrendlineRSquaredFont:(id)value
+{
+    id series = [self iws_seriesForTrendline];
+    if (series) IWSSetChartFont([self iws_chartInfo], series, TSCHChartSeriesTrendlineRSquaredParagraphStyleIndex, value);
+}
+
+- (id)scriptTrendlineColor { return IWSChartStrokeColor([self iws_series], TSCHChartSeriesTrendLineStroke); }
+- (double)scriptTrendlineWidth { return IWSChartStrokeWidth([self iws_series], TSCHChartSeriesTrendLineStroke); }
+- (id)scriptTrendlineStrokeType { return IWSChartStrokeType([self iws_series], TSCHChartSeriesTrendLineStroke); }
+
+- (void)setScriptTrendlineColor:(id)color
+{
+    id series = [self iws_seriesForTrendline];
+    if (series) IWSSetChartStrokeColor(series, TSCHChartSeriesTrendLineStroke, color);
+}
+
+- (void)setScriptTrendlineWidth:(id)width
+{
+    id series = [self iws_seriesForTrendline];
+    if (series) IWSSetChartStrokeWidth(series, TSCHChartSeriesTrendLineStroke, width);
+}
+
+- (void)setScriptTrendlineStrokeType:(id)value
+{
+    id series = [self iws_seriesForTrendline];
+    if (series) IWSSetChartStrokeType(series, TSCHChartSeriesTrendLineStroke, value);
+}
+
+#pragma mark Error bars
+
+// Error bars along the value axis, and for a scatter or bubble chart along
+// the x axis as well, each with properties of their own.
+- (BOOL)iws_hasErrorBars:(BOOL)x
+{
+    id chartType = [[self iws_chartInfo] chartType];
+    return x ? [chartType supportsErrorBarsScatterX] : [chartType supportsErrorBars];
+}
+
+- (id)iws_seriesForErrorBars:(BOOL)x
+{
+    id series = [self iws_seriesToChange];
+    if (series && ![self iws_hasErrorBars:x]) return IWSFail(errAEEventFailed, x ? @"Only the series of a scatter chart or a bubble chart have error bars for their x values." : @"This type of chart has no error bars.");
+    return series;
+}
+
+// Which bars are drawn (TSCHErrorBarSetting: 0 none, 1 positive and
+// negative, 2 positive, 3 negative), when the flag for them is on.
+- (id)iws_errorBars:(BOOL)x
+{
+    if (![self iws_hasErrorBars:x]) return nil;
+    const IWSErrorBarProperties *properties = x ? &IWSXErrorBars : &IWSValueErrorBars;
+    id series = [self iws_series];
+    int setting = IWSChartFlag(series, properties->show) ? [series intValueForProperty:properties->setting defaultValue:0] : 0;
+    return @(IWSErrorBarSettingCodes[setting >= 0 && setting < 4 ? setting : 0]);
+}
+
+- (void)iws_setErrorBars:(id)value x:(BOOL)x
+{
+    int setting = IWSChartIndexOfCode(value, IWSErrorBarSettingCodes, 4);
+    if (setting < 0) { IWSFail(errAECoercionFail, @"Not a setting of error bars."); return; }
+    id series = [self iws_seriesForErrorBars:x];
+    if (!series) return;
+    const IWSErrorBarProperties *properties = x ? &IWSXErrorBars : &IWSValueErrorBars;
+    if (setting == 0) IWSChartSetValue(series, @NO, properties->show);
+    else IWSChartSetValues(series, @{ @(properties->show): @YES, @(properties->setting): @(setting) });
+}
+
+// TSCHErrorBarType: 1 fixed value, 2 percentage, 3 standard deviation,
+// 4 standard error, 5 custom values.
+- (id)iws_errorBarKind:(BOOL)x
+{
+    if (![self iws_hasErrorBars:x]) return nil;
+    int type = [[self iws_series] intValueForProperty:(x ? IWSXErrorBars : IWSValueErrorBars).type defaultValue:1];
+    return @(IWSErrorBarKindCodes[type >= 1 && type <= 5 ? type - 1 : 0]);
+}
+
+- (void)iws_setErrorBarKind:(id)value x:(BOOL)x
+{
+    int index = IWSChartIndexOfCode(value, IWSErrorBarKindCodes, 5);
+    if (index < 0) { IWSFail(errAECoercionFail, @"Not a kind of error bars."); return; }
+    id series = [self iws_seriesForErrorBars:x];
+    if (series) IWSChartSetValue(series, @(index + 1), (x ? IWSXErrorBars : IWSValueErrorBars).type);
+}
+
+- (double)iws_errorBarAmount:(int)which x:(BOOL)x
+{
+    IWSErrorBarProperties properties = x ? IWSXErrorBars : IWSValueErrorBars;
+    int property = which == 0 ? properties.fixedValue : which == 1 ? properties.percentage : properties.deviations;
+    return [[self iws_series] floatValueForProperty:property defaultValue:0];
+}
+
+- (void)iws_setErrorBarAmount:(id)value which:(int)which x:(BOOL)x
+{
+    if (!IWSChartIsNumber(value, which == 2 ? 0.01 : 0, which == 1 ? 1000 : 1e15)) {
+        IWSFail(errAEEventFailed, which == 0 ? @"The fixed value of error bars is a number, 0 or more." : which == 1 ? @"The percentage of error bars is a number from 0 to 1000." : @"The number of standard deviations of error bars is a number greater than 0.");
+        return;
+    }
+    id series = [self iws_seriesForErrorBars:x];
+    if (!series) return;
+    IWSErrorBarProperties properties = x ? IWSXErrorBars : IWSValueErrorBars;
+    int property = which == 0 ? properties.fixedValue : which == 1 ? properties.percentage : properties.deviations;
+    IWSChartSetValue(series, @([value floatValue]), property);
+}
+
+// In Numbers, custom error bars take their lengths from cells, through the
+// formulas of four more lists of the chart's (positive and negative values,
+// along y and along x), one for each series.
+- (id)iws_errorFormulaInList:(int)list
+{
+    id mediator = IWSChartLinkedMediator([self iws_chartInfo]);
+    NSArray *formulas = mediator && [self iws_series] ? [[mediator formulaStorage] formulaListForType:list] : nil;
+    return _index < [formulas count] ? formulas[_index] : nil;
+}
+
+- (id)iws_errorCellsInList:(int)list
+{
+    id formula = [self iws_errorFormulaInList:list];
+    return formula ? [self iws_cellsOfFormula:formula] : nil;
+}
+
+- (void)iws_setErrorCells:(id)value inList:(int)list x:(BOOL)x
+{
+    if (![self iws_seriesForErrorBars:x]) return;
+    id mediator = IWSChartLinkedMediator([self iws_chartInfo]);
+    if (!mediator) { [self iws_failForNoCells:@"Only in Numbers do error bars take their values from cells."]; return; }
+    Class wrapper = NSClassFromString(@"TNChartFormulaWrapper");
+    id formula = IWSChartNilForNull(value) ? IWSChartFormulaForScriptValue(value, NO) : [wrapper emptyChartFormula];
+    if (!formula) return;
+    id storage = [[mediator formulaStorage] mutableCopy];
+    NSMutableArray *formulas = [[storage formulaListForType:list] mutableCopy] ?: [NSMutableArray array];
+    while ([formulas count] <= _index) [formulas addObject:[wrapper emptyChartFormula]];
+    [formulas replaceObjectAtIndex:_index withObject:formula];
+    [storage setFormulaList:formulas forKey:list];
+    IWSChartSetFormulas([_chart info], storage);
+}
+
+- (id)scriptErrorBars { return [self iws_errorBars:NO]; }
+- (id)scriptXErrorBars { return [self iws_errorBars:YES]; }
+- (void)setScriptErrorBars:(id)value { [self iws_setErrorBars:value x:NO]; }
+- (void)setScriptXErrorBars:(id)value { [self iws_setErrorBars:value x:YES]; }
+- (id)scriptErrorBarKind { return [self iws_errorBarKind:NO]; }
+- (id)scriptXErrorBarKind { return [self iws_errorBarKind:YES]; }
+- (void)setScriptErrorBarKind:(id)value { [self iws_setErrorBarKind:value x:NO]; }
+- (void)setScriptXErrorBarKind:(id)value { [self iws_setErrorBarKind:value x:YES]; }
+- (double)scriptErrorBarFixedValue { return [self iws_errorBarAmount:0 x:NO]; }
+- (double)scriptXErrorBarFixedValue { return [self iws_errorBarAmount:0 x:YES]; }
+- (double)scriptErrorBarPercentage { return [self iws_errorBarAmount:1 x:NO]; }
+- (double)scriptXErrorBarPercentage { return [self iws_errorBarAmount:1 x:YES]; }
+- (double)scriptErrorBarDeviations { return [self iws_errorBarAmount:2 x:NO]; }
+- (double)scriptXErrorBarDeviations { return [self iws_errorBarAmount:2 x:YES]; }
+- (void)setScriptErrorBarFixedValue:(id)value { [self iws_setErrorBarAmount:value which:0 x:NO]; }
+- (void)setScriptXErrorBarFixedValue:(id)value { [self iws_setErrorBarAmount:value which:0 x:YES]; }
+- (void)setScriptErrorBarPercentage:(id)value { [self iws_setErrorBarAmount:value which:1 x:NO]; }
+- (void)setScriptXErrorBarPercentage:(id)value { [self iws_setErrorBarAmount:value which:1 x:YES]; }
+- (void)setScriptErrorBarDeviations:(id)value { [self iws_setErrorBarAmount:value which:2 x:NO]; }
+- (void)setScriptXErrorBarDeviations:(id)value { [self iws_setErrorBarAmount:value which:2 x:YES]; }
+- (id)scriptPositiveErrorsReference { return [self iws_errorCellsInList:IWSFormulasPositiveErrors]; }
+- (id)scriptNegativeErrorsReference { return [self iws_errorCellsInList:IWSFormulasNegativeErrors]; }
+- (id)scriptXPositiveErrorsReference { return [self iws_errorCellsInList:IWSFormulasXPositiveErrors]; }
+- (id)scriptXNegativeErrorsReference { return [self iws_errorCellsInList:IWSFormulasXNegativeErrors]; }
+- (void)setScriptPositiveErrorsReference:(id)value { [self iws_setErrorCells:value inList:IWSFormulasPositiveErrors x:NO]; }
+- (void)setScriptNegativeErrorsReference:(id)value { [self iws_setErrorCells:value inList:IWSFormulasNegativeErrors x:NO]; }
+- (void)setScriptXPositiveErrorsReference:(id)value { [self iws_setErrorCells:value inList:IWSFormulasXPositiveErrors x:YES]; }
+- (void)setScriptXNegativeErrorsReference:(id)value { [self iws_setErrorCells:value inList:IWSFormulasXNegativeErrors x:YES]; }
+
+- (id)scriptErrorBarColor { return IWSChartStrokeColor([self iws_series], TSCHChartSeriesErrorBarStroke); }
+- (id)scriptXErrorBarColor { return IWSChartStrokeColor([self iws_series], TSCHChartSeriesErrorBarStrokeScatterX); }
+- (double)scriptErrorBarWidth { return IWSChartStrokeWidth([self iws_series], TSCHChartSeriesErrorBarStroke); }
+- (double)scriptXErrorBarWidth { return IWSChartStrokeWidth([self iws_series], TSCHChartSeriesErrorBarStrokeScatterX); }
+- (id)scriptErrorBarStrokeType { return IWSChartStrokeType([self iws_series], TSCHChartSeriesErrorBarStroke); }
+- (id)scriptXErrorBarStrokeType { return IWSChartStrokeType([self iws_series], TSCHChartSeriesErrorBarStrokeScatterX); }
+
+- (void)setScriptErrorBarColor:(id)color
+{
+    id series = [self iws_seriesForErrorBars:NO];
+    if (series) IWSSetChartStrokeColor(series, TSCHChartSeriesErrorBarStroke, color);
+}
+
+- (void)setScriptXErrorBarColor:(id)color
+{
+    id series = [self iws_seriesForErrorBars:YES];
+    if (series) IWSSetChartStrokeColor(series, TSCHChartSeriesErrorBarStrokeScatterX, color);
+}
+
+- (void)setScriptErrorBarWidth:(id)width
+{
+    id series = [self iws_seriesForErrorBars:NO];
+    if (series) IWSSetChartStrokeWidth(series, TSCHChartSeriesErrorBarStroke, width);
+}
+
+- (void)setScriptXErrorBarWidth:(id)width
+{
+    id series = [self iws_seriesForErrorBars:YES];
+    if (series) IWSSetChartStrokeWidth(series, TSCHChartSeriesErrorBarStrokeScatterX, width);
+}
+
+- (void)setScriptErrorBarStrokeType:(id)value
+{
+    id series = [self iws_seriesForErrorBars:NO];
+    if (series) IWSSetChartStrokeType(series, TSCHChartSeriesErrorBarStroke, value);
+}
+
+- (void)setScriptXErrorBarStrokeType:(id)value
+{
+    id series = [self iws_seriesForErrorBars:YES];
+    if (series) IWSSetChartStrokeType(series, TSCHChartSeriesErrorBarStrokeScatterX, value);
 }
 
 #pragma mark Kind of series
@@ -1173,9 +2713,11 @@ static NSDictionary *IWSMixedSeriesTypes(void)
 
 #pragma mark Lines, symbols and wedges
 
+// Whether the series has a property: one it doesn't have is nil, and one
+// that is none (a shadow not cast) is null.
 - (BOOL)iws_has:(int)property
 {
-    return IWSChartValue([self iws_series], property) != nil;
+    return [(id <TSSStyle>)[self iws_series] valueForProperty:property] != nil;
 }
 
 - (id)scriptSymbolType
@@ -1213,6 +2755,39 @@ static NSDictionary *IWSMixedSeriesTypes(void)
     if (!series) return;
     if (![self iws_has:TSCHChartSeriesSymbolType]) { IWSFail(errAEEventFailed, @"This series has no data symbols."); return; }
     IWSChartSetValue(series, @([size floatValue]), TSCHChartSeriesSymbolSize);
+}
+
+// The fill of the data symbols: a fill of their own, or the fill color or
+// the stroke color of the series, as the Fill menu of the Data Symbols pane
+// has them (Use Series Fill Color for a series with a fill, Use Series
+// Stroke Color for one with a stroke).
+static const FourCharCode IWSSymbolFillSourceCodes[] = { 'ISf0', 'ISf1', 'ISf2' };
+
+- (id)scriptSymbolFill
+{
+    return [self iws_has:TSCHChartSeriesSymbolType] ? [IWSChartFill fillOfPart:IWSSymbolFill container:self] : nil;
+}
+
+- (id)scriptSymbolFillSource
+{
+    if (![self iws_has:TSCHChartSeriesSymbolType]) return nil;
+    id series = [self iws_series];
+    int source = IWSChartFlag(series, TSCHChartSeriesSymbolFillUseSeriesFill) ? 1 : IWSChartFlag(series, TSCHChartSeriesSymbolFillUseSeriesStroke) ? 2 : 0;
+    return @(IWSSymbolFillSourceCodes[source]);
+}
+
+- (void)setScriptSymbolFillSource:(id)value
+{
+    int source = -1;
+    for (int index = 0; index < 3; index++) if (IWSSymbolFillSourceCodes[index] == [value unsignedIntValue]) source = index;
+    if (source < 0) { IWSFail(errAECoercionFail, @"Symbol fill source must be own fill, series fill color or series stroke color."); return; }
+    id series = [self iws_seriesToChange];
+    if (!series) return;
+    if (![self iws_has:TSCHChartSeriesSymbolType]) { IWSFail(errAEEventFailed, @"This series has no data symbols."); return; }
+    id type = [series seriesType];
+    if (source == 1 && ![type supportsSeriesFill]) { IWSFail(errAEEventFailed, @"A series of this type has no fill color for its data symbols to use."); return; }
+    if (source == 2 && ![type supportsSeriesStroke]) { IWSFail(errAEEventFailed, @"A series of this type has no stroke color for its data symbols to use."); return; }
+    IWSChartSetValues(series, @{ @(TSCHChartSeriesSymbolFillUseSeriesFill): @(source == 1), @(TSCHChartSeriesSymbolFillUseSeriesStroke): @(source == 2) });
 }
 
 // TSCHChartLineType: 0 no line, 1 straight, 2 curved. A scatter series has
@@ -1256,6 +2831,583 @@ static NSDictionary *IWSMixedSeriesTypes(void)
     // The chart's own command for it, which also keeps the pie in its frame.
     id command = [[NSClassFromString(@"TSCHCommandSetPieWedgeExplosion") alloc] initWithChartInfo:info seriesIndexedPieWedgeExplosions:@{@(_index): @([value floatValue] / 100)} interactiveCanvasController:controller];
     IWSEnqueue([self iwsDocumentRoot], command);
+}
+
+// How far from the center of a pie the labels of a wedge are, as a
+// percentage of the radius (Distance from Center).
+- (id)scriptLabelDistance
+{
+    if (![[[self iws_chartInfo] chartType] isPie] || ![self iws_has:TSCHChartSeriesLabelExplosion]) return nil;
+    return @([[self iws_series] floatValueForProperty:TSCHChartSeriesLabelExplosion defaultValue:67]);
+}
+
+- (void)setScriptLabelDistance:(id)value
+{
+    if (!IWSChartIsNumber(value, 30, 200)) { IWSFail(errAEEventFailed, @"The label distance is a percentage of the radius from 30 to 200."); return; }
+    if (![[[self iws_chartInfo] chartType] isPie]) { IWSFail(errAEEventFailed, @"Only the wedges of a pie chart have a label distance."); return; }
+    id series = [self iws_seriesToChange];
+    if (series) IWSChartSetValue(series, @([value floatValue]), TSCHChartSeriesLabelExplosion);
+}
+
+// The series name beside each wedge of a pie, and beside each point or
+// bubble of a scatter or bubble chart (Show Series Name).
+- (id)scriptNameShowing
+{
+    return [self iws_has:TSCHChartSeriesShowSeriesLabels] ? @(IWSChartFlag([self iws_series], TSCHChartSeriesShowSeriesLabels)) : nil;
+}
+
+- (void)setScriptNameShowing:(id)value
+{
+    if (![value isKindOfClass:[NSNumber class]]) { IWSFail(errAECoercionFail, @"Not true or false."); return; }
+    if (![self iws_has:TSCHChartSeriesShowSeriesLabels]) { IWSFail(errAEEventFailed, @"Only the series of a pie, scatter or bubble chart show their names beside their values."); return; }
+    id series = [self iws_seriesToChange];
+    if (series) IWSChartSetValue(series, @([value boolValue]), TSCHChartSeriesShowSeriesLabels);
+}
+
+#pragma mark Value labels' place
+
+// The Location menu of the value labels: TSCHChartLabelPosition flags,
+// which the series type names after its kind of series. A column has Top
+// (4), Middle (0), Bottom (8) and Outside (6); a bar has the same as Right,
+// Middle, Left and Outside; a pie wedge Inside (1) and Outside (2); a point
+// of a line, area, scatter or bubble chart the nine places around it, from
+// Above Left (20) to Below Right (40), which are top left and so on here
+// ("above" and "below" are words of AppleScript).
+static const FourCharCode IWSLabelPositionCodes[] = { 'actr', 'IVin', 'IVou', 'avtp', 'avbt', 'alft', 'arit', 'IVtl', 'IVtr', 'IVbl', 'IVbr' };
+static const unsigned IWSPointLabelPositions[] = { 0, ~0u, ~0u, 4, 8, 16, 32, 20, 36, 24, 40 };
+static const unsigned IWSColumnLabelPositions[] = { 0, ~0u, 6, 4, 8, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u };
+static const unsigned IWSBarLabelPositions[] = { 0, ~0u, 6, ~0u, ~0u, 8, 4, ~0u, ~0u, ~0u, ~0u };
+static const unsigned IWSWedgeLabelPositions[] = { ~0u, 1, 2, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u };
+enum { IWSLabelPositionCount = 11 };
+
+- (const unsigned *)iws_labelPositions
+{
+    id type = [[self iws_series] seriesType];
+    NSArray *legal = [type legalChartLabelPositions];
+    if ([legal containsObject:@1]) return IWSWedgeLabelPositions;
+    if ([legal containsObject:@16]) return IWSPointLabelPositions;
+    return [[type axisTypesForValueLabels] containsObject:@(IWSAxisTypeX)] ? IWSBarLabelPositions : IWSColumnLabelPositions;
+}
+
+- (id)scriptValueLabelPosition
+{
+    id series = [self iws_series];
+    id type = [series seriesType];
+    NSArray *legal = [type legalChartLabelPositions];
+    if (![legal count]) return nil;
+    // As the inspector shows it: the legal place that comes to the same.
+    unsigned value = [series intValueForProperty:TSCHChartSeriesValueLabelPosition defaultValue:0];
+    unsigned filtered = [type filterChartLabelPosition:value forSeries:series];
+    unsigned position = [legal[0] unsignedIntValue];
+    for (NSNumber *legalPosition in legal) {
+        if ([type filterChartLabelPosition:[legalPosition unsignedIntValue] forSeries:series] == filtered) { position = [legalPosition unsignedIntValue]; break; }
+        if ([legalPosition unsignedIntValue] == 2 && (value & 2)) position = 2;
+    }
+    const unsigned *positions = [self iws_labelPositions];
+    for (int index = 0; index < IWSLabelPositionCount; index++) if (positions[index] == position) return @(IWSLabelPositionCodes[index]);
+    return nil;
+}
+
+- (void)setScriptValueLabelPosition:(id)value
+{
+    int index = IWSChartIndexOfCode(value, IWSLabelPositionCodes, IWSLabelPositionCount);
+    if (index < 0) { IWSFail(errAECoercionFail, @"Not a place for value labels."); return; }
+    id series = [self iws_seriesToChange];
+    if (!series) return;
+    unsigned position = [self iws_labelPositions][index];
+    if (position == ~0u || ![[[series seriesType] legalChartLabelPositions] containsObject:@(position)]) { IWSFail(errAEEventFailed, @"The value labels of this series can't be there."); return; }
+    IWSChartSetValue(series, @(position), TSCHChartSeriesValueLabelPosition);
+}
+
+// Which values the labels of a scatter or bubble series show: a
+// TSCHChartAxisType, or 3 for x and y.
+static const FourCharCode IWSValueLabelsAxisCodes[] = { 'IVax', 'IVay', 'IVxy', 'IVsz' };
+static const int IWSValueLabelsAxes[] = { 1, 2, 3, 4 };
+
+- (NSArray *)iws_valueLabelsAxes
+{
+    // Other series show the values along their value axis only.
+    NSArray *axes = [[[self iws_series] seriesType] supportedValueLabelsAxisCombinations];
+    return [axes count] > 1 ? axes : nil;
+}
+
+- (id)scriptValueLabelsAxis
+{
+    if (![[self iws_valueLabelsAxes] count]) return nil;
+    int axes = [[self iws_series] intValueForProperty:TSCHChartSeriesValueLabelsAxis defaultValue:2];
+    for (int index = 0; index < 4; index++) if (IWSValueLabelsAxes[index] == axes) return @(IWSValueLabelsAxisCodes[index]);
+    return nil;
+}
+
+- (void)setScriptValueLabelsAxis:(id)value
+{
+    int index = IWSChartIndexOfCode(value, IWSValueLabelsAxisCodes, 4);
+    if (index < 0) { IWSFail(errAECoercionFail, @"The value labels show x values, y values, x and y values, or bubble sizes."); return; }
+    NSArray *axes = [self iws_valueLabelsAxes];
+    if (![axes count]) { IWSFail(errAEEventFailed, @"Only the series of a scatter or bubble chart choose which values their labels show."); return; }
+    if (![axes containsObject:@(IWSValueLabelsAxes[index])]) { IWSFail(errAEEventFailed, @"The value labels of this series can't show those values."); return; }
+    id series = [self iws_seriesToChange];
+    if (series) IWSChartSetValue(series, @(IWSValueLabelsAxes[index]), TSCHChartSeriesValueLabelsAxis);
+}
+
+// Whether the value labels of a bubble chart are drawn in front of all the
+// bubbles (Show Labels In Front).
+- (id)scriptValueLabelsInFront
+{
+    if (![[[self iws_chartInfo] chartType] supportsShowLabelsInFrontOption]) return nil;
+    return @(IWSChartFlag([self iws_series], TSCHChartSeriesShowLabelsInFront));
+}
+
+- (void)setScriptValueLabelsInFront:(id)value
+{
+    if (![value isKindOfClass:[NSNumber class]]) { IWSFail(errAECoercionFail, @"Not true or false."); return; }
+    if (![[[self iws_chartInfo] chartType] supportsShowLabelsInFrontOption]) { IWSFail(errAEEventFailed, @"Only the value labels of a bubble chart can be put in front."); return; }
+    id series = [self iws_seriesToChange];
+    if (series) IWSChartSetValue(series, @([value boolValue]), TSCHChartSeriesShowLabelsInFront);
+}
+
+#pragma mark Bubbles
+
+// TSCHChartSeriesSizeDimension: whether the size values give the area (0)
+// or the diameter (1) of the bubbles.
+static const FourCharCode IWSBubbleSizeCodes[] = { 'IBza', 'IBzd' };
+
+- (id)scriptBubbleSize
+{
+    if (![self iws_has:TSCHChartSeriesSizeDimension]) return nil;
+    return @(IWSBubbleSizeCodes[[[self iws_series] intValueForProperty:TSCHChartSeriesSizeDimension defaultValue:0] == 1]);
+}
+
+- (void)setScriptBubbleSize:(id)value
+{
+    int index = IWSChartIndexOfCode(value, IWSBubbleSizeCodes, 2);
+    if (index < 0) { IWSFail(errAECoercionFail, @"The size values give the bubble area or the bubble diameter."); return; }
+    if (![self iws_has:TSCHChartSeriesSizeDimension]) { IWSFail(errAEEventFailed, @"Only the series of a bubble chart have sizes."); return; }
+    id series = [self iws_seriesToChange];
+    if (series) IWSChartSetValue(series, @(index), TSCHChartSeriesSizeDimension);
+}
+
+- (id)scriptNegativeBubblesShowing
+{
+    return [self iws_has:TSCHChartSeriesShowNegativeData] ? @(IWSChartFlag([self iws_series], TSCHChartSeriesShowNegativeData)) : nil;
+}
+
+- (void)setScriptNegativeBubblesShowing:(id)value
+{
+    if (![value isKindOfClass:[NSNumber class]]) { IWSFail(errAECoercionFail, @"Not true or false."); return; }
+    if (![self iws_has:TSCHChartSeriesShowNegativeData]) { IWSFail(errAEEventFailed, @"Only the series of a bubble chart have negative bubbles."); return; }
+    id series = [self iws_seriesToChange];
+    if (series) IWSChartSetValue(series, @([value boolValue]), TSCHChartSeriesShowNegativeData);
+}
+
+#pragma mark Symbols' line and shadow
+
+// The line around the data symbols of a line or scatter series.
+- (id)scriptSymbolStrokeColor { return IWSChartStrokeColor([self iws_series], TSCHChartSeriesSymbolStroke); }
+- (double)scriptSymbolStrokeWidth { return IWSChartStrokeWidth([self iws_series], TSCHChartSeriesSymbolStroke); }
+- (id)scriptSymbolStrokeType { return [self iws_has:TSCHChartSeriesSymbolStroke] ? IWSChartStrokeType([self iws_series], TSCHChartSeriesSymbolStroke) : nil; }
+
+- (id)iws_seriesForSymbolStroke
+{
+    if (![self iws_has:TSCHChartSeriesSymbolStroke]) return IWSFail(errAEEventFailed, @"This series has no data symbols.");
+    return [self iws_seriesToChange];
+}
+
+- (void)setScriptSymbolStrokeColor:(id)color { id series = [self iws_seriesForSymbolStroke]; if (series) IWSSetChartStrokeColor(series, TSCHChartSeriesSymbolStroke, color); }
+- (void)setScriptSymbolStrokeWidth:(id)width { id series = [self iws_seriesForSymbolStroke]; if (series) IWSSetChartStrokeWidth(series, TSCHChartSeriesSymbolStroke, width); }
+- (void)setScriptSymbolStrokeType:(id)value { id series = [self iws_seriesForSymbolStroke]; if (series) IWSSetChartStrokeType(series, TSCHChartSeriesSymbolStroke, value); }
+
+// The shadow of the series, as the shadow properties of an item give it.
+// Setting one of them gives a series without a shadow one.
+- (BOOL)scriptShadow { return IWSChartShadow([self iws_series], TSCHChartSeriesShadow) != nil; }
+
+- (id)iws_shadow { return IWSChartShadow([self iws_series], TSCHChartSeriesShadow) ?: IWSDefaultChartShadow(); }
+
+- (double)scriptShadowAngle { return [[self iws_shadow] angle]; }
+- (double)scriptShadowBlur { return [[self iws_shadow] radius]; }
+- (double)scriptShadowOffset { return [[self iws_shadow] offset]; }
+- (double)scriptShadowOpacity { return round([(id <TSDShadow>)[self iws_shadow] opacity] * 100); }
+- (NSColor *)scriptShadowColor { return [IWSColorFromModel([[self iws_shadow] TSUColor]) colorWithAlphaComponent:1.0]; }
+
+- (void)setScriptShadow:(BOOL)flag
+{
+    id series = [self iws_seriesToChange];
+    if (!series) return;
+    if (![self iws_has:TSCHChartSeriesShadow]) { IWSFail(errAEEventFailed, @"This series casts no shadow."); return; }
+    if (flag == [self scriptShadow]) return;
+    IWSChartSetValue(series, flag ? IWSDefaultChartShadow() : [NSNull null], TSCHChartSeriesShadow);
+}
+
+- (void)iws_setShadowValue:(id)value forKey:(NSString *)key
+{
+    id series = [self iws_seriesToChange];
+    if (!series) return;
+    if (![self iws_has:TSCHChartSeriesShadow]) { IWSFail(errAEEventFailed, @"This series casts no shadow."); return; }
+    id shadow = IWSChartShadowFromRecord(@{ key: value ?: [NSNull null] }, IWSChartShadow(series, TSCHChartSeriesShadow));
+    if (shadow) IWSChartSetValue(series, shadow, TSCHChartSeriesShadow);
+}
+
+- (void)setScriptShadowAngle:(id)value { [self iws_setShadowValue:value forKey:IWSChartShadowAngleKey]; }
+- (void)setScriptShadowBlur:(id)value { [self iws_setShadowValue:value forKey:IWSChartShadowBlurKey]; }
+- (void)setScriptShadowOffset:(id)value
+{
+    // The shadows of a 3D chart fall straight back.
+    if (![[[self iws_chartInfo] chartType] supportsShadowOffset]) { IWSFail(errAEEventFailed, @"The shadows of a 3D chart have no offset."); return; }
+    [self iws_setShadowValue:value forKey:IWSChartShadowOffsetKey];
+}
+- (void)setScriptShadowOpacity:(id)value { [self iws_setShadowValue:value forKey:IWSChartShadowOpacityKey]; }
+- (void)setScriptShadowColor:(id)value { [self iws_setShadowValue:value forKey:IWSChartShadowColorKey]; }
+
+// The shadows of the trendline and of the error bars.
+- (id)scriptTrendlineShadow { return [self iws_hasTrendline] ? IWSChartShadowRecord(IWSChartShadow([self iws_series], TSCHChartSeriesTrendLineShadow)) : nil; }
+- (id)scriptErrorBarShadow { return [self iws_hasErrorBars:NO] ? IWSChartShadowRecord(IWSChartShadow([self iws_series], TSCHChartSeriesErrorBarShadow)) : nil; }
+
+- (void)setScriptTrendlineShadow:(id)value
+{
+    id series = [self iws_seriesForTrendline];
+    if (series) IWSSetChartShadow(series, TSCHChartSeriesTrendLineShadow, value);
+}
+
+- (void)setScriptErrorBarShadow:(id)value
+{
+    id series = [self iws_seriesForErrorBars:NO];
+    if (series) IWSSetChartShadow(series, TSCHChartSeriesErrorBarShadow, value);
+}
+
+#pragma mark Values of a chart's own
+
+// A chart that has data of its own (in Pages and Keynote) keeps each kind of
+// values of a series in a row or column of its grid, as the Chart Data
+// editor shows it. A script sets them there; in Numbers it sets the cells.
+- (NSUInteger)iws_gridIndexForAxisType:(int)type
+{
+    id chart = [self iws_chartInfo];
+    if (!type || ![[self iws_series] axisIDForAxisType:type]) return NSNotFound;
+    return [[chart model] gridIndexForSeriesDimension:[NSClassFromString(@"TSCHSeriesDimension") seriesDimensionWithSeriesIndex:_index axisType:type]];
+}
+
+- (void)iws_setValues:(id)value forAxisType:(int)type
+{
+    id info = [_chart info], chart = [self iws_chartInfo];
+    if (![self iws_seriesToChange]) return;
+    if (IWSChartFormulaMediator(chart)) { IWSFail(errAEEventFailed, @"In Numbers a series shows the values of cells: set its values reference instead."); return; }
+    id grid = [[chart model] grid];
+    NSUInteger index = [self iws_gridIndexForAxisType:type];
+    BOOL inRows = [grid direction] == IWSGridSeriesInRows;
+    if (index >= (inRows ? [grid numberOfRows] : [grid numberOfColumns])) { IWSFail(errAEEventFailed, @"This series has no such values."); return; }
+    NSArray *values = IWSChartObject(value);
+    if (![values isKindOfClass:[NSArray class]]) values = values ? @[values] : nil;
+    NSUInteger count = inRows ? [grid numberOfColumns] : [grid numberOfRows];
+    if (!values || [values count] > count) { IWSFail(errAEEventFailed, @"The values of a series are a list of no more than %lu numbers, dates or missing value.", (unsigned long)count); return; }
+    NSMutableArray *gridValues = [NSMutableArray array];
+    for (NSUInteger position = 0; position < count; position++) {
+        id gridValue = position < [values count] ? IWSGridValueForScriptValue(values[position]) : [NSNull null];
+        if (!gridValue) { IWSFail(errAECoercionFail, @"The values of a chart are numbers, dates or missing value."); return; }
+        [gridValues addObject:inRows ? gridValue : @[gridValue]];
+    }
+    NSArray *rows = inRows ? @[gridValues] : gridValues;
+    NSArray *rowNames = inRows ? @[[grid nameForRow:index] ?: @""] : IWSGridNames(grid, YES);
+    NSArray *columnNames = inRows ? IWSGridNames(grid, NO) : @[[grid nameForColumn:index] ?: @""];
+    IWSEnqueue([self iwsDocumentRoot], [[NSClassFromString(@"TSCHCommandReplaceGridValues") alloc] initWithChartInfo:info row:inRows ? index : 0 column:inRows ? 0 : index dataRows:rows rowNames:rowNames columnNames:columnNames]);
+}
+
+- (void)setScriptValues:(id)value { [self iws_setValues:value forAxisType:[self iws_valueAxisType]]; }
+- (void)setScriptXValues:(id)value { [self iws_setValues:value forAxisType:[self iws_xAxisType]]; }
+- (void)setScriptSizeValues:(id)value { [self iws_setValues:value forAxisType:IWSAxisTypeSize]; }
+
+@end
+
+#pragma mark Adding and removing series
+
+// The kinds of values (axis types) that a series of a chart has of its own,
+// in the order the chart keeps them: the x values that the series of a
+// scatter or bubble chart share are the chart's, not theirs.
+static NSArray *IWSChartSeriesOwnAxisTypes(id chart, NSUInteger seriesIndex, BOOL inFormulas)
+{
+    id model = [chart model], mediator = IWSChartLinkedMediator(chart);
+    if (seriesIndex >= [model numberOfSeries]) return @[];
+    id series = [model seriesAtIndex:seriesIndex];
+    BOOL sharedX = [[chart chartType] supportsSharedAndSeparateX] && [model scatterFormat] == 2;
+    NSMutableDictionary *types = [NSMutableDictionary dictionary];
+    for (int type = IWSAxisTypeX; type <= IWSAxisTypeSize; type++) {
+        if (![series axisIDForAxisType:type] || (type == IWSAxisTypeX && sharedX)) continue;
+        id dimension = [NSClassFromString(@"TSCHSeriesDimension") seriesDimensionWithSeriesIndex:seriesIndex axisType:type];
+        NSUInteger index = inFormulas ? [mediator formulaIndexForSeriesDimension:dimension] : [model gridIndexForSeriesDimension:dimension];
+        if (index != NSNotFound) types[@(index)] = @(type);
+    }
+    NSMutableArray *ordered = [NSMutableArray array];
+    for (NSNumber *index in [[types allKeys] sortedArrayUsingSelector:@selector(compare:)]) [ordered addObject:types[index]];
+    return ordered;
+}
+
+// The same, with where each kind of values is kept.
+static NSIndexSet *IWSChartSeriesOwnIndexes(id chart, NSUInteger seriesIndex, BOOL inFormulas)
+{
+    id model = [chart model], mediator = IWSChartLinkedMediator(chart);
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+    for (NSNumber *type in IWSChartSeriesOwnAxisTypes(chart, seriesIndex, inFormulas)) {
+        id dimension = [NSClassFromString(@"TSCHSeriesDimension") seriesDimensionWithSeriesIndex:seriesIndex axisType:[type intValue]];
+        [indexes addIndex:inFormulas ? [mediator formulaIndexForSeriesDimension:dimension] : [model gridIndexForSeriesDimension:dimension]];
+    }
+    return indexes;
+}
+
+// The cell that names a new series in Numbers, as Edit Data References
+// takes it: in the row (series in columns) or column (in rows) where the
+// chart's other series have their names, beside the first of its cells.
+// nil to leave it to the chart.
+static id IWSChartNameFormulaForNewSeries(id mediator, id storage, id formula)
+{
+    BOOL columns = IWSChartSeriesAreColumns(mediator);
+    id label = [[storage formulaListForType:columns ? IWSFormulasColumnLabels : IWSFormulasRowLabels] firstObject];
+    NSArray *names = label ? IWSChartReferencesOfFormula(mediator, label) : nil, *references = IWSChartReferencesOfFormula(mediator, formula);
+    if ([names count] != 1 || ![references count]) return nil;
+    IWSRangeReference cells = IWSChartReference(references[0]), nameCells = IWSChartReference(names[0]);
+    IWSCellReference name = { nameCells.topLeft, nameCells.tableID };
+    if (!name.tableID || !cells.tableID || !CFEqual(name.tableID, cells.tableID)) return nil;
+    if (columns) {
+        if (cells.topLeft.column == IWSEveryColumn) return nil;
+        name.coordinate.column = cells.topLeft.column;
+    } else {
+        if (cells.topLeft.row == IWSEveryRow) return nil;
+        name.coordinate.row = cells.topLeft.row;
+    }
+    return [NSClassFromString(@"TNChartFormulaWrapper") chartFormulaForCellReference:name];
+}
+
+static NSString *IWSChartReferenceKeyForAxisType(int type)
+{
+    return type == IWSAxisTypeX ? @"scriptXValuesReference" : type == IWSAxisTypeSize ? @"scriptSizeValuesReference" : @"scriptValuesReference";
+}
+
+// `make new series at end of series of chart 1 with properties {…}`. In
+// Numbers the new series shows cells, which its values reference (and for a
+// scatter or bubble chart its x values reference and size values reference)
+// name, as when a range is added in Edit Data References; its name is the
+// cell above or beside them, as there. A chart with data of its own gets a
+// row or column for it in its data, as in the Chart Data editor. Either way
+// the other properties are set after.
+static id IWSMakeChartSeries(NSCreateCommand *command, id container)
+{
+    if (![container isKindOfClass:NSClassFromString(@"TMAScriptChartInfoProxy")]) return nil;
+    id info = [container info], chart = IWSChartOfInfo(info), root = IWSDocumentRoot(info);
+    if ([container isLocked]) return IWSFail(errAEEventFailed, @"You can't change a locked iWork item.");
+    id model = [chart model];
+    NSUInteger last = [model numberOfSeries];
+    if (!last) return IWSFail(errAEEventFailed, @"This chart can't have more series.");
+    NSMutableDictionary *properties = [[command resolvedKeyDictionary] mutableCopy];
+    // What can't be set on the new series is refused before it is made.
+    NSArray *ownKeys = @[@"scriptValues", @"scriptXValues", @"scriptSizeValues"];
+    NSArray *cellKeys = @[@"scriptValuesReference", @"scriptXValuesReference", @"scriptSizeValuesReference", @"scriptNameReference"];
+    for (NSString *key in IWSChartFormulaMediator(chart) ? ownKeys : cellKeys) {
+        if (!properties[key]) continue;
+        return IWSFail(errAEEventFailed, IWSChartFormulaMediator(chart) ? @"In Numbers a series shows the values of cells: give its values reference instead." : @"Only in Numbers do the series of a chart show the cells of a table.");
+    }
+    if (IWSChartFormulaMediator(chart)) {
+        id mediator = IWSChartLinkedMediator(chart);
+        if (!mediator) return IWSFail(errAEEventFailed, @"This chart has no cells to show yet; set its data to a range of a table first.");
+        id storage = [[mediator formulaStorage] mutableCopy];
+        NSMutableArray *formulas = [[storage formulaListForType:IWSFormulasData] mutableCopy];
+        // The names of the series are kept beside their formulas.
+        int labelList = IWSChartSeriesAreColumns(mediator) ? IWSFormulasColumnLabels : IWSFormulasRowLabels;
+        NSMutableArray *labels = [[storage formulaListForType:labelList] mutableCopy];
+        BOOL nameEach = [labels count] == [formulas count];
+        for (NSNumber *type in IWSChartSeriesOwnAxisTypes(chart, last - 1, YES)) {
+            NSString *key = IWSChartReferenceKeyForAxisType([type intValue]);
+            id value = IWSChartNilForNull(properties[key]);
+            if (!value) {
+                NSString *name = [type intValue] == IWSAxisTypeX ? @"x values reference" : [type intValue] == IWSAxisTypeSize ? @"size values reference" : @"values reference";
+                return IWSFail(errAEEventFailed, @"A new series of a chart of table cells needs a %@: the cells it is to show.", name);
+            }
+            id formula = IWSChartFormulaForScriptValue(value, YES);
+            if (!formula) return nil;
+            [formulas addObject:formula];
+            id name = nameEach ? IWSChartNameFormulaForNewSeries(mediator, storage, formula) : nil;
+            if (name) [labels addObject:name];
+            else nameEach = NO;
+            [properties removeObjectForKey:key];
+        }
+        [storage setFormulaList:formulas forKey:IWSFormulasData];
+        if (nameEach) [storage setFormulaList:labels forKey:labelList];
+        [mediator repairMissingSeriesLabelsInMap:storage];
+        IWSChartSetFormulas(info, storage);
+    } else {
+        id grid = [model grid];
+        BOOL inRows = [grid direction] == IWSGridSeriesInRows;
+        NSUInteger count = [IWSChartSeriesOwnAxisTypes(chart, last - 1, NO) count];
+        id name = properties[@"scriptName"];
+        if (name && ![name isKindOfClass:[NSString class]]) return IWSFail(errAECoercionFail, @"The name of a series is text.");
+        for (NSUInteger added = 0; added < MAX(count, (NSUInteger)1); added++) {
+            NSUInteger at = inRows ? [grid numberOfRows] : [grid numberOfColumns];
+            NSString *gridName = [name length] && added == 0 ? name : inRows ? [grid getNewRowName] : [grid getNewColumnName];
+            id addCommand = inRows ? [[NSClassFromString(@"TSCHCommandAddRows") alloc] initWithChartInfo:info rowRange:NSMakeRange(at, 1) rowName:gridName]
+                                   : [[NSClassFromString(@"TSCHCommandAddColumns") alloc] initWithChartInfo:info columnRange:NSMakeRange(at, 1) columnName:gridName];
+            IWSEnqueue(root, addCommand);
+        }
+        [properties removeObjectForKey:@"scriptName"];
+    }
+    if ([[chart model] numberOfSeries] <= last) return IWSFail(errAEEventFailed, @"The chart didn't take the new series.");
+    IWSChartSeries *series = [[IWSChartSeries alloc] initWithChart:container index:last];
+    for (NSString *key in properties) {
+        if ([command scriptErrorNumber] != noErr) return nil;
+        [series setValue:[series coerceValue:properties[key] forKey:key] forKey:key];
+    }
+    return [command scriptErrorNumber] == noErr ? [series objectSpecifier] : nil;
+}
+
+// `delete series 2 of chart 1`: in Numbers the series' cells leave the
+// chart, as when it is deleted in Edit Data References (and its custom
+// error bars with it); a chart with data of its own loses the series' rows
+// or columns, as in the Chart Data editor. A chart keeps one series at least.
+static BOOL IWSDeleteChartSeries(NSDeleteCommand *command)
+{
+    if (![[[command keySpecifier] key] isEqualToString:@"scriptSeries"]) return NO;
+    id container = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    if ([container isKindOfClass:[NSArray class]]) container = [container firstObject];
+    if (![container isKindOfClass:NSClassFromString(@"TMAScriptChartInfoProxy")]) return NO;
+    id doomed = [[command keySpecifier] objectsByEvaluatingWithContainers:container];
+    // No such series: the error is the one getting it gives.
+    if (!doomed) return NO;
+    if (![doomed isKindOfClass:[NSArray class]]) doomed = @[doomed];
+    id info = [container info], chart = IWSChartOfInfo(info), root = IWSDocumentRoot(info);
+    if ([container isLocked]) { IWSFail(errAEEventFailed, @"You can't change a locked iWork item."); return YES; }
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+    for (IWSChartSeries *series in doomed) [indexes addIndex:series.index];
+    if ([indexes count] >= [[chart model] numberOfSeries]) { IWSFail(errAEEventFailed, @"A chart must keep at least one series."); return YES; }
+    BOOL usesCells = IWSChartFormulaMediator(chart) != nil;
+    if (usesCells && !IWSChartLinkedMediator(chart)) { IWSFail(errAEEventFailed, @"This chart has no cells to show yet; set its data to a range of a table first."); return YES; }
+    for (NSUInteger index = [indexes lastIndex]; index != NSNotFound; index = [indexes indexLessThanIndex:index]) {
+        if (usesCells) {
+            id mediator = IWSChartLinkedMediator(chart);
+            id storage = [[mediator formulaStorage] mutableCopy];
+            NSMutableArray *formulas = [[storage formulaListForType:IWSFormulasData] mutableCopy];
+            NSUInteger count = [formulas count];
+            NSIndexSet *own = [IWSChartSeriesOwnIndexes(chart, index, YES) indexesPassingTest:^BOOL(NSUInteger formula, BOOL *stop) { return formula < count; }];
+            // The names of the series are kept beside their formulas, or
+            // one for each series.
+            int labelList = IWSChartSeriesAreColumns(mediator) ? IWSFormulasColumnLabels : IWSFormulasRowLabels;
+            NSMutableArray *labels = [[storage formulaListForType:labelList] mutableCopy];
+            if ([labels count] == count) {
+                [labels removeObjectsAtIndexes:own];
+            } else {
+                NSUInteger label = [mediator p_labelIndexForSeriesNameSeriesIndex:index];
+                if (label < [labels count]) [labels removeObjectAtIndex:label];
+            }
+            [formulas removeObjectsAtIndexes:own];
+            [storage setFormulaList:formulas forKey:IWSFormulasData];
+            [storage setFormulaList:labels forKey:labelList];
+            for (int list = IWSFormulasPositiveErrors; list <= IWSFormulasXNegativeErrors; list++) {
+                NSMutableArray *errors = [[storage formulaListForType:list] mutableCopy];
+                if (index >= [errors count]) continue;
+                [errors removeObjectAtIndex:index];
+                [storage setFormulaList:errors forKey:list];
+            }
+            [mediator repairMissingSeriesLabelsInMap:storage];
+            [mediator repairMissingCategoryLabelsInMap:storage];
+            IWSChartSetFormulas(info, storage);
+        } else {
+            BOOL inRows = [[[chart model] grid] direction] == IWSGridSeriesInRows;
+            NSIndexSet *own = IWSChartSeriesOwnIndexes(chart, index, NO);
+            for (NSUInteger gridIndex = [own lastIndex]; gridIndex != NSNotFound; gridIndex = [own indexLessThanIndex:gridIndex]) {
+                id deleteCommand = inRows ? [[NSClassFromString(@"TSCHCommandDeleteRows") alloc] initWithChartInfo:info rowRange:NSMakeRange(gridIndex, 1)]
+                                          : [[NSClassFromString(@"TSCHCommandDeleteColumns") alloc] initWithChartInfo:info columnRange:NSMakeRange(gridIndex, 1)];
+                IWSEnqueue(root, deleteCommand);
+            }
+        }
+    }
+    return YES;
+}
+
+#pragma mark - Fills of parts
+
+@implementation IWSChartFill
+
++ (id)fillOfPart:(int)part container:(id)container
+{
+    IWSChartFill *fill = [[self alloc] init];
+    fill.container = container;
+    fill.part = part;
+    return fill;
+}
+
+- (id)iws_chartProxy
+{
+    return _part == IWSSymbolFill ? [(IWSChartSeries *)_container chart] : _container;
+}
+
+// The style owner of the fill (the chart, its legend or the series) and the
+// property that is the fill.
+- (id)iws_owner
+{
+    if (_part == IWSSymbolFill) return [(IWSChartSeries *)_container iws_series];
+    id chart = IWSChartOfInfo([_container info]);
+    return _part == IWSLegendFill ? [chart legend] : chart;
+}
+
+- (int)iws_property
+{
+    return _part == IWSSymbolFill ? TSCHChartSeriesSymbolFill : _part == IWSLegendFill ? TSCHLegendModelFill : TSCHChartInfoGridBackgroundFill;
+}
+
+- (id)iwsDocumentRoot
+{
+    return IWSDocumentRoot([[self iws_chartProxy] info]);
+}
+
+- (NSScriptObjectSpecifier *)objectSpecifier
+{
+    NSString *key = _part == IWSSymbolFill ? @"scriptSymbolFill" : _part == IWSLegendFill ? @"scriptLegendFill" : @"scriptPlotAreaFill";
+    NSScriptClassDescription *description = [NSScriptClassDescription classDescriptionForClass:[_container class]];
+    return [[NSPropertySpecifier alloc] initWithContainerClassDescription:description containerSpecifier:[_container objectSpecifier] key:key];
+}
+
+- (id)iwsFill
+{
+    id owner = [self iws_owner];
+    return owner ? IWSChartValue(owner, [self iws_property]) : nil;
+}
+
+- (BOOL)iwsCanChangeFill
+{
+    if (_part == IWSSymbolFill) {
+        IWSChartSeries *series = _container;
+        if (![series iws_seriesToChange]) return NO;
+        if (![series iws_has:TSCHChartSeriesSymbolType]) { IWSFail(errAEEventFailed, @"This series has no data symbols."); return NO; }
+        return YES;
+    }
+    if ([_container isLocked]) { IWSFail(errAEEventFailed, @"You can't change the properties of a locked iWork item."); return NO; }
+    if (_part == IWSPlotAreaFill && ![[IWSChartOfInfo([_container info]) chartType] supportsBackgroundFill]) { IWSFail(errAEEventFailed, @"A 3D chart has no plot area fill."); return NO; }
+    return YES;
+}
+
+- (id)iwsDefaultFillOfKind:(long long)kind
+{
+    return IWSChartMenuFill(kind, [[self iwsDocumentRoot] theme], 0, _part == IWSPlotAreaFill);
+}
+
+// Giving data symbols a fill, as the Fill menu does, stops them using the
+// colors of the series.
+- (void)iwsSetFill:(id)fill
+{
+    id owner = [self iws_owner];
+    if (_part != IWSSymbolFill) { IWSChartSetValue(owner, fill, [self iws_property]); return; }
+    IWSChartSetValues(owner, @{ @(TSCHChartSeriesSymbolFill): fill ?: [NSNull null], @(TSCHChartSeriesSymbolFillUseSeriesFill): @NO, @(TSCHChartSeriesSymbolFillUseSeriesStroke): @NO });
+}
+
+- (id)scriptFillColor
+{
+    id fill = [self iwsFill];
+    if (![fill isKindOfClass:NSClassFromString(@"TSDColorFill")]) return nil;
+    NSColor *color = IWSColorFromModel([fill color]);
+    return [color alphaComponent] > 0 ? [color colorWithAlphaComponent:1.0] : nil;
+}
+
+- (void)setScriptFillColor:(id)color
+{
+    color = IWSChartNilForNull(color);
+    if (color && ![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"Fill color must be a color or missing value."); return; }
+    if (![self iwsCanChangeFill]) return;
+    [self iwsSetFill:color ? [NSClassFromString(@"TSDColorFill") colorWithColor:IWSModelColor([color colorWithAlphaComponent:1.0])] : nil];
 }
 
 @end
@@ -1824,6 +3976,77 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
     IWSChartSetValue([self iws_chart], fill, TSCHChartInfoBackgroundFill);
 }
 
+// The background of the whole chart has the other fills as well
+// (IWSFillScripting); a clear color is none, as for background color. The
+// Background pane of the inspector fills the plot area, inside the axes.
+- (id)iwsFill
+{
+    id fill = IWSChartValue([self iws_chart], TSCHChartInfoBackgroundFill);
+    BOOL clear = [fill isKindOfClass:NSClassFromString(@"TSDColorFill")] && [IWSColorFromModel([fill color]) alphaComponent] == 0;
+    return clear ? nil : fill;
+}
+
+- (BOOL)iwsCanChangeFill
+{
+    if (![self isLocked]) return YES;
+    IWSFail(errAEEventFailed, @"You can't change the properties of a locked iWork item.");
+    return NO;
+}
+
+- (void)iwsSetFill:(id)fill
+{
+    IWSChartSetValue([self iws_chart], fill, TSCHChartInfoBackgroundFill);
+}
+
+- (id)scriptPlotAreaFill
+{
+    return [[[self iws_chart] chartType] supportsBackgroundFill] ? [IWSChartFill fillOfPart:IWSPlotAreaFill container:self] : nil;
+}
+
+// Chart Colors: a set of fills for all the series at once, in one step, as
+// choosing one in the menu's popover does. Reading gives the set whose
+// fills the series have, by its name.
+- (id)iws_fillSetOfKind:(int)kind
+{
+    return [IWSChartFillSet([self iws_chart], kind) identifier];
+}
+
+- (void)iws_applyFillSetOfKind:(int)kind value:(id)value
+{
+    id set = IWSFillSetNamed(kind, value);
+    if (!set) { IWSFailFillSetName(kind); return; }
+    if (![self iwsCanChangeFill]) return;
+    id chart = [self iws_chart];
+    id root = IWSDocumentRoot(chart);
+    id command = [set commandToApplyToChart:chart context:[root context]];
+    if (!command) { IWSFail(errAEEventFailed, @"These chart colors can't be given to this chart."); return; }
+    IWSEnqueue(root, command);
+}
+
+- (id)scriptChartColors { return [self iws_fillSetOfKind:IWSColorSets]; }
+- (id)scriptChartImages { return [self iws_fillSetOfKind:IWSImageSets]; }
+- (id)scriptChartTextures { return [self iws_fillSetOfKind:IWSTextureSets]; }
+- (void)setScriptChartColors:(id)value { [self iws_applyFillSetOfKind:IWSColorSets value:value]; }
+- (void)setScriptChartImages:(id)value { [self iws_applyFillSetOfKind:IWSImageSets value:value]; }
+- (void)setScriptChartTextures:(id)value { [self iws_applyFillSetOfKind:IWSTextureSets value:value]; }
+
+// The opacity of the plot area's fill, in percent: a chart style can give
+// it one, though the Format inspector has no control for it.
+- (id)scriptPlotAreaOpacity
+{
+    id chart = [self iws_chart];
+    if (![[chart chartType] supportsBackgroundFill]) return nil;
+    return @(lround([chart floatValueForProperty:TSCHChartInfoGridBackgroundOpacity defaultValue:1] * 100));
+}
+
+- (void)setScriptPlotAreaOpacity:(id)value
+{
+    if (!IWSChartIsNumber(value, 0, 100)) { IWSFail(errAEEventFailed, @"An opacity is a percentage from 0 to 100."); return; }
+    id chart = [self iws_chart];
+    if (![[chart chartType] supportsBackgroundFill]) { IWSFail(errAEEventFailed, @"A 3D chart has no plot area fill."); return; }
+    IWSChartSetValue(chart, @([value floatValue] / 100), TSCHChartInfoGridBackgroundOpacity);
+}
+
 - (BOOL)scriptBorderShowing { return IWSChartFlag([self iws_chart], TSCHChartInfoShowBorder); }
 - (void)setScriptBorderShowing:(BOOL)flag { IWSChartSetValue([self iws_chart], @(flag), TSCHChartInfoShowBorder); }
 
@@ -1839,6 +4062,104 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
 
 - (void)setScriptBarGap:(id)value { [self iws_setGap:value forProperty:TSCHChartInfoInterBarGap]; }
 - (void)setScriptSetGap:(id)value { [self iws_setGap:value forProperty:TSCHChartInfoInterSetGap]; }
+
+// The border of the chart: its line, as the stroke of an item. A chart
+// without a border has no stroke; setting the color, the width or the kind
+// of line shows the border, and setting no stroke or a width of 0 hides it.
+- (id)scriptStrokeColor { return [self scriptBorderShowing] ? IWSChartStrokeColor([self iws_chart], TSCHChartInfoBorderStroke) : nil; }
+- (double)scriptStrokeWidth { return [self scriptBorderShowing] ? IWSChartStrokeWidth([self iws_chart], TSCHChartInfoBorderStroke) : 0; }
+- (id)scriptStrokeType { return [self scriptBorderShowing] ? IWSChartStrokeType([self iws_chart], TSCHChartInfoBorderStroke) : @((FourCharCode)'noST'); }
+
+// Changes the border's line and shows it (or hides it, for no line) in one
+// step.
+- (void)iws_changeBorder:(void (^)(id chart))change
+{
+    id chart = [self iws_chart];
+    IWSPerformGrouped(IWSDocumentRoot(chart), ^{
+        change(chart);
+        if ([[NSScriptCommand currentCommand] scriptErrorNumber]) return;
+        BOOL showing = IWSChartStroke(chart, TSCHChartInfoBorderStroke) != nil;
+        if (showing != [self scriptBorderShowing]) IWSChartSetValue(chart, @(showing), TSCHChartInfoShowBorder);
+    });
+}
+
+- (void)setScriptStrokeColor:(id)color { [self iws_changeBorder:^(id chart) { IWSSetChartStrokeColor(chart, TSCHChartInfoBorderStroke, color); }]; }
+- (void)setScriptStrokeWidth:(id)width { [self iws_changeBorder:^(id chart) { IWSSetChartStrokeWidth(chart, TSCHChartInfoBorderStroke, width); }]; }
+- (void)setScriptStrokeType:(id)value { [self iws_changeBorder:^(id chart) { IWSSetChartStrokeType(chart, TSCHChartInfoBorderStroke, value); }]; }
+
+// Whether the shadows of the series are cast as one (Grouped in the Shadow
+// menu) or each by its series (Individual Series).
+- (id)scriptGroupedShadows
+{
+    id chart = [self iws_chart];
+    return [[chart chartType] supportsGroupedShadows] ? @(IWSChartFlag(chart, TSCHChartInfoCombineLayers)) : nil;
+}
+
+- (void)setScriptGroupedShadows:(id)value
+{
+    if (![value isKindOfClass:[NSNumber class]]) { IWSFail(errAECoercionFail, @"Not true or false."); return; }
+    if (![[[self iws_chart] chartType] supportsGroupedShadows]) { IWSFail(errAEEventFailed, @"The shadows of this chart can't be grouped."); return; }
+    IWSChartSetValue([self iws_chart], @([value boolValue]), TSCHChartInfoCombineLayers);
+}
+
+#pragma mark Pie charts and interactive charts
+
+// The angle a pie is turned by, in degrees (Rotation Angle).
+- (id)scriptPieRotation
+{
+    id chart = [self iws_chart];
+    return [[chart chartType] isPie] ? @([chart floatValueForProperty:TSCHChartInfoPieStartAngle defaultValue:0]) : nil;
+}
+
+- (void)setScriptPieRotation:(id)value
+{
+    if (!IWSChartIsNumber(value, 0, 360)) { IWSFail(errAEEventFailed, @"The rotation of a pie is a number of degrees from 0 to 360."); return; }
+    if (![[[self iws_chart] chartType] isPie]) { IWSFail(errAEEventFailed, @"Only a pie chart has a pie rotation."); return; }
+    IWSChartSetValue([self iws_chart], @((float)fmod([value doubleValue], 360)), TSCHChartInfoPieStartAngle);
+}
+
+// Where an interactive chart shows the name of the set of data it shows
+// (TSCHChartInfoDataSetNameLocation: 0 below the chart, 1 above it), and
+// with which control a reader changes the set (0 a slider and buttons, 1
+// buttons only).
+static const FourCharCode IWSDataSetNameLocationCodes[] = { 'avbt', 'avtp' };
+static const FourCharCode IWSControlTypeCodes[] = { 'IIsb', 'IIbo' };
+
+- (BOOL)iws_isInteractive
+{
+    return [[[self iws_chart] chartType] isMultiData];
+}
+
+- (id)scriptDataSetNameLocation
+{
+    if (![self iws_isInteractive]) return nil;
+    return @(IWSDataSetNameLocationCodes[[[self iws_chart] intValueForProperty:TSCHChartInfoDataSetNameLocation defaultValue:0] == 1]);
+}
+
+- (id)scriptControlType
+{
+    if (![self iws_isInteractive]) return nil;
+    return @(IWSControlTypeCodes[[[self iws_chart] intValueForProperty:TSCHChartInfoMultiDataControlType defaultValue:0] == 1]);
+}
+
+- (void)iws_setInteractiveValue:(id)value codes:(const FourCharCode *)codes property:(int)property message:(NSString *)message
+{
+    int index = IWSChartIndexOfCode(value, codes, 2);
+    if (index < 0) { IWSFail(errAECoercionFail, @"%@", message); return; }
+    if (![self iws_isInteractive]) { IWSFail(errAEEventFailed, @"Only an interactive chart shows one set of data at a time."); return; }
+    IWSChartSetValue([self iws_chart], @(index), property);
+}
+
+- (void)setScriptDataSetNameLocation:(id)value { [self iws_setInteractiveValue:value codes:IWSDataSetNameLocationCodes property:TSCHChartInfoDataSetNameLocation message:@"The name of the data set is at the top or at the bottom."]; }
+- (void)setScriptControlType:(id)value { [self iws_setInteractiveValue:value codes:IWSControlTypeCodes property:TSCHChartInfoMultiDataControlType message:@"The control is a slider and buttons, or buttons only."]; }
+
+- (id)scriptDataSetNameFont { return [self iws_isInteractive] ? IWSChartFont([self iws_chart], [self iws_chart], TSCHChartInfoDataSetNameParagraphStyleIndex) : nil; }
+
+- (void)setScriptDataSetNameFont:(id)value
+{
+    if (![self iws_isInteractive]) { IWSFail(errAEEventFailed, @"Only an interactive chart shows the name of its data set."); return; }
+    IWSSetChartFont([self iws_chart], [self iws_chart], TSCHChartInfoDataSetNameParagraphStyleIndex, value);
+}
 
 #pragma mark Title and legend
 
@@ -1947,6 +4268,241 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
     [self iws_setLegendFrame:frame];
 }
 
+// In Numbers a chart can leave out the cells of hidden rows and columns of
+// its tables, as it does at first (the Chart inspector's Hidden Data).
+- (BOOL)scriptHiddenDataIncluded
+{
+    return IWSChartFormulaMediator([self iws_chart]) && !IWSChartFlag([self iws_chart], TSCHChartInfoSkipHiddenData);
+}
+
+- (void)setScriptHiddenDataIncluded:(BOOL)flag
+{
+    if (!IWSChartFormulaMediator([self iws_chart])) { IWSFail(errAEEventFailed, @"Only in Numbers does a chart show the cells of tables, which can be hidden."); return; }
+    IWSChartSetValue([self iws_chart], @(!flag), TSCHChartInfoSkipHiddenData);
+}
+
+#pragma mark Text
+
+- (id)scriptTitleFont { return IWSChartFont([self iws_chart], [self iws_chart], TSCHChartInfoTitleParagraphStyleIndex); }
+- (id)scriptLegendFont { return IWSChartFont([self iws_chart], [[self iws_chart] legend], TSCHLegendModelLabelParagraphStyleIndex); }
+- (void)setScriptTitleFont:(id)value { IWSSetChartFont([self iws_chart], [self iws_chart], TSCHChartInfoTitleParagraphStyleIndex, value); }
+- (void)setScriptLegendFont:(id)value { IWSSetChartFont([self iws_chart], [[self iws_chart] legend], TSCHLegendModelLabelParagraphStyleIndex, value); }
+
+#pragma mark The legend's looks
+
+// The line around the legend, its fill (a color here) and its shadow.
+- (id)scriptLegendStrokeColor { return IWSChartStrokeColor([[self iws_chart] legend], TSCHLegendModelStroke); }
+- (double)scriptLegendStrokeWidth { return IWSChartStrokeWidth([[self iws_chart] legend], TSCHLegendModelStroke); }
+- (id)scriptLegendStrokeType { return IWSChartStrokeType([[self iws_chart] legend], TSCHLegendModelStroke); }
+- (void)setScriptLegendStrokeColor:(id)color { IWSSetChartStrokeColor([[self iws_chart] legend], TSCHLegendModelStroke, color); }
+- (void)setScriptLegendStrokeWidth:(id)width { IWSSetChartStrokeWidth([[self iws_chart] legend], TSCHLegendModelStroke, width); }
+- (void)setScriptLegendStrokeType:(id)value { IWSSetChartStrokeType([[self iws_chart] legend], TSCHLegendModelStroke, value); }
+
+- (id)scriptLegendBackgroundColor
+{
+    id fill = IWSChartValue([[self iws_chart] legend], TSCHLegendModelFill);
+    if (![fill isKindOfClass:NSClassFromString(@"TSDColorFill")]) return nil;
+    NSColor *color = IWSColorFromModel([fill color]);
+    return [color alphaComponent] > 0 ? [color colorWithAlphaComponent:1.0] : nil;
+}
+
+- (void)setScriptLegendBackgroundColor:(id)color
+{
+    color = IWSChartNilForNull(color);
+    if (color && ![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"The background color of the legend must be a color or missing value."); return; }
+    id fill = color ? [NSClassFromString(@"TSDColorFill") colorWithColor:IWSModelColor([color colorWithAlphaComponent:1.0])] : nil;
+    IWSChartSetValue([[self iws_chart] legend], fill, TSCHLegendModelFill);
+}
+
+- (id)scriptLegendFill { return [IWSChartFill fillOfPart:IWSLegendFill container:self]; }
+
+// The opacity of the whole legend (its fill, line and text), in percent.
+// The Legend pane has no control for it; Paste Style gives the legend the
+// opacity of a shape.
+- (NSInteger)scriptLegendOpacity
+{
+    return lround([[[self iws_chart] legend] floatValueForProperty:TSCHLegendModelOpacity defaultValue:1] * 100);
+}
+
+- (void)setScriptLegendOpacity:(id)value
+{
+    if (!IWSChartIsNumber(value, 0, 100)) { IWSFail(errAEEventFailed, @"An opacity is a percentage from 0 to 100."); return; }
+    IWSChartSetValue([[self iws_chart] legend], @([value floatValue] / 100), TSCHLegendModelOpacity);
+}
+
+- (id)scriptLegendShadow { return IWSChartShadowRecord(IWSChartShadow([[self iws_chart] legend], TSCHLegendModelShadow)); }
+- (void)setScriptLegendShadow:(id)value { IWSSetChartShadow([[self iws_chart] legend], TSCHLegendModelShadow, value); }
+
+// The Chart inspector has no one size for the chart's text, but buttons
+// that make all of it larger or smaller in proportion. To a script the size
+// is that of the legend's text, and setting it scales all the rest alike.
+- (id)scriptFontSize
+{
+    id chart = [self iws_chart];
+    id style = IWSChartParagraphStyle(chart, [chart legend], TSCHLegendModelLabelParagraphStyleIndex);
+    return style ? @(round([style floatValueForProperty:TSWPFontSize] * 100) / 100) : nil;
+}
+
+- (void)setScriptFontSize:(id)size
+{
+    if (!IWSChartIsNumber(size, 1, 2000)) { IWSFail(errAEEventFailed, @"The font size must be a number of points, 1 or more."); return; }
+    double current = [[self scriptFontSize] doubleValue];
+    if (current <= 0) { IWSFail(errAEEventFailed, @"The text of this chart can't be scaled."); return; }
+    if (fabs([size doubleValue] - current) < 0.005) return;
+    id command = [[self iws_chart] commandToScaleAllChartFontsBy:[size doubleValue] / current];
+    if (!command) { IWSFail(errAEEventFailed, @"The text of this chart can't be scaled."); return; }
+    IWSEnqueue(IWSDocumentRoot([self info]), command);
+}
+
+#pragma mark 3D
+
+// A 3D chart is a scene, with a depth, a rotation and a lighting of its own,
+// and for bars and columns a shape and beveled edges: the controls of the
+// Chart inspector's 3D Scene, which change the chart's properties.
+- (id)iws_3DChartType
+{
+    id chartType = [[self iws_chart] chartType];
+    return [chartType isKindOfClass:NSClassFromString(@"TSCH3DChartType")] ? chartType : nil;
+}
+
+- (id)iws_3DChartToChange
+{
+    if (![self iws_3DChartType]) return IWSFail(errAEEventFailed, @"Only a 3D chart has that.");
+    return [self iws_chart];
+}
+
+// The depth is the slider's, from 0 to 100% of the range of depths the
+// chart type allows. The chart's 3D scale has it as the ratio of the depth
+// of the scene (z) to its width or height.
+- (id)scriptDepth
+{
+    id chartType = [self iws_3DChartType];
+    id scale = IWSChartValue([self iws_chart], TSCHChartInfo3DScale);
+    if (!chartType || ![scale isKindOfClass:NSClassFromString(@"TSCH3DVector")]) return nil;
+    double minimum = [chartType minDepthRatio], maximum = [chartType maxDepthRatio];
+    double base = [(id <TSCH3DVector>)scale valueForDimension:[chartType depthRatioDimension]];
+    if (maximum <= minimum || base <= 0) return nil;
+    double ratio = MIN(MAX([scale z] / base, minimum), maximum);
+    return @(round((ratio - minimum) / (maximum - minimum) * 10000) / 100);
+}
+
+// The chart's frame stays as it is, and the scene is fitted to it. The
+// depth of cylinders follows their width.
+- (void)setScriptDepth:(id)value
+{
+    if (!IWSChartIsNumber(value, 0, 100)) { IWSFail(errAEEventFailed, @"The depth of a 3D chart is a percentage from 0 to 100."); return; }
+    id chart = [self iws_3DChartToChange];
+    if (!chart) return;
+    if ([[self scriptBarShape] isEqual:@((FourCharCode)'IBcy')]) { IWSFail(errAEEventFailed, @"The depth of cylinders follows their width."); return; }
+    id chartType = [self iws_3DChartType];
+    id scale = IWSChartValue(chart, TSCHChartInfo3DScale);
+    double minimum = [chartType minDepthRatio], maximum = [chartType maxDepthRatio];
+    double base = [scale isKindOfClass:NSClassFromString(@"TSCH3DVector")] ? [(id <TSCH3DVector>)scale valueForDimension:[chartType depthRatioDimension]] : 0;
+    if (maximum <= minimum || base <= 0) { IWSFail(errAEEventFailed, @"The depth of this chart can't be changed."); return; }
+    float depth = base * (minimum + [value doubleValue] / 100 * (maximum - minimum));
+    id newScale = [[NSClassFromString(@"TSCH3DVector") alloc] initWithX:[scale x] y:[scale y] z:depth w:depth];
+    IWSChartSetValue(chart, newScale, TSCHChartInfo3DScale);
+}
+
+// The rotation is in degrees: about the horizontal axis (x, how far the
+// chart is tipped toward the viewer) and about the vertical one (y, how far
+// it is turned to the side), each within the limits of the chart type.
+- (id)iws_rotation:(BOOL)y
+{
+    if (![self iws_3DChartType]) return nil;
+    id rotation = [[self iws_chart] clamped3DRotationPropertyObject];
+    if (![rotation isKindOfClass:NSClassFromString(@"TSCH3DVector")]) return nil;
+    return @(round((y ? [rotation y] : [rotation x]) * 100) / 100);
+}
+
+- (void)iws_setRotation:(id)value y:(BOOL)y
+{
+    id chart = [self iws_3DChartToChange];
+    if (!chart) return;
+    id chartType = [self iws_3DChartType];
+    double minimum = y ? [chartType rotation3DMinY] : [chartType rotation3DMinX], maximum = y ? [chartType rotation3DMaxY] : [chartType rotation3DMaxX];
+    if (!IWSChartIsNumber(value, minimum, maximum)) { IWSFail(errAEEventFailed, @"The %@ rotation of this chart is a number of degrees from %g to %g.", y ? @"y" : @"x", minimum, maximum); return; }
+    id rotation = [chart clamped3DRotationPropertyObject];
+    float x = y ? [rotation x] : [value floatValue], newY = y ? [value floatValue] : [rotation y];
+    id newRotation = [[NSClassFromString(@"TSCH3DVector") alloc] initWithX:x y:newY z:[rotation z] w:[rotation w]];
+    IWSChartSetValue(chart, newRotation, TSCHChartInfo3DRotation);
+}
+
+- (id)scriptXRotation { return [self iws_rotation:NO]; }
+- (id)scriptYRotation { return [self iws_rotation:YES]; }
+- (void)setScriptXRotation:(id)value { [self iws_setRotation:value y:NO]; }
+- (void)setScriptYRotation:(id)value { [self iws_setRotation:value y:YES]; }
+
+// The lighting styles, by the names of the model's lighting packages.
+static NSDictionary *IWSLightingNames(void)
+{
+    return @{@((FourCharCode)'ILdf'): @"Default", @((FourCharCode)'ILgl'): @"Glossy", @((FourCharCode)'ILmc'): @"Medium Center", @((FourCharCode)'ILml'): @"Medium Left",
+             @((FourCharCode)'ILmr'): @"Medium Right", @((FourCharCode)'ILsf'): @"Soft Fill", @((FourCharCode)'ILsl'): @"Soft Light"};
+}
+
+- (id)scriptLighting
+{
+    if (![self iws_3DChartType]) return nil;
+    id package = IWSChartValue([self iws_chart], TSCHChartInfo3DLightingPackage);
+    NSString *name = [package respondsToSelector:@selector(name)] ? [package name] : nil;
+    return name ? [[IWSLightingNames() allKeysForObject:name] firstObject] : nil;
+}
+
+- (void)setScriptLighting:(id)value
+{
+    NSString *name = [value isKindOfClass:[NSNumber class]] ? IWSLightingNames()[value] : nil;
+    id package = name ? [NSClassFromString(@"TSCH3DLightingPackage") packageFromName:name] : nil;
+    if (!package) { IWSFail(errAECoercionFail, @"Not a lighting style."); return; }
+    id chart = [self iws_3DChartToChange];
+    if (chart) IWSChartSetValue(chart, package, TSCHChartInfo3DLightingPackage);
+}
+
+// The bars of a 3D bar or column chart are boxes (0) or cylinders (1).
+- (BOOL)iws_hasBarShape
+{
+    FourCharCode code = IWSCodeForChartType([[self iws_chart] chartType]);
+    return code == 'I3cl' || code == 'I3sc' || code == 'I3br' || code == 'I3sb';
+}
+
+- (id)scriptBarShape
+{
+    if (![self iws_hasBarShape]) return nil;
+    return @([[self iws_chart] intValueForProperty:TSCHChartInfo3DBarShape defaultValue:0] == 1 ? (FourCharCode)'IBcy' : (FourCharCode)'IBrc');
+}
+
+- (void)setScriptBarShape:(id)value
+{
+    FourCharCode code = [value isKindOfClass:[NSNumber class]] ? [value unsignedIntValue] : 0;
+    if (code != 'IBrc' && code != 'IBcy') { IWSFail(errAECoercionFail, @"The bars of a 3D chart have the rectangle shape or the cylinder shape."); return; }
+    if (![self iws_hasBarShape]) { IWSFail(errAEEventFailed, @"Only a 3D bar or column chart has a bar shape."); return; }
+    IWSChartSetValue([self iws_chart], @(code == 'IBcy' ? 1 : 0), TSCHChartInfo3DBarShape);
+}
+
+- (BOOL)scriptBeveledEdges { return [self iws_3DChartType] && IWSChartFlag([self iws_chart], TSCHChartInfo3DBevelEdges); }
+
+- (void)setScriptBeveledEdges:(BOOL)flag
+{
+    id chart = [self iws_3DChartToChange];
+    if (!chart) return;
+    if (![[self iws_3DChartType] supportsBevels]) { IWSFail(errAEEventFailed, @"Only 3D stacked bar, stacked column and pie charts have beveled edges."); return; }
+    IWSChartSetValue(chart, @(flag), TSCHChartInfo3DBevelEdges);
+}
+
+// The gap between the series of a 3D chart, front to back, as a percentage
+// of their depth.
+- (id)scriptDepthGap
+{
+    if (![self iws_3DChartType]) return nil;
+    return @(round([[self iws_chart] floatValueForProperty:TSCHChartInfo3DInterSetDepthGap defaultValue:0] * 10000) / 100);
+}
+
+- (void)setScriptDepthGap:(id)value
+{
+    if (!IWSChartIsNumber(value, 0, 1000)) { IWSFail(errAEEventFailed, @"The depth gap of a 3D chart is a percentage from 0 to 1000."); return; }
+    id chart = [self iws_3DChartToChange];
+    if (chart) IWSChartSetValue(chart, @([value floatValue] / 100), TSCHChartInfo3DInterSetDepthGap);
+}
+
 #pragma mark Axes and series
 
 - (id)scriptValueAxis { return [IWSChartAxis axisOfChart:self role:IWSValueAxis]; }
@@ -1964,6 +4520,11 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
 + (void)load
 {
     IWSAddMethods("IWSChartItem", "TMAScriptChartInfoProxy");
+    IWSAddFillProperties("TMAScriptChartInfoProxy");
+    IWSAddFillProperties("IWSChartSeries");
+    IWSAddFillProperties("IWSChartFill");
+    IWSRegisterCreator('ICsr', ^id(NSCreateCommand *command, id container) { return IWSMakeChartSeries(command, container); });
+    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteChartSeries(command); });
 }
 
 @end

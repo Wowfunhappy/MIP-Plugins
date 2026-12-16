@@ -89,6 +89,13 @@ void IWSApplyProperties(NSCreateCommand *command, id object);
 // feeds, which is what iWork breaks lines and paragraphs with (TextEditing.m).
 NSString *IWSNormalizedText(NSString *string);
 
+// A comment (or other annotation) that a script makes doesn't open its
+// popover, as one added by hand does (Annotations.m). Call this when making
+// one, with what is at hand: the annotation (a TSWPHighlight, a
+// TSDDrawableComment, a TSTCommentHosting or anything else with a date), its
+// TSDCommentStorage, or its date.
+void IWSNoteScriptAnnotation(id annotation);
+
 // Hands a block the layout of an item of a Pages document, laid out on its
 // page whether the window shows the page or not, and where on the canvas
 // the page begins. NO if the item has no layout on a page (in Keynote and

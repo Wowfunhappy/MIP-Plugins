@@ -11,24 +11,100 @@
             <enumerator name="landscape orientation" code="NsLa" description="Pages are wider than tall."/>
         </enumeration>
 
+        <enumeration name="page order kind" code="NsPk">
+            <enumerator name="down then across" code="NsDA" description="The pages of a sheet too large for one page are numbered from top to bottom, then left to right."/>
+            <enumerator name="across then down" code="NsAD" description="The pages are numbered from left to right, then top to bottom."/>
+        </enumeration>
+
+        <enumeration name="date field style" code="NsFS">
+            <enumerator name="none" code="mvrn" description="Not shown."/>
+            <enumerator name="short" code="NsF1" description="Like 1/2/14, or 1:30 PM."/>
+            <enumerator name="medium" code="NsF2" description="Like Jan 2, 2014, or 1:30:00 PM."/>
+            <enumerator name="long" code="NsF3" description="Like January 2, 2014, or 1:30:00 PM PST."/>
+            <enumerator name="full" code="NsF4" description="Like Thursday, January 2, 2014."/>
+        </enumeration>
+
+        <class name="page number" code="cPgN" inherits="rich text" description="A field in text that shows the number of the page it is printed on, as Insert &gt; Page Number makes in the header or footer of a sheet (or in other text). Make one at a place in text: make new page number at end of center footer of sheet 1. The page numbers of some text are its elements; as text each is a single character.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+        </class>
+        <class name="page count" code="cPgC" inherits="rich text" description="A field in text that shows how many pages are printed, as Insert &gt; Page Count makes. Make one at a place in text; as text it is a single character.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+        </class>
+        <class name="date field" code="cDtF" inherits="rich text" description="A date in text, as Insert &gt; Date &amp; Time makes: make new date field at end of left header of sheet 1 shows today's date in full. As text it is the date as shown; its date, and the styles that the Format menu of its pop-over sets, can be changed.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+            <property name="field date" code="NsFd" type="date" description="The date and time it shows (Set Date; Set to Today is setting it to the current date).">
+                <cocoa key="scriptFieldDate"/>
+            </property>
+            <property name="date style" code="NsDs" type="date field style" description="How the date is shown, or none for a time alone.">
+                <cocoa key="scriptDateStyle"/>
+            </property>
+            <property name="time style" code="NsTs" type="date field style" description="How the time is shown, or none for a date alone.">
+                <cocoa key="scriptTimeStyle"/>
+            </property>
+            <property name="date format" code="TbDF" type="text" access="r" description="The pattern that the styles come to, like “EEEE, MMMM d, y”.">
+                <cocoa key="scriptDateFormat"/>
+            </property>
+        </class>
+
+        <class-extension extends="rich text" description="The page numbers, page counts and dates in the text.">
+            <element type="page number">
+                <cocoa key="scriptPageNumbers"/>
+            </element>
+            <element type="page count">
+                <cocoa key="scriptPageCounts"/>
+            </element>
+            <element type="date field">
+                <cocoa key="scriptDateFields"/>
+            </element>
+        </class-extension>
+
+        <command name="update date fields" code="NmAdUpDF" description="Give every date field of a document the same date, each keeping its date style and time style, as Update All in the pop-over of a date does: in one step. To give them the date of one of them: update date fields document 1 to field date of date field 1 of left header of sheet 1 of document 1.">
+            <direct-parameter type="document" description="The document whose date fields are updated (in its sheets' headers and footers and in all its other text)."/>
+            <parameter name="to" code="data" type="date" optional="yes" description="The date and time to give them; now if left out, as after Set to Today.">
+                <cocoa key="Date"/>
+            </parameter>
+        </command>
+
         <enumeration name="filter mode kind" code="NFMk">
             <enumerator name="all rules" code="NFal" description="A row is shown if it passes the rules of every column that has rules."/>
             <enumerator name="any rule" code="NFan" description="A row is shown if it passes a rule of any column."/>
         </enumeration>
 
-        <class name="filter rule" code="NFRu" plural="filter rules" description="A rule of a table's filter: a test of the values in one column. A row passes the rules of a column if it passes any one of them. A script can read the rules, turn them on and off, delete them, and make the kind of rule that the Quick Filter makes: make new filter rule at end of filter rules of a table with data one of its cells, for a rule that shows the rows with that cell's value in its column. Other rules are made in the Sort &amp; Filter pane.">
+        <class name="filter rule" code="NFRu" plural="filter rules" description="A rule of a table's filter: a test of the values in one column, with the conditions of the Sort &amp; Filter pane. A row passes the rules of a column if it passes any one of them. Make one with its column and condition: make new filter rule at end of filter rules of table 1 with properties {column: column 3 of table 1, condition: number greater than, value: 100}; or with data a cell of the table, for the rule that the Quick Filter makes, which shows the rows with that cell's value in its column. The table's filtered property turns the filter on and off, and its filter mode says whether a row must pass the rules of every column or of any.">
             <cocoa class="IWSFilterRule"/>
-            <property name="properties" code="pALL" type="record" access="r" description="All of the rule's properties.">
+            <property name="properties" code="pALL" type="record" description="All of the rule's properties. Setting several at once changes the rule in one step, so that a condition and its values can change together.">
                 <cocoa key="scriptingProperties"/>
             </property>
             <property name="name" code="pnam" type="text" access="r" description="The rule in words, as the Sort &amp; Filter pane shows it.">
                 <cocoa key="scriptName"/>
             </property>
-            <property name="column" code="NMCo" type="column" access="r" description="The column whose values the rule tests.">
+            <property name="column" code="NMCo" type="column" access="r" description="The column whose values the rule tests. (Give it when making a rule.)">
                 <cocoa key="scriptColumn"/>
             </property>
             <property name="enabled" code="enaB" type="boolean" description="Is the rule in use?">
                 <cocoa key="scriptEnabled"/>
+            </property>
+            <property name="condition" code="TbCo" type="condition kind" description="The test that the values of the column must pass. Changing it keeps the values if they suit the new test.">
+                <cocoa key="scriptCondition"/>
+            </property>
+            <property name="value" code="NMCv" description="What the condition compares with: a number, text, a date, a duration (a number of seconds), or a number of days, weeks, … from today, by the kind of condition; missing value for a condition without a value.">
+                <type type="any"/>
+                <cocoa key="scriptValue"/>
+            </property>
+            <property name="second value" code="TbV2" description="The other end of a condition's range of values (between), or missing value.">
+                <type type="any"/>
+                <cocoa key="scriptSecondValue"/>
+            </property>
+            <property name="unit" code="TbUn" description="What the value counts: calendar days, weeks, months, quarters or years for a date from today (and for date in this, next and last), ranked values or percent for in top and in bottom; missing value for other conditions.">
+                <type type="condition unit"/>
+                <type type="missing value"/>
+                <cocoa key="scriptUnit"/>
+            </property>
+            <property name="ago" code="TbAg" type="boolean" description="Is a date that is a number of days, weeks, … from today counted back from today (“3 days ago”) rather than forward?">
+                <cocoa key="scriptAgo"/>
             </property>
         </class>
 
@@ -52,6 +128,26 @@
                 <type type="any"/>
                 <cocoa key="scriptSelection"/>
             </property>
+            <property name="target printer" code="trpr" description="The printer that the document is laid out for (Printer &amp; Page Size, in Print Setup), as the Printer menu names it, or missing value for any printer.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTargetPrinter"/>
+            </property>
+            <property name="paper name" code="pPrN" type="text" description="The paper that the sheets are printed on, as the Page Size menu names it (“US Letter”, “A4”). It can be set to any paper of that menu, by its name or its system name (“iso-a4”).">
+                <cocoa key="scriptPaperName"/>
+            </property>
+            <property name="page width" code="pPgW" type="real" access="r" description="The width of the paper, in points (whatever the orientation of a sheet).">
+                <cocoa key="scriptPageWidth"/>
+            </property>
+            <property name="page height" code="pPgH" type="real" access="r" description="The height of the paper, in points.">
+                <cocoa key="scriptPageHeight"/>
+            </property>
+            <property name="prints all sheets" code="NsPA" type="boolean" description="Does printing the document print all its sheets (Print: All Sheets, in Print Setup), rather than the sheet shown?">
+                <cocoa key="scriptPrintsAllSheets"/>
+            </property>
+            <responds-to command="update date fields">
+                <cocoa method="handleUpdateDateFieldsScriptCommand:"/>
+            </responds-to>
         </class-extension>
 
         <class-extension extends="sheet" description="A sheet can be duplicated, and moved to another place among the sheets of its document.">
@@ -65,6 +161,53 @@
             </property>
             <property name="page orientation" code="NsOr" type="page orientation kind" description="The orientation of the pages the sheet is printed on.">
                 <cocoa key="scriptPageOrientation"/>
+            </property>
+            <property name="page order" code="NsPg" type="page order kind" description="The order in which the pages are numbered, when the sheet is printed on more than one page across and down.">
+                <cocoa key="scriptPageOrder"/>
+            </property>
+            <property name="page number start" code="pPNS" description="The number of the first page of the sheet, or missing value if the numbers go on from the sheet before.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPageNumberStart"/>
+            </property>
+            <property name="headers repeated" code="NsRH" type="boolean" description="Are the header rows and columns of the tables repeated on each printed page (Repeat table headers)? True if any table of the sheet repeats them; setting it sets header rows repeated and header columns repeated of every table of the sheet.">
+                <cocoa key="scriptHeadersRepeated"/>
+            </property>
+            <property name="top margin" code="pMgT" type="real" description="The top margin of the printed pages, in points.">
+                <cocoa key="scriptTopMargin"/>
+            </property>
+            <property name="bottom margin" code="pMgB" type="real" description="The bottom margin of the printed pages, in points.">
+                <cocoa key="scriptBottomMargin"/>
+            </property>
+            <property name="left margin" code="pMgL" type="real" description="The left margin of the printed pages, in points.">
+                <cocoa key="scriptLeftMargin"/>
+            </property>
+            <property name="right margin" code="pMgR" type="real" description="The right margin of the printed pages, in points.">
+                <cocoa key="scriptRightMargin"/>
+            </property>
+            <property name="header margin" code="pMgH" type="real" description="The distance of the header from the top of the page, in points.">
+                <cocoa key="scriptHeaderMargin"/>
+            </property>
+            <property name="footer margin" code="pMgF" type="real" description="The distance of the footer from the bottom of the page, in points.">
+                <cocoa key="scriptFooterMargin"/>
+            </property>
+            <property name="left header" code="pHdL" type="rich text" description="The left part of the header of the printed pages, as typed in Print Setup. Setting it replaces all its text, page numbers and other fields too, as typing over all of it does; make new page number (page count, date field) at a place in it adds one.">
+                <cocoa key="scriptLeftHeader"/>
+            </property>
+            <property name="center header" code="pHdC" type="rich text" description="The middle part of the header.">
+                <cocoa key="scriptCenterHeader"/>
+            </property>
+            <property name="right header" code="pHdR" type="rich text" description="The right part of the header.">
+                <cocoa key="scriptRightHeader"/>
+            </property>
+            <property name="left footer" code="pFtL" type="rich text" description="The left part of the footer of the printed pages.">
+                <cocoa key="scriptLeftFooter"/>
+            </property>
+            <property name="center footer" code="pFtC" type="rich text" description="The middle part of the footer. A new sheet has a page number there, which setting the text replaces too, as typing over it does: make new page number at end of center footer of sheet 1 puts one back.">
+                <cocoa key="scriptCenterFooter"/>
+            </property>
+            <property name="right footer" code="pFtR" type="rich text" description="The right part of the footer.">
+                <cocoa key="scriptRightFooter"/>
             </property>
         </class-extension>
     </suite>

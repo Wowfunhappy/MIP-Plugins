@@ -79,6 +79,39 @@ void IWSReplaceText(id storage, NSRange range, NSString *string)
     IWSEnqueue(IWSDocumentRoot(storage), command);
 }
 
+// The commands that insert a field, a footnote or a section break put the
+// insertion point after it, or in the note, as they should for typing, and
+// have no way to be told not to. Their subclass made here does as they do,
+// short of setting the selection (-[TSWPTextBaseCommand setSelection:
+// onStorage:], with or without flags).
+@interface IWSQuietTextCommand : NSObject
+@end
+
+@implementation IWSQuietTextCommand
+
+- (void)setSelection:(id)selection onStorage:(id)storage
+{
+}
+
+- (void)setSelection:(id)selection onStorage:(id)storage withFlags:(unsigned long long)flags
+{
+}
+
+@end
+
+Class IWSQuietTextCommandClass(NSString *name)
+{
+    NSString *quietName = [@"IWSQuiet" stringByAppendingString:name];
+    Class class = NSClassFromString(quietName), base = NSClassFromString(name);
+    if (!class && base) {
+        class = objc_allocateClassPair(base, [quietName UTF8String], 0);
+        if (!class) return base;
+        objc_registerClassPair(class);
+        IWSCopyMethods("IWSQuietTextCommand", [quietName UTF8String]);
+    }
+    return class;
+}
+
 // What a script gave as text: a string, or a text object. (The parameters
 // are declared as being of any type, so Cocoa leaves them as descriptors.)
 NSString *IWSStringFromScriptValue(id value)

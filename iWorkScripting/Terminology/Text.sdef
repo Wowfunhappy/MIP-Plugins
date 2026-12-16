@@ -51,6 +51,45 @@
             <enumerator name="inbetween" code="btwn" description="A number of points between lines."/>
         </enumeration>
 
+        <enumeration name="paragraph border position" code="tPBP">
+            <enumerator name="rule below" code="IWpb" description="A line below the paragraph."/>
+            <enumerator name="rule above" code="IWpt" description="A line above the paragraph."/>
+            <enumerator name="rules above and below" code="IWpB" description="Lines above and below the paragraph."/>
+            <enumerator name="box around" code="IWpx" description="A box around the paragraph."/>
+        </enumeration>
+
+        <enumeration name="list label kind" code="tLbT">
+            <enumerator name="none" code="mvrn" description="No label (No Bullets): the paragraphs are indented as list items, without bullets."/>
+            <enumerator name="text bullet" code="bltt" description="One or a few characters, such as “•”."/>
+            <enumerator name="image bullet" code="blti" description="A picture."/>
+            <enumerator name="numbered" code="bltn" description="A number, letter or roman numeral that counts the items (Numbers)."/>
+        </enumeration>
+        <enumeration name="list number format" code="tNmT">
+            <enumerator name="number paren zero" code="NLnm" description="1. 2. 3."/>
+            <enumerator name="number paren one" code="nmp1" description="(1) (2) (3)"/>
+            <enumerator name="number paren two" code="nmp2" description="1) 2) 3)"/>
+            <enumerator name="roman upper paren zero" code="rmnc" description="I. II. III."/>
+            <enumerator name="roman upper paren one" code="rcp1" description="(I) (II) (III)"/>
+            <enumerator name="roman upper paren two" code="rcp2" description="I) II) III)"/>
+            <enumerator name="roman lower paren zero" code="rmns" description="i. ii. iii."/>
+            <enumerator name="roman lower paren one" code="rsp1" description="(i) (ii) (iii)"/>
+            <enumerator name="roman lower paren two" code="rsp2" description="i) ii) iii)"/>
+            <enumerator name="letter upper paren zero" code="NLuc" description="A. B. C."/>
+            <enumerator name="letter upper paren one" code="cpp1" description="(A) (B) (C)"/>
+            <enumerator name="letter upper paren two" code="cpp2" description="A) B) C)"/>
+            <enumerator name="letter lower paren zero" code="lwrs" description="a. b. c."/>
+            <enumerator name="letter lower paren one" code="lwp1" description="(a) (b) (c)"/>
+            <enumerator name="letter lower paren two" code="lwp2" description="a) b) c)"/>
+        </enumeration>
+
+        <class name="misspelled word" code="IWmW" inherits="rich text" description="A word that the spell checker finds misspelled: one that Check Spelling While Typing underlines, whether it is on or not. The text is checked when its misspelled words are asked for, in the language of each paragraph; grammar is not. Setting a misspelled word replaces it, as choosing a suggestion does.">
+            <cocoa class="IWSMisspelledWordText"/>
+            <type type="text"/>
+            <property name="suggestions" code="IWsg" access="r" description="The spell checker's guesses at the word meant, as Spelling and Grammar shows them; perhaps none.">
+                <type type="text" list="yes"/>
+                <cocoa key="scriptSuggestions"/>
+            </property>
+        </class>
         <class name="attribute run" code="catr" inherits="rich text" description="A stretch of text with the same character formatting throughout; runs also end where a link begins or ends and where the paragraph style changes.">
             <cocoa class="TMAScriptTextStorage"/>
             <type type="text"/>
@@ -121,6 +160,24 @@
                 <type type="missing value"/>
                 <cocoa key="scriptCharacterBackgroundColor"/>
             </property>
+            <property name="shadow" code="pSdw" type="boolean" description="Do characters in the style cast a shadow (the Shadow of the font options)? Turning it off keeps its settings.">
+                <cocoa key="scriptShadow"/>
+            </property>
+            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow of the characters is cast, in degrees from 0 to 360.">
+                <cocoa key="scriptShadowAngle"/>
+            </property>
+            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow of the characters, in points from 0 to 100.">
+                <cocoa key="scriptShadowBlur"/>
+            </property>
+            <property name="shadow color" code="pSwc" type="color" description="The color of the shadow of the characters.">
+                <cocoa key="scriptShadowColor"/>
+            </property>
+            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the characters, in points from 0 to 50.">
+                <cocoa key="scriptShadowOffset"/>
+            </property>
+            <property name="shadow opacity" code="pSwp" type="real" description="The opacity of the shadow of the characters, from 0 (transparent) to 100 (opaque).">
+                <cocoa key="scriptShadowOpacity"/>
+            </property>
             <property name="alignment" code="texA" type="tAHT" description="The horizontal alignment of paragraphs in the style.">
                 <cocoa key="scriptAlignment"/>
             </property>
@@ -165,9 +222,34 @@
                 <type type="missing value"/>
                 <cocoa key="scriptParagraphBackgroundColor"/>
             </property>
+            <property name="paragraph border type" code="IWbT" type="stroke kind" description="The kind of line of the border of paragraphs in the style (Borders &amp; Rules): solid, short dash, medium dash, long dash or round dash, or no stroke for none. A paragraph that gets a border has it below unless its border position is set.">
+                <cocoa key="scriptParagraphBorderType"/>
+            </property>
+            <property name="paragraph border color" code="IWbC" description="The color of the border of paragraphs in the style, or missing value if there is none. Setting a color gives a paragraph without a border a solid one.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptParagraphBorderColor"/>
+            </property>
+            <property name="paragraph border width" code="IWbW" type="real" description="The width of the line of the border of paragraphs in the style, in points from 0 to 100; 0 for none.">
+                <cocoa key="scriptParagraphBorderWidth"/>
+            </property>
+            <property name="paragraph border position" code="IWbP" description="Where the border of paragraphs in the style is, or missing value if there is none. Setting it gives a paragraph without a border a solid one.">
+                <type type="paragraph border position"/>
+                <type type="missing value"/>
+                <cocoa key="scriptParagraphBorderPosition"/>
+            </property>
+            <property name="paragraph border offset" code="IWbO" type="real" description="How far the border of paragraphs in the style is from the text, in points from 0 to 100.">
+                <cocoa key="scriptParagraphBorderOffset"/>
+            </property>
             <property name="tab stops" code="pTbS" description="The tab stops of paragraphs in the style, from left to right: a list of records like {position:400, alignment:right, leader:&quot;.&quot;}. Set the whole list at once.">
                 <type type="tab stop info" list="yes"/>
                 <cocoa key="scriptTabStops"/>
+            </property>
+            <property name="default tab spacing" code="IWdT" type="real" description="The distance between the tab stops of paragraphs in the style that follow those set, in points (Default Spacing in the Tabs pane), greater than 0 and at most 468.">
+                <cocoa key="scriptDefaultTabSpacing"/>
+            </property>
+            <property name="decimal tab character" code="IWdC" type="text" description="The character that a decimal tab stop of paragraphs in the style lines up, like &quot;.&quot; or &quot;,&quot; (Decimal Character in the Tabs pane).">
+                <cocoa key="scriptDecimalTabCharacter"/>
             </property>
             <property name="following paragraph style" code="pFPS" description="The style of the paragraph begun by pressing Return in this one, or missing value for the same style.">
                 <type type="paragraph style"/>
@@ -253,12 +335,124 @@
                 <type type="missing value"/>
                 <cocoa key="scriptCharacterBackgroundColor"/>
             </property>
+            <property name="shadow" code="pSdw" type="boolean" description="Do characters in the style cast a shadow (the Shadow of the font options)? Turning it off keeps its settings.">
+                <cocoa key="scriptShadow"/>
+            </property>
+            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow of the characters is cast, in degrees from 0 to 360.">
+                <cocoa key="scriptShadowAngle"/>
+            </property>
+            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow of the characters, in points from 0 to 100.">
+                <cocoa key="scriptShadowBlur"/>
+            </property>
+            <property name="shadow color" code="pSwc" type="color" description="The color of the shadow of the characters.">
+                <cocoa key="scriptShadowColor"/>
+            </property>
+            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the characters, in points from 0 to 50.">
+                <cocoa key="scriptShadowOffset"/>
+            </property>
+            <property name="shadow opacity" code="pSwp" type="real" description="The opacity of the shadow of the characters, from 0 (transparent) to 100 (opaque).">
+                <cocoa key="scriptShadowOpacity"/>
+            </property>
         </class>
 
-        <class name="list style" code="cLSt" description="One of a document's named list styles: bullets, numbers and so on. The first, None, makes paragraphs that aren't list items.">
+        <class name="list style" code="cLSt" description="One of a document's named list styles: bullets, numbers and so on. The first, None, makes paragraphs that aren't list items. Each of its nine list levels says how the paragraphs of that indent level are labelled and indented. The properties it shares with its levels are those of every level: missing value when the levels differ, and setting one, or giving it to make, sets every level.">
             <cocoa class="IWSListStyle"/>
+            <element type="list level" access="r">
+                <cocoa key="scriptListLevels"/>
+            </element>
             <property name="name" code="pnam" type="text" description="The name of the style.">
                 <cocoa key="name"/>
+            </property>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the style's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="label color" code="LbCl" description="The color of the bullets and numbers of every level, or missing value for the color of the text.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelColor"/>
+            </property>
+            <property name="label type" code="pLbT" description="The kind of label (Bullets &amp; Lists in the Format inspector), or missing value if the levels differ.">
+                <type type="list label kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelType"/>
+            </property>
+            <property name="text label string" code="pTLS" description="The characters of a text bullet, or missing value if the levels differ.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTextLabel"/>
+            </property>
+            <property name="number label style" code="pNLS" description="The format of the numbers of a numbered level, or missing value if the levels differ. Missing value too for a format of another script, such as Chinese numerals.">
+                <type type="list number format"/>
+                <type type="missing value"/>
+                <cocoa key="scriptNumberFormat"/>
+            </property>
+            <property name="number label tiered" code="pNLT" description="Do the numbers show those of the levels above as well, like 2.1 (Tiered Numbers)? Missing value if the levels differ.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTieredNumbers"/>
+            </property>
+            <property name="label indent" code="pLbI" description="The distance from the left margin to the label, in points (Bullet indent), or missing value if the levels differ.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelIndent"/>
+            </property>
+            <property name="text indent" code="pTxI" description="The distance from the label to the text (Text indent), as a percentage of the size of the text, so that the list suits text of any size: 100 makes it 12 points for 12-point text. The inspector shows it in points for the selected text, or missing value if the levels differ.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTextIndent"/>
+            </property>
+            <property name="label size" code="pLbZ" description="The size of the label, as a percentage of the size of the text, or missing value if the levels differ.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelSize"/>
+            </property>
+            <property name="label baseline shift" code="pLVA" description="How far the label is raised above the baseline of the first line, in points (Align); negative to lower it, or missing value if the levels differ.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelBaselineShift"/>
+            </property>
+            <property name="label image" code="LbIm" description="The picture of an image bullet, as a copy in a temporary folder, or missing value if there is none or the levels differ. Set it to an image file.">
+                <type type="file"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelImage"/>
+            </property>
+        </class>
+
+        <class name="list level" code="cLLv" plural="list levels" description="One of the nine levels of a list style: how paragraphs of that indent level are labelled and indented, as the Bullets &amp; Lists inspector sets them.">
+            <cocoa class="IWSListLevel"/>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the level's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="label type" code="pLbT" type="list label kind" description="The kind of label (Bullets &amp; Lists in the Format inspector).">
+                <cocoa key="scriptLabelType"/>
+            </property>
+            <property name="text label string" code="pTLS" type="text" description="The characters of a text bullet.">
+                <cocoa key="scriptTextLabel"/>
+            </property>
+            <property name="number label style" code="pNLS" description="The format of the numbers of a numbered level. Missing value too for a format of another script, such as Chinese numerals.">
+                <type type="list number format"/>
+                <type type="missing value"/>
+                <cocoa key="scriptNumberFormat"/>
+            </property>
+            <property name="number label tiered" code="pNLT" type="boolean" description="Do the numbers show those of the levels above as well, like 2.1 (Tiered Numbers)?">
+                <cocoa key="scriptTieredNumbers"/>
+            </property>
+            <property name="label indent" code="pLbI" type="real" description="The distance from the left margin to the label, in points (Bullet indent).">
+                <cocoa key="scriptLabelIndent"/>
+            </property>
+            <property name="text indent" code="pTxI" type="real" description="The distance from the label to the text (Text indent), as a percentage of the size of the text, so that the list suits text of any size: 100 makes it 12 points for 12-point text. The inspector shows it in points for the selected text.">
+                <cocoa key="scriptTextIndent"/>
+            </property>
+            <property name="label size" code="pLbZ" type="real" description="The size of the label, as a percentage of the size of the text.">
+                <cocoa key="scriptLabelSize"/>
+            </property>
+            <property name="label baseline shift" code="pLVA" type="real" description="How far the label is raised above the baseline of the first line, in points (Align); negative to lower it.">
+                <cocoa key="scriptLabelBaselineShift"/>
+            </property>
+            <property name="label image" code="LbIm" description="The picture of an image bullet, as a copy in a temporary folder, or missing value if there is none. Set it to an image file.">
+                <type type="file"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelImage"/>
             </property>
         </class>
 
@@ -274,7 +468,7 @@
             </element>
         </class-extension>
 
-        <class name="comment" code="comt" description="A comment on some text. Make one at the text it is about: make new comment at word 3 of body text of document 1 with properties {text:&quot;…&quot;}. Text has one comment at most. Highlighted text is a comment without words. Deleting a comment leaves its text.">
+        <class name="comment" code="comt" description="A comment on some text, or in Pages and Keynote on an item. Make one at the text or item it is about: make new comment at word 3 of body text of document 1 with properties {text:&quot;…&quot;}. Text has one comment at most, and so has an item. Highlighted text is a comment without words. Deleting a comment leaves its text or item.">
             <cocoa class="IWSComment"/>
             <property name="text" code="ctxt" type="text" description="The words of the comment.">
                 <cocoa key="scriptText"/>
@@ -285,7 +479,9 @@
             <property name="creation date" code="ascd" type="date" access="r" description="When the comment was made.">
                 <cocoa key="scriptDate"/>
             </property>
-            <property name="highlighted text" code="pHiT" type="rich text" access="r" description="The text that the comment is about.">
+            <property name="highlighted text" code="pHiT" access="r" description="The text that the comment is about; missing value for a comment on an item.">
+                <type type="rich text"/>
+                <type type="missing value"/>
                 <cocoa key="scriptHighlightedText"/>
             </property>
             <property name="properties" code="pALL" type="record" access="r" description="All of the comment's properties.">
@@ -293,9 +489,37 @@
             </property>
         </class>
 
+        <enumeration name="author color kind" code="tAuC" description="The colors of the Author Color menu, for comments and changes.">
+            <enumerator name="yellow color" code="IWA0" description="Yellow."/>
+            <enumerator name="green color" code="IWA1" description="Green."/>
+            <enumerator name="blue color" code="IWA2" description="Blue."/>
+            <enumerator name="pink color" code="IWA3" description="Pink."/>
+            <enumerator name="purple color" code="IWA4" description="Purple."/>
+            <enumerator name="teal color" code="IWA5" description="Teal."/>
+            <enumerator name="orange color" code="IWA6" description="Orange."/>
+            <enumerator name="gray color" code="IWA7" description="Gray."/>
+        </enumeration>
+
+        <class-extension extends="application" description="Who new comments are by.">
+            <property name="author name" code="PAuN" type="text" description="The name that new comments, and in Pages tracked changes, are made under: the Author of the General preferences. Changing it changes the author of the comments and changes that open documents have under the old name, as the preferences do; to make a comment by someone else, give its author.">
+                <cocoa key="scriptAuthorName"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="document" description="Whose comments are in which color.">
+            <property name="author color" code="IWAc" description="The color of the comments and changes made under the author name in the document, as View &gt; Comments and Changes &gt; Author Color sets it, or missing value if the document has none by that name yet. Each document gives its authors their own colors.">
+                <type type="author color kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptAuthorColor"/>
+            </property>
+        </class-extension>
+
         <class-extension extends="rich text" description="Formatting of the text. Character formatting is read at the start of the text and applies to all of it when set; paragraph formatting belongs to the paragraphs the text is in.">
             <element type="attribute run">
                 <cocoa key="attributeRuns"/>
+            </element>
+            <element type="misspelled word" access="r">
+                <cocoa key="scriptMisspelledWords"/>
             </element>
             <element type="comment">
                 <cocoa key="scriptComments"/>
@@ -358,6 +582,24 @@
                 <type type="missing value"/>
                 <cocoa key="scriptCharacterBackgroundColor"/>
             </property>
+            <property name="shadow" code="pSdw" type="boolean" description="Do the characters cast a shadow (the Shadow of the font options)? Turning it off keeps its settings.">
+                <cocoa key="scriptShadow"/>
+            </property>
+            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow of the characters is cast, in degrees from 0 to 360.">
+                <cocoa key="scriptShadowAngle"/>
+            </property>
+            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow of the characters, in points from 0 to 100.">
+                <cocoa key="scriptShadowBlur"/>
+            </property>
+            <property name="shadow color" code="pSwc" type="color" description="The color of the shadow of the characters.">
+                <cocoa key="scriptShadowColor"/>
+            </property>
+            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the characters, in points from 0 to 50.">
+                <cocoa key="scriptShadowOffset"/>
+            </property>
+            <property name="shadow opacity" code="pSwp" type="real" description="The opacity of the shadow of the characters, from 0 (transparent) to 100 (opaque).">
+                <cocoa key="scriptShadowOpacity"/>
+            </property>
             <property name="link" code="pLnk" description="The URL the text links to, or missing value if it isn't a link. Setting it makes all of the text one link.">
                 <type type="text"/>
                 <type type="missing value"/>
@@ -382,6 +624,11 @@
             </property>
             <property name="indent level" code="pILv" type="integer" description="The level of the paragraphs in a list or outline, from 1 to 9.">
                 <cocoa key="scriptIndentLevel"/>
+            </property>
+            <property name="list number start" code="LNSt" description="The number a numbered list starts again at with the paragraphs (Start from), or missing value if they go on from the items before (Continue from previous).">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptListNumberStart"/>
             </property>
 
             <property name="alignment" code="texA" type="tAHT" description="The horizontal alignment of the paragraphs.">
@@ -428,9 +675,34 @@
                 <type type="missing value"/>
                 <cocoa key="scriptParagraphBackgroundColor"/>
             </property>
+            <property name="paragraph border type" code="IWbT" type="stroke kind" description="The kind of line of the border of the paragraphs (Borders &amp; Rules): solid, short dash, medium dash, long dash or round dash, or no stroke for none. A paragraph that gets a border has it below unless its border position is set.">
+                <cocoa key="scriptParagraphBorderType"/>
+            </property>
+            <property name="paragraph border color" code="IWbC" description="The color of the border of the paragraphs, or missing value if there is none. Setting a color gives a paragraph without a border a solid one.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptParagraphBorderColor"/>
+            </property>
+            <property name="paragraph border width" code="IWbW" type="real" description="The width of the line of the border of the paragraphs, in points from 0 to 100; 0 for none.">
+                <cocoa key="scriptParagraphBorderWidth"/>
+            </property>
+            <property name="paragraph border position" code="IWbP" description="Where the border of the paragraphs is, or missing value if there is none. Setting it gives a paragraph without a border a solid one.">
+                <type type="paragraph border position"/>
+                <type type="missing value"/>
+                <cocoa key="scriptParagraphBorderPosition"/>
+            </property>
+            <property name="paragraph border offset" code="IWbO" type="real" description="How far the border of the paragraphs is from the text, in points from 0 to 100.">
+                <cocoa key="scriptParagraphBorderOffset"/>
+            </property>
             <property name="tab stops" code="pTbS" description="The tab stops of the paragraphs, from left to right: a list of records like {position:400, alignment:right, leader:&quot;.&quot;}. Set the whole list at once.">
                 <type type="tab stop info" list="yes"/>
                 <cocoa key="scriptTabStops"/>
+            </property>
+            <property name="default tab spacing" code="IWdT" type="real" description="The distance between the tab stops of the paragraphs that follow those set, in points (Default Spacing in the Tabs pane), greater than 0 and at most 468.">
+                <cocoa key="scriptDefaultTabSpacing"/>
+            </property>
+            <property name="decimal tab character" code="IWdC" type="text" description="The character that a decimal tab stop of the paragraphs lines up, like &quot;.&quot; or &quot;,&quot; (Decimal Character in the Tabs pane).">
+                <cocoa key="scriptDecimalTabCharacter"/>
             </property>
         </class-extension>
     </suite>

@@ -1,6 +1,7 @@
 -- Pages: the page and its margins, sections with their headers and footers, breaks and page number fields,
 -- footnotes, tracked changes, how items sit in the text, items made at and moved to places in the text,
--- documents without body text, and tables of contents.
+-- documents without body text, tables of contents, section masters, comments on items, placeholders,
+-- passwords, reducing the file size and saving as a template.
 -- Makes its documents, checks everything of Pages.sdef, closes them without saving.
 -- Returns "OK", or fails with an error that names the check.
 
@@ -34,7 +35,7 @@ end refused
 
 -- Each part has a document of its own.
 on run
-	repeat with part from 1 to 12
+	repeat with part from 1 to 17
 		tell application "Pages" to set D to make new document
 		try
 			if part is 1 then my testPage(D)
@@ -49,6 +50,11 @@ on run
 			if part is 10 then my testSavedChanges(D)
 			if part is 11 then my testTablesOfContents(D)
 			if part is 12 then my testItemsDrawn(D)
+			if part is 13 then my testSectionMasters(D)
+			if part is 14 then my testItemComments(D)
+			if part is 15 then my testPlaceholders(D)
+			if part is 16 then my testPassword(D)
+			if part is 17 then my testFileSizeAndTemplates(D)
 		on error message number n
 			tell application "Pages" to close D saving no
 			error message number n
@@ -119,6 +125,15 @@ on testPage(D)
 			set footer showing of D to true
 			my check("footer on", footer showing of D, true)
 
+			-- The Document inspector's Hyphenation and Ligatures.
+			my check("hyphenation and ligatures at first", {hyphenation of D, use ligatures of D}, {false, true})
+			set hyphenation of D to true
+			set use ligatures of D to false
+			my check("hyphenation and ligatures", {hyphenation of D, use ligatures of D}, {true, false})
+			set hyphenation of D to false
+			set use ligatures of D to true
+			my check("hyphenation and ligatures back", {hyphenation of D, use ligatures of D}, {false, true})
+
 			set p to properties of D
 			my check("properties of the document", {class of p, page width of p, left margin of p, header showing of p, footer showing of p, change tracking of p, document body of p}, {document, 595.0, 54.0, true, true, false, true})
 		end using terms from
@@ -169,6 +184,24 @@ on testSections(D)
 				set page number start to missing value
 				set different first page to false
 				my check("page numbering back", {different first page, page number start}, {false, missing value})
+				-- The format of the page numbers in the headers and footers.
+				my check("no page numbers, no format", page number format, missing value)
+				try
+					set page number format to lower roman page numbers
+					my refused("a format without page numbers")
+				on error message number n
+					if n is 9999 then error message
+				end try
+				make new page number at end of left footer
+				make new page number at end of right header
+				my check("page number format at first", page number format, decimal page numbers)
+				set page number format to upper roman page numbers
+				my check("page number format", {page number format, count of page numbers of left footer, count of page numbers of right header, left footer as text}, {upper roman page numbers, 1, 1, "Foot left" & (character id 65532)})
+				set page number format to decimal page numbers
+				my check("page number format back", page number format, decimal page numbers)
+				delete page number 1 of left footer
+				delete page number 1 of right header
+				my check("page numbers gone, format gone", {page number format, left footer as text, right header as text}, {missing value, "Foot left", "Right"})
 				try
 					set page number start to 0
 					my refused("page numbers from 0")
@@ -336,6 +369,40 @@ on testFootnotes(D)
 				if n is 9999 then error message
 			end try
 			my check("no footnote made", count of footnotes of body text of D, 0)
+
+			-- The Document inspector's footnote settings. Endnotes are footnotes to a script too.
+			my check("footnote settings", {footnote type, footnote format, footnote numbering, footnote spacing} of D, {page footnotes, arabic numerals, continuous, 10.0})
+			make new footnote at end of paragraph 1 of body text of D with data "One"
+			make new footnote at end of paragraph 3 of body text of D with data "Two"
+			set footnote type of D to document endnotes
+			set footnote format of D to roman numerals
+			set footnote numbering of D to restart on each section
+			set footnote spacing of D to 14.4
+			my check("footnote settings changed", {footnote type, footnote format, footnote numbering, footnote spacing} of D, {document endnotes, roman numerals, restart on each section, 14.0})
+			my check("endnotes", {count of footnotes of body text of D, footnote 2 of body text of D as text}, {2, "Two"})
+			make new footnote at end of paragraph 2 of body text of D with data "Between"
+			my check("endnote made", (get every footnote of body text of D), {"One", "Between", "Two"})
+			set footnote type of D to section endnotes
+			set footnote format of D to symbols
+			set footnote numbering of D to restart on each page
+			my check("section endnotes", {footnote type, footnote format, footnote numbering} of D, {section endnotes, symbols, restart on each page})
+			set footnote type of D to page footnotes
+			set footnote numbering of D to continuous
+			set footnote format of D to arabic numerals
+			my check("back to footnotes", {footnote type of D, count of footnotes of body text of D}, {page footnotes, 3})
+			try
+				set footnote spacing of D to -1
+				my refused("negative footnote spacing")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			try
+				set footnote type of D to roman numerals
+				my refused("a footnote type that is a format")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			my check("settings kept", {footnote type, footnote spacing} of D, {page footnotes, 14.0})
 		end using terms from
 	end tell
 end testFootnotes
@@ -356,6 +423,9 @@ on testChanges(D)
 				my check("changes", {count of changes, kind of every change, changed text of every change}, {4, {deletion, insertion, deletion, insertion}, {"Hello", "Howdy", "paragraph", linefeed & "Added later"}})
 				my check("where the changes are", {character offset of changed text of change 1, length of changed text of change 1, character offset of changed text of change 3, character offset of changed text of change 4}, {1, 5, 35, 59})
 				my check("who and when", {author of change 1 is not "", class of (get creation date of change 1)}, {true, date})
+				-- Made under the application's author name.
+				set theAuthor to author name of application "Pages"
+				my check("changes by the author name", {author of change 2, count of (changes whose author is theAuthor), count of (changes whose author is "Nobody At All")}, {theAuthor, 4, 0})
 				set p to properties of change 3
 				my check("properties of a change", {class of p, kind of p, changed text of p, author of p}, {change, deletion, "paragraph", author of change 1})
 				my check("changes of a paragraph", {count of changes of paragraph 1, kind of change 1 of paragraph 2, count of changes of paragraph 3, count of changes of paragraph 4}, {2, deletion, 0, 1})
@@ -440,6 +510,25 @@ on testPlacement(D)
 			on error message number n
 				if n is 9999 then error message
 			end try
+			-- Text Fit and Alpha: a shape has no alpha.
+			my check("text fit at first", {text fit of s, wrap alpha of s}, {outline fit, missing value})
+			set text fit of s to box fit
+			my check("text fit", text fit of s, box fit)
+			set text fit of s to outline fit
+			try
+				set wrap alpha of s to 20
+				my refused("alpha of a shape")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			-- Repeat Header Rows on Each Page.
+			set t to make new table at page 1 of D with properties {position:{72, 500}}
+			my check("header rows repeat at first", repeating header rows of t, true)
+			set repeating header rows of t to false
+			my check("header rows don't repeat", repeating header rows of t, false)
+			set repeating header rows of t to true
+			my check("header rows repeat", repeating header rows of t, true)
+			delete t
 
 			set placement of s to moving
 			my check("moving", {placement of s, class of (get character offset of s), count of shapes of D}, {moving, integer, 1})
@@ -463,8 +552,11 @@ on testPlacement(D)
 			on error message number n
 				if n is 9999 then error message
 			end try
+			set inlineSpot to position of shape 1 of D
 			set placement of shape 1 of D to moving
 			my check("moving again", {placement of shape 1 of D, count of shapes of D}, {moving, 1})
+			-- It stays at its line, a point down from the top of the line, as an item dropped there.
+			my check("moving again, at its line", item 2 of (get position of shape 1 of D), (item 2 of inlineSpot) + 1)
 			set placement of shape 1 of D to inline
 			set placement of shape 1 of D to fixed
 			my check("fixed again", {placement of shape 1 of D, character offset of shape 1 of D, count of shapes of page 1 of D, body text of D as text}, {fixed, missing value, 1, "Hello brave new world" & linefeed & "Second paragraph here" & linefeed & "Third one"})
@@ -559,6 +651,8 @@ on testItemsInText(D)
 			set ti to make new text item at after paragraph 50 of body text of D with properties {object text:"Box", width:100, placement:moving}
 			my check("text item anchored in the text", {class of ti, placement of ti, object text of ti as text}, {text item, moving, "Box"})
 			my check("text item after paragraph 50", (character offset of ti) + 2, character offset of paragraph 51 of body text of D)
+			-- As Insert puts it: in the middle of the column (72 to 540), at the top of the line.
+			my check("text item in the middle of the column", item 1 of (get position of ti), 72 + (468 - 100) / 2)
 			set ch to make new chart at end of body text of D with properties {width:240, height:160}
 			my check("chart made in the text", {class of ch, placement of ch, character offset of ch, width of ch, height of ch}, {chart, inline, length of body text of D, 240, 160})
 			set ln to make new line at after word 2 of paragraph 5 of body text of D
@@ -578,6 +672,21 @@ on testItemsInText(D)
 				if m is 9999 then error message
 			end try
 			my check("nothing made by the refusals", {count of tables of D, count of shapes of D}, {1, 1})
+
+			-- Insert at the insertion point gives a chart the size of its frame, which grows it by its labels and legend;
+			-- the legend then sits on the chart, with the title above it. On a page, the legend is above the title.
+			set c1 to make new chart at after paragraph 40 of body text of D with properties {title showing:true}
+			my check("chart made in the text at Insert's size", {placement of c1, width of c1, height of c1}, {inline, 428, 342})
+			my check("its title above its legend", (item 2 of (get legend position of c1)) - (item 2 of (get position of c1)) > 10, true)
+			set c2 to make new chart at after paragraph 44 of body text of D with properties {width:440, height:280, title showing:true, placement:moving}
+			my check("chart of a given size made in the text", {placement of c2, position of c2, width of c2, height of c2}, {moving, {72 + (468 - 440) / 2, item 2 of (get position of c2)}, 440, 280})
+			my check("its title above its legend too", (item 2 of (get legend position of c2)) - (item 2 of (get position of c2)) > 10, true)
+			tell page 1 of D to set c3 to make new chart with properties {title showing:true, position:{72, 300}}
+			my check("chart made on a page", {placement of c3, width of c3, height of c3, legend position of c3}, {fixed, 400, 300, {92, 300}})
+			delete c3
+			delete c2
+			delete c1
+			my check("charts made in the text deleted", {count of charts of D, length of body text of D}, {1, n + 5})
 
 			-- An inline item is where the text puts it, on whatever page that is.
 			set spot to position of tb
@@ -649,6 +758,14 @@ on testItemsInText(D)
 			my check("image anchored in the text", {class of img, placement of img, character offset of img, count of images of D}, {image, moving, character offset of paragraph 7 of body text of D, 2})
 			delete every image of D
 			my check("images deleted", {count of images of D, length of body text of D}, {0, n})
+			-- The Alpha of a picture whose outline the text follows.
+			tell page 1 of D to set fi to make new image with properties {file:theImage, position:{300, 400}, width:60}
+			my check("alpha at first", {text fit of fi, wrap alpha of fi}, {outline fit, 50.0})
+			set wrap alpha of fi to 25
+			my check("alpha", wrap alpha of fi, 25.0)
+			set text fit of fi to box fit
+			my check("no alpha for a box", {text fit of fi, wrap alpha of fi}, {box fit, missing value})
+			delete fi
 			-- With images in the text already, moving and inline, the new one is the one put in place.
 			make new image at after paragraph 4 of body text of D with properties {file:theImage, width:40, placement:moving}
 			set o to character offset of (first image of D whose width is 40)
@@ -684,6 +801,34 @@ on testFieldElements(D)
 				my check("page numbers deleted", {count of page numbers, it as text}, {0, "Page  of "})
 			end tell
 			my check("no fields in the body", {count of page numbers of body text of D, count of page counts of body text of D}, {0, 0})
+
+			-- Date and time fields: the text of the date they show, in a format of their menu.
+			set body text of D to "Written on " & linefeed & "Second paragraph"
+			set theDate to date "Tuesday, January 7, 2014 9:41:00 AM"
+			set f to make new date field at end of paragraph 1 of body text of D
+			my check("a date field as Insert makes it", {class of f, format of f, (current date) - (date of f) < 60}, {date field, full date, true})
+			my check("its text", {count of date fields of body text of D, character offset of date field 1 of body text of D, count of page numbers of body text of D}, {1, 12, 0})
+			set date of f to theDate
+			my check("date set", {date of date field 1 of body text of D, date field 1 of body text of D as text, paragraph 1 of body text of D as text}, {theDate, "Tuesday, January 7, 2014", "Written on Tuesday, January 7, 2014"})
+			set format of date field 1 of body text of D to short date
+			my check("format set", {format of date field 1 of body text of D, date field 1 of body text of D as text, date of date field 1 of body text of D}, {short date, "1/7/14", theDate})
+			set format of date field 1 of body text of D to long date and time
+			my check("date and time", date field 1 of body text of D as text, "January 7, 2014 at 9:41 AM")
+			make new date field at beginning of paragraph 2 of body text of D with properties {date:theDate, format:medium time, italic:true}
+			my check("made with properties", {count of date fields of body text of D, date field 2 of body text of D as text, italic of date field 2 of body text of D, count of date fields of paragraph 2 of body text of D}, {2, "9:41:00 AM", true, 1})
+			my check("properties of a date field", {class, format, date} of (get properties of date field 2 of body text of D), {date field, medium time, theDate})
+			make new date field at end of center header of section 1 of D with properties {format:long date, date:theDate}
+			my check("in a header", center header of section 1 of D as text, "January 7, 2014")
+			try
+				set format of date field 1 of body text of D to page footnotes
+				my refused("a format that isn't a date format")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			delete date field 1 of body text of D
+			my check("date field deleted", {count of date fields of body text of D, paragraph 1 of body text of D as text}, {1, "Written on "})
+			delete every date field of center header of section 1 of D
+			my check("every date field deleted", center header of section 1 of D as text, "")
 
 			-- The columns of the body text.
 			set body text of D to "One" & linefeed & "Two" & linefeed & "Three"
@@ -789,7 +934,64 @@ on testTablesOfContents(D)
 			my check("the selected word, moved along", {sel as text, character offset of sel}, {"Two", 39})
 			make new paragraph at end of body text of D with data "Chapter Four" with properties {paragraph style:"Heading"}
 			my check("a heading added", entries of table of contents 1 of D, {"Chapter One", "Chapter Two", "Chapter Three", "Chapter Four"})
-			my check("properties", properties of toc, {class:table of contents, character offset:1, entries:{"Chapter One", "Chapter Two", "Chapter Three", "Chapter Four"}})
+			set p to properties of toc
+			my check("properties", {class, character offset, entries, scope, showing page numbers} of p, {table of contents, 1, {"Chapter One", "Chapter Two", "Chapter Three", "Chapter Four"}, entire document, true})
+
+			-- The inspector's settings: the styles it lists, with or without page numbers, and its range.
+			set theStyles to included styles of toc
+			set theNames to {}
+			repeat with s in theStyles
+				set end of theNames to name of s
+			end repeat
+			my check("lists the template's styles", {class of item 1 of theStyles, theNames contains "Title", theNames contains "Heading", theNames contains "Heading 2"}, {paragraph style, true, true, true})
+			my check("an entry style for each", count of entry styles of toc, count of theStyles)
+			set included styles of toc to {paragraph style "Heading 2" of D, paragraph style "Heading" of D}
+			set theStyles to included styles of toc
+			my check("styles chosen", {name of item 1 of theStyles, name of item 2 of theStyles, count of theStyles}, {"Heading", "Heading 2", 2})
+			my check("their entries", entries of toc, {"Chapter One", "Chapter Two", "Chapter Three", "Chapter Four"})
+			set included styles of toc to {"Heading"}
+			my check("one style", entries of toc, {"Chapter One", "Chapter Two", "Chapter Four"})
+			my check("entry styles", {name of every entry style of toc, name of paragraph style of entry style 1 of toc}, {{"Heading"}, "Heading"})
+			set showing page numbers of toc to false
+			my check("no page numbers", {showing page numbers of toc, showing page numbers of entry style "Heading" of toc}, {false, false})
+			set included styles of toc to {"Heading", "Heading 2"}
+			my check("some with page numbers", {showing page numbers of toc, showing page numbers of every entry style of toc}, {missing value, {false, true}})
+			-- The format of the entries of one style: how far in they are, their font.
+			tell entry style "Heading 2" of toc
+				set first line indent to 24
+				set left indent to 24
+				set bold to true
+			end tell
+			my check("entry format", {first line indent, left indent, bold} of entry style "Heading 2" of toc, {24.0, 24.0, true})
+			my check("only those entries", {bold of entry style "Heading" of toc, bold of paragraph style "Heading 2" of D, left indent of paragraph style "Heading 2" of D}, {false, true, 0.0})
+			try
+				set name of entry style "Heading 2" of toc to "Other"
+				my refused("renaming an entry style")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			try
+				set paragraph style of paragraph 3 of body text of D to entry style "Heading 2" of toc
+				my refused("an entry style for body text")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			try
+				set included styles of toc to {"No Such Style"}
+				my refused("a style that isn't there")
+			on error message number m
+				if m is 9999 then error message
+			end try
+			my check("styles kept", count of entry styles of toc, 2)
+			set scope of toc to this section
+			my check("scope", scope of toc, this section)
+			set scope of toc to until next table of contents
+			my check("scope changed", scope of toc, until next table of contents)
+			set scope of toc to entire document
+			set included styles of toc to {}
+			my check("no styles, no entries", {entries of toc, count of entry styles of toc}, {{}, 0})
+			set included styles of toc to {"Heading"}
+			my check("given back", entries of toc, {"Chapter One", "Chapter Two", "Chapter Four"})
 
 			tell page 1 of D to set theShape to make new shape with properties {position:{300, 600}, width:40, height:40}
 			set selection of D to {theShape}
@@ -816,6 +1018,9 @@ on testTablesOfContents(D)
 			make new table of contents at end of body text of D
 			delete every table of contents of D
 			my check("all deleted", count of tables of contents of D, 0)
+			-- Its settings given when it is made, the styles first whatever their place in the record.
+			set toc to make new table of contents at before paragraph 1 of body text of D with properties {showing page numbers:false, scope:this section, included styles:{"Heading", "Heading 2"}}
+			my check("made with settings", {entries, scope, showing page numbers} of toc, {{"Chapter One", "Chapter Two", "Chapter Three", "Chapter Four"}, this section, false})
 		end using terms from
 	end tell
 end testTablesOfContents
@@ -843,8 +1048,270 @@ on testItemsDrawn(D)
 			export D to POSIX file pdfPath as PDF
 		end using terms from
 	end tell
-	set py to "import sys, Quartz; from Foundation import NSURL; d = Quartz.PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(sys.argv[1])); print sum(d.pageAtIndex_(i).string().count('some words') for i in range(d.pageCount()))"
+	-- The paragraphs found on the pages, by their numbers: text wraps around the moving picture, which splits some lines.
+	set py to "import sys, re, Quartz; from Foundation import NSURL; d = Quartz.PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(sys.argv[1])); print len(set(n for i in range(d.pageCount()) for n in re.findall(r'Paragraph number (\\d+) with', d.pageAtIndex_(i).string())))"
 	set drawn to do shell script "/usr/bin/python -c " & quoted form of py & " " & quoted form of pdfPath
 	do shell script "rm -f " & quoted form of imagePath & " " & quoted form of pdfPath
 	my check("paragraphs drawn", drawn as integer, 30)
 end testItemsDrawn
+
+-- Items on section masters: made there, moved to and from pages, changed, ordered, duplicated and deleted.
+on testSectionMasters(D)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set body text of D to "One" & linefeed & "Two"
+			make new page break at after paragraph 1 of body text of D
+			my check("one master", count of section masters of section 1 of D, 1)
+			set SM to section master 1 of section 1 of D
+			my check("master properties", properties of SM, {class:section master, shown on:all pages})
+			my check("master of a page", {section master of page 1 of D, section master of page 2 of D}, {SM, SM})
+			my check("no master items", count of iWork items of SM, 0)
+
+			-- made at the master: not on any page
+			set S to make new shape at SM with properties {position:{100, 300}, width:100, height:80}
+			my check("made on the master", {S, count of iWork items of SM, count of iWork items of page 1 of D, count of iWork items of page 2 of D}, {shape 1 of SM, 1, 0, 0})
+			my check("its geometry", {position of S, width of S, height of S, class of S}, {{100, 300}, 100, 80, shape})
+			set T to make new text item at end of SM with properties {position:{300, 500}, object text:"Draft"}
+			my check("text item on the master", {T, object text of T, position of T, parent of T}, {text item 1 of SM, "Draft", {300, 500}, SM})
+			set position of S to {120, 320}
+			set width of S to 150
+			set object text of T to "Copy"
+			set opacity of S to 50
+			my check("master items changed", {position of S, width of S, object text of T, opacity of S}, {{120, 320}, 150, "Copy", 50})
+
+			-- in front of and behind each other
+			my check("order", class of every iWork item of SM, {shape, text item})
+			move S to end of SM
+			my check("shape to the front", class of every iWork item of SM, {text item, shape})
+			move text item 1 of SM to end of SM
+			my check("text item to the front", class of every iWork item of SM, {shape, text item})
+
+			-- from a page to the master and back
+			set P to make new shape at page 2 of D with properties {position:{50, 60}, width:40, height:30}
+			set onMaster to move P to SM
+			my check("moved to the master", {onMaster, position of onMaster, count of iWork items of SM, count of iWork items of page 2 of D}, {shape 2 of SM, {50, 60}, 3, 0})
+			set onPage to move shape 1 of SM to page 2 of D
+			my check("moved to a page", {onPage, position of onPage, count of iWork items of SM, count of iWork items of page 2 of D}, {shape 1 of page 2 of D, {120, 320}, 2, 1})
+			my check("an item moving with the text", placement of onPage, fixed)
+			set placement of onPage to moving
+			set onMaster to move onPage to SM
+			my check("moved to the master, fixed", {position of onMaster, count of iWork items of SM, count of iWork items of page 2 of D}, {{120, 320}, 3, 0})
+
+			-- copies
+			set C to duplicate shape 1 of SM
+			my check("duplicated on the master", {C, count of iWork items of SM}, {shape 3 of SM, 4})
+			set Q to make new shape at page 1 of D with properties {position:{400, 100}, width:30, height:30}
+			set C to duplicate Q to SM
+			my check("duplicated to the master", {C, position of C, count of iWork items of SM, count of iWork items of page 1 of D}, {shape 4 of SM, {400, 100}, 5, 1})
+
+			-- refused
+			set inlineShape to make new shape at after paragraph 1 of body text of D
+			try
+				move inlineShape to SM
+				my refused("an inline item moved to the master")
+			on error message number n
+				if n is 9999 then error message number n
+			end try
+			try
+				make new group at SM with data {shape 1 of SM, shape 2 of SM}
+				my refused("a group made on the master")
+			on error message number n
+				if n is 9999 then error message number n
+			end try
+			try
+				move shape 1 of SM to D
+				my refused("a master item moved to the document")
+			on error message number n
+				if n is 9999 then error message number n
+			end try
+			my check("nothing changed by refusals", count of iWork items of SM, 5)
+
+			-- deleted
+			delete shape 1 of SM
+			my check("one deleted", count of iWork items of SM, 4)
+			delete every shape of SM
+			my check("every shape deleted", {count of iWork items of SM, class of iWork item 1 of SM}, {1, text item})
+			my check("selection untouched", selection of D, {})
+		end using terms from
+	end tell
+end testSectionMasters
+
+-- An item other than a table has one comment at most, as the Comment button gives it.
+on testItemComments(D)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set body text of D to "One" & linefeed & "Two" & linefeed & "Three"
+			tell page 1 of D
+				set s to make new shape with properties {position:{100, 300}, width:120, height:80}
+				set ln to make new line with properties {start point:{100, 500}, end point:{300, 500}}
+				set tb to make new table with properties {position:{72, 600}, row count:2, column count:2}
+			end tell
+			set inl to make new shape at after paragraph 1 of body text of D with properties {width:30, height:20}
+			my check("no comment", count of comments of s, 0)
+			set c to make new comment at s with properties {text:"Look at this", author:"Tester"}
+			my check("comment made on a shape", {c, text of c, author of c, class of c, highlighted text of c}, {comment 1 of s, "Look at this", "Tester", comment, missing value})
+			set p to properties of comment 1 of s
+			-- (text of a record is all the text in it.)
+			my check("its properties", {class of p, author of p, highlighted text of p}, {comment, "Tester", missing value})
+			my check("its date", class of (get creation date of comment 1 of s), date)
+			set text of comment 1 of s to "Changed" & return & "twice"
+			my check("text of the comment", text of comment 1 of s, "Changed" & linefeed & "twice")
+			try
+				make new comment at s with properties {text:"Again"}
+				my refused("a second comment on an item")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			try
+				make new comment at tb with properties {text:"On a table"}
+				my refused("a comment on a table")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			tell section master 1 of section 1 of D to make new shape with properties {position:{400, 650}, width:40, height:40}
+			try
+				make new comment at shape 1 of section master 1 of section 1 of D with properties {text:"On the master"}
+				my refused("a comment on an item of a section master")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			make new comment at ln with properties {text:"On a line"}
+			make new comment at inl with properties {text:"Inline"}
+			my check("comments of the items", {text of comments of ln, text of comments of inl, author of comment 1 of ln is author name}, {{"On a line"}, {"Inline"}, true})
+			my check("whose author is", {text of (every comment of s whose author is "Tester"), every comment of ln whose author is "Tester"}, {{"Changed" & linefeed & "twice"}, {}})
+			-- Deleting a comment leaves its item.
+			delete comment 1 of inl
+			my check("comment deleted", {count of comments of inl, count of shapes of D, placement of inl}, {0, 2, inline})
+			delete every comment of s
+			my check("every comment deleted", {count of comments of s, count of comments of ln}, {0, 1})
+		end using terms from
+	end tell
+end testItemComments
+
+-- Placeholder text, as Format > Advanced > Define as Placeholder Text makes it, and media placeholders.
+on testPlaceholders(D)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set body text of D to "Dear Name, hello world."
+			tell body text of D
+				my check("no placeholder text", {placeholder of word 2, count placeholder texts}, {false, 0})
+				set placeholder of word 2 to true
+				my check("placeholder text made", {placeholder of word 2, placeholder of paragraph 1, count placeholder texts, placeholder text 1 as text, class of placeholder text 1}, {true, false, 1, "Name", placeholder text})
+				set placeholder of word 4 to true
+				my check("second placeholder text", {count placeholder texts, placeholder text 2 as text, placeholder of word 3}, {2, "world", false})
+				set placeholder of word 2 to false
+				my check("placeholder text made plain", {count placeholder texts, placeholder text 1 as text, it as text}, {1, "world", "Dear Name, hello world."})
+				delete placeholder text 1
+				my check("placeholder text deleted", {count placeholder texts, it as text}, {0, "Dear Name, hello ."})
+			end tell
+			set S to make new shape at page 1 of D with properties {position:{100, 300}, width:200, height:100, object text:"Your title"}
+			set placeholder of object text of S to true
+			my check("placeholder text in a shape", {placeholder of object text of S, count placeholder texts of object text of S}, {true, 1})
+			set I to make new image at page 1 of D with properties {file:POSIX file "/Library/Desktop Pictures/Zebras.jpg", position:{100, 450}, width:100}
+			my check("not a media placeholder", placeholder of I, false)
+			set placeholder of I to true
+			my check("media placeholder", {placeholder of I, placeholder of (get properties of I)}, {true, true})
+			set placeholder of I to false
+			my check("media placeholder no more", placeholder of I, false)
+		end using terms from
+	end tell
+end testPlaceholders
+
+-- File > Set Password and Change Password, saved and encrypted.
+on testPassword(D)
+	set f to POSIX path of (path to temporary items) & "Pages Test Password.pages"
+	do shell script "rm -rf " & quoted form of f
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			-- (In a document of its own: D is closed by the run handler.)
+			set E to make new document
+			set body text of E to "Secret text."
+			my check("no password", {password protected of E, password hint of E}, {false, missing value})
+			change password E to "abc123" hint "letters and numbers"
+			my check("password set", {password protected of E, password hint of E}, {true, "letters and numbers"})
+			try
+				change password E to "x"
+				my refused("password changed without the old one")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			try
+				change password E to "x" old password "wrong"
+				my refused("password changed with a wrong old one")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			change password E to "def456" old password "abc123"
+			my check("password changed, hint kept", {password protected of E, password hint of E}, {true, "letters and numbers"})
+			save E in POSIX file f
+			-- Saved, it has another name; it is the front document.
+			set E to document 1
+			try
+				-- Pages writes the hint beside the encrypted data.
+				my check("saved encrypted", do shell script "cat " & quoted form of (f & "/.iwph"), "letters and numbers")
+				try
+					remove password E old password "abc123"
+					my refused("password removed with a wrong old one")
+				on error message number n
+					if n is 9999 then error message
+				end try
+				remove password E old password "def456"
+				my check("password removed", {password protected of E, password hint of E}, {false, missing value})
+				save E
+				my check("saved plain", do shell script "test -e " & quoted form of (f & "/.iwph") & " && echo encrypted || echo plain", "plain")
+			on error message number n
+				close E saving no
+				do shell script "rm -rf " & quoted form of f
+				error message number n
+			end try
+			close E saving no
+		end using terms from
+	end tell
+	do shell script "rm -rf " & quoted form of f
+end testPassword
+
+-- File > Advanced > Reduce File Size, and File > Save as Template.
+on testFileSizeAndTemplates(D)
+	set f to POSIX path of (path to temporary items) & "Pages Test.template"
+	do shell script "rm -rf " & quoted form of f
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set body text of D to "A template."
+			-- A picture far bigger than it is shown.
+			set I to make new image at page 1 of D with properties {file:POSIX file "/Library/Desktop Pictures/Zebras.jpg", position:{100, 300}, width:120}
+			set saved to reduce file size D
+			if saved ≤ 0 then error "Pages test, reduce file size: nothing saved"
+			my check("reduced already", reduce file size D, 0)
+			my check("image as it was", width of I, 120)
+			set theFile to save as template D in POSIX file f
+			my check("template file", {POSIX path of theFile, (do shell script "test -d " & quoted form of f & " && echo yes")}, {f, "yes"})
+			try
+				save as template D in POSIX file (POSIX path of (path to temporary items) & "Pages Test.pages")
+				my refused("template file without .template")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			try
+				save as template D name "a/b"
+				my refused("template name with a slash")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set theTemplate to save as template D name "Pages Test Template"
+			try
+				my check("template in the Template Chooser", name of every template whose name is "Pages Test Template", {"Pages Test Template"})
+				try
+					save as template D name "Pages Test Template"
+					my refused("second template of the same name")
+				on error message number n
+					if n is 9999 then error message
+				end try
+			on error message number n
+				do shell script "rm -rf " & quoted form of POSIX path of theTemplate
+				error message number n
+			end try
+			do shell script "rm -rf " & quoted form of POSIX path of theTemplate
+		end using terms from
+	end tell
+	do shell script "rm -rf " & quoted form of f
+end testFileSizeAndTemplates

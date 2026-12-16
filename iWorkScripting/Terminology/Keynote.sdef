@@ -18,7 +18,175 @@
             <enumerator name="after previous build" code="bTap" description="The build starts when the build before it has finished; the first build of a slide, when the slide's transition has."/>
         </enumeration>
 
-        <class name="build" code="KnBd" description="An animation of an item of a slide. The builds of a slide are in its build order, the order in which they play; move changes it. Make one at a slide: make new build at slide 1 with properties {target:image 1 of slide 1, kind:build in, effect:&quot;Dissolve&quot;}.">
+        <enumeration name="print what" code="Knpw">
+            <enumerator name="IndividualSlides" code="Kpwi" description="A page for each slide (the Print panel's Slide layout).">
+                <cocoa integer-value="0"/>
+            </enumerator>
+            <enumerator name="SlideWithNotes" code="Kpwn" description="A page for each slide, with its presenter notes.">
+                <cocoa integer-value="1"/>
+            </enumerator>
+            <enumerator name="grid" code="tgrd" description="Pages of several slides each, in rows (the Print panel's Grid layout).">
+                <cocoa integer-value="4"/>
+            </enumerator>
+            <enumerator name="Handouts" code="Kpwh" description="Pages of slides with room for notes beside them, or with their presenter notes (the Print panel's Handout layout).">
+                <cocoa integer-value="3"/>
+            </enumerator>
+            <enumerator name="Outline" code="Kpwo" description="The titles and text of the slides, as the outline view of the navigator shows them (the Print panel's Outline layout).">
+                <cocoa integer-value="2"/>
+            </enumerator>
+        </enumeration>
+        <enumeration name="PDF image quality" code="KnPQ">
+            <enumerator name="Good" code="KnP0" description="Images at good quality, for the smallest file.">
+                <cocoa integer-value="0"/>
+            </enumerator>
+            <enumerator name="Better" code="KnP1" description="Images at better quality.">
+                <cocoa integer-value="1"/>
+            </enumerator>
+            <enumerator name="Best" code="KnP2" description="Images as they are in the document.">
+                <cocoa integer-value="2"/>
+            </enumerator>
+        </enumeration>
+        <enumeration name="movie export formats" code="Knmf">
+            <enumerator name="small" code="Kmf3" description="360p: 640 by 360 pixels at most.">
+                <cocoa integer-value="1"/>
+            </enumerator>
+            <enumerator name="medium" code="Kmf5" description="540p: 960 by 540 pixels at most.">
+                <cocoa integer-value="2"/>
+            </enumerator>
+            <enumerator name="large" code="Kmf7" description="720p: 1280 by 720 pixels at most.">
+                <cocoa integer-value="3"/>
+            </enumerator>
+            <enumerator name="extra large" code="Kmf8" description="1080p: 1920 by 1080 pixels at most.">
+                <cocoa integer-value="4"/>
+            </enumerator>
+            <enumerator name="native size" code="KmfN" description="The size of the slides, up to 3840 by 2160 pixels.">
+                <cocoa integer-value="-1"/>
+            </enumerator>
+        </enumeration>
+        <enumeration name="movie compression types" code="KnCT">
+            <enumerator name="H264" code="KcH2" description="H.264, for a small file.">
+                <cocoa string-value="avc1"/>
+            </enumerator>
+            <enumerator name="ProRes" code="KcPR" description="Apple ProRes 422, for editing the movie.">
+                <cocoa string-value="apcn"/>
+            </enumerator>
+        </enumeration>
+        <enumeration name="presentation type" code="KnPy">
+            <enumerator name="normal" code="KpyN" description="The slideshow goes on when the presenter clicks or presses a key.">
+                <cocoa integer-value="0"/>
+            </enumerator>
+            <enumerator name="links only" code="KpyL" description="The slideshow goes on only when a link on a slide is clicked; the slideshow can't be ended by a click.">
+                <cocoa integer-value="2"/>
+            </enumerator>
+            <enumerator name="self playing" code="KpbS" description="The slideshow goes on by itself, after the delays given by transition delay and build delay.">
+                <cocoa integer-value="1"/>
+            </enumerator>
+        </enumeration>
+
+        <enumeration name="soundtrack playback" code="KnSP">
+            <enumerator name="play once" code="KspO" description="The soundtrack plays once, from the start of the slideshow.">
+                <cocoa integer-value="0"/>
+            </enumerator>
+            <enumerator name="loop" code="mvlp" description="The soundtrack plays over and over while the slideshow plays.">
+                <cocoa integer-value="1"/>
+            </enumerator>
+            <enumerator name="off" code="KspF" description="The soundtrack doesn't play.">
+                <cocoa integer-value="2"/>
+            </enumerator>
+        </enumeration>
+
+        <enumeration name="movie playback" code="KnPB">
+            <enumerator name="self playing" code="KpbS" description="The slideshow goes on by itself, after the delays given by transition delay and build delay.">
+                <cocoa integer-value="0"/>
+            </enumerator>
+            <enumerator name="recording" code="KpbR" description="The slideshow as it was recorded (Play ▸ Record Slideshow), with its narration.">
+                <cocoa integer-value="1"/>
+            </enumerator>
+        </enumeration>
+
+        <record-type name="export options" code="Kxop" description="The options of export: those of the Export panel and, for a PDF, those of the Keynote part of the Print panel. Each option is for the formats it names; the other formats leave it aside.">
+            <property name="export style" code="Kxpw" type="print what" description="How a PDF lays out the slides, as the layouts of the Print panel do: IndividualSlides (the default), SlideWithNotes, grid, Handouts or Outline. (Outline is also the name of a text property: in a record, write it as it is, export style:Outline.)">
+                <cocoa key="KNPrintWhatTag"/>
+            </property>
+            <property name="presenter notes" code="ksnt" type="boolean" description="Do the slides of a PDF, or its handouts, show their presenter notes? With export style IndividualSlides, true is the same as SlideWithNotes.">
+                <cocoa key="IWSExportPresenterNotes"/>
+            </property>
+            <property name="slides per page" code="KxSP" type="integer" description="How many slides each page of a PDF has: 2, 4, 6, 9 or 16 in a grid (4 if not given), 1 to 4 in handouts (3 if not given).">
+                <cocoa key="IWSExportSlidesPerPage"/>
+            </property>
+            <property name="borders" code="Kxpb" type="boolean" description="Are the slides of a PDF laid out IndividualSlides or SlideWithNotes inside the margins of the page, each with a border (the Print panel's Use page margins)? Without, a slide fills the page.">
+                <cocoa key="KNPrintSlideBorders"/>
+            </property>
+            <property name="slide numbers" code="Kxpn" type="boolean" description="Is each slide of a PDF numbered beneath it?">
+                <cocoa key="KNPrintSlideNumbers"/>
+            </property>
+            <property name="date" code="Kxpd" type="boolean" description="Does each page of a PDF show the name of the document and the date?">
+                <cocoa key="KNPrintDate"/>
+            </property>
+            <property name="backgrounds" code="KxBG" type="boolean" description="Does a PDF show the backgrounds of the slides? True if not given.">
+                <cocoa key="IWSExportBackgrounds"/>
+            </property>
+            <property name="all stages" code="Kxpa" type="boolean" description="Does a PDF have a page, or slide images an image, for each stage of the builds of a slide?">
+                <cocoa key="KNPrintEachBuild"/>
+            </property>
+            <property name="skipped slides" code="Kxps" type="boolean" description="Are skipped slides in a PDF or in slide images?">
+                <cocoa key="KNPrintHiddenSlides"/>
+            </property>
+            <property name="slide range" code="KxSR" description="The first and the last slide to export, by number: {2, 5} exports slides 2 to 5. For a PDF and slide images; all the slides if not given.">
+                <type type="integer" list="yes"/>
+                <cocoa key="IWSExportSlideRange"/>
+            </property>
+            <property name="draft quality" code="KxDQ" type="boolean" description="Are the images of a PDF at draft quality, for a smaller file?">
+                <cocoa key="KNPrintDraftQuality"/>
+            </property>
+            <property name="PDF image quality" code="KxPI" type="PDF image quality" description="The quality of the images of a PDF laid out IndividualSlides or SlideWithNotes: Good (the default), Better or Best. The other layouts have the images as they are, or at draft quality.">
+                <cocoa key="TSKExportOptionsImageQuality"/>
+            </property>
+            <property name="password" code="KxPW" type="text" description="A password that a PDF, a PowerPoint file or a Keynote '09 file asks for before it opens.">
+                <cocoa key="TSKExportOptionsPassphrase"/>
+            </property>
+            <property name="password hint" code="KxPH" type="text" description="A hint to the password.">
+                <cocoa key="TSKExportOptionsPassphraseHint"/>
+            </property>
+            <property name="image format" code="Kxif" type="image export formats" description="The format of slide images: JPEG (the default), PNG or TIFF.">
+                <cocoa key="ExportImageFormat"/>
+            </property>
+            <property name="compression factor" code="Kxic" type="real" description="The quality of slide images in JPEG, from 0.0 (the smallest file) to 1.0 (the best quality, the default). The Export panel's JPEG (Smaller File Size) is 0.6.">
+                <cocoa key="ExportImageCompression"/>
+            </property>
+            <property name="movie format" code="Kxmf" type="movie export formats" description="The size of a QuickTime movie: small, medium, large, extra large or native size. If neither it nor a width or height is given, a movie of slides of 1024 by 768 points has their size and other movies are large.">
+                <cocoa key="ExportMoviePreset"/>
+            </property>
+            <property name="width" code="sitw" type="integer" description="The width of a QuickTime movie of a size of its own, in pixels, from 100 to 3840. The movie keeps the proportions of the slides, as large as fits in the width and height given; if only one of them is given, the other follows the slides.">
+                <cocoa key="IWSExportMovieWidth"/>
+            </property>
+            <property name="height" code="sith" type="integer" description="The height of a QuickTime movie of a size of its own, in pixels, from 100 to 3840; the smaller of the width and height is at most 2160. See width.">
+                <cocoa key="IWSExportMovieHeight"/>
+            </property>
+            <property name="compression type" code="KxCT" type="movie compression types" description="How a QuickTime movie of a size of its own is compressed: H264 (the default) or ProRes. Without a width or height, the movie has the size of the slides.">
+                <cocoa key="IWSExportMovieCodec"/>
+            </property>
+            <property name="playback" code="KxPB" type="movie playback" description="What a QuickTime movie shows: the slideshow playing by itself (self playing) or as it was recorded (recording). Recording if not given and the document has a recording.">
+                <cocoa key="IWSExportPlayback"/>
+            </property>
+            <property name="transition delay" code="xdly" type="real" description="How long each slide of a self-playing QuickTime movie stays before the next one, in seconds; the delay of the document (Document inspector) if not given.">
+                <cocoa key="IWSExportTransitionDelay"/>
+            </property>
+            <property name="build delay" code="bDly" type="real" description="How long a self-playing QuickTime movie waits before each build or transition that starts on a click, in seconds; the delay of the document (Document inspector) if not given.">
+                <cocoa key="IWSExportBuildDelay"/>
+            </property>
+            <property name="rawKPF" code="Kxkf" type="boolean" description="Is HTML exported in raw KPF, the format of Keynote's player?">
+                <cocoa key="KNExportKPFRaw"/>
+            </property>
+        </record-type>
+
+        <class-extension extends="application">
+            <property name="outline" code="pOtl" type="print what" access="r" hidden="yes" description="The export style Outline, which a script gets in this name.">
+                <cocoa key="scriptOutlineExportStyle"/>
+            </property>
+        </class-extension>
+
+        <class name="build" code="KnBd" description="An animation of an item of a slide. The builds of a slide are in its build order, the order in which they play; move changes it. Make one at a slide: make new build at slide 1 with properties {target:image 1 of slide 1, kind:build in, effect:&quot;Dissolve&quot;}. The options the Animate inspector shows for the effect (direction, bounce and so on) are properties of the build, missing value for an effect that hasn't them; one the inspector chooses from a menu is given by the title it has there.">
             <cocoa class="IWSBuild"/>
             <property name="target" code="bTgt" type="iWork item" access="r" description="The item that is animated. It is given when the build is made.">
                 <cocoa key="scriptTarget"/>
@@ -38,36 +206,131 @@
             <property name="trigger" code="bTrg" type="build trigger" description="What starts the build.">
                 <cocoa key="scriptTrigger"/>
             </property>
-            <property name="delivery" code="bDlv" type="text" description="How much of the item is built at a time, as the Animate inspector lists it: &quot;All at Once&quot; and, depending on the item, &quot;By Bullet&quot;, &quot;By Row&quot;, &quot;By Series&quot; and others. The steps of a build that isn't delivered all at once share its other properties.">
+            <property name="delivery" code="bDlv" type="text" description="How much of the item is built at a time, as the Animate inspector lists it: &quot;All at Once&quot; and, depending on the item, &quot;By Bullet&quot;, &quot;By Row&quot;, &quot;By Series&quot; and others. The steps of a build that isn't delivered all at once share its effect and options, and each has its own start and delay: see build step.">
                 <cocoa key="scriptDelivery"/>
             </property>
             <property name="index" code="pidx" type="integer" access="r" description="The place of the build in the build order of its slide.">
                 <cocoa key="scriptIndex"/>
             </property>
+            <property name="delivery start" code="bDSt" description="Of the steps of a build delivered in several (by bullet, by series, …), the first that is built: the Animate inspector's &quot;Build from&quot;. The steps before it are on the slide from the start. Missing value for a build delivered all at once.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDeliveryStart"/>
+            </property>
+            <property name="delivery end" code="bDEn" description="Of the steps of a build delivered in several, the last that is built (&quot;to&quot;). Missing value for a build delivered all at once.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDeliveryEnd"/>
+            </property>
+            <property name="direction" code="bDir" description="Where the effect comes from or goes to, or which way a Rotate action turns, as the Animate inspector's menu names it: &quot;Left to Right&quot;, &quot;From Top&quot;, &quot;Clockwise&quot;. Missing value for an effect without one.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDirection"/>
+            </property>
+            <property name="text delivery" code="bTxD" description="Whether the text of the item comes in as a whole, a word or a character at a time: &quot;By Object&quot;, &quot;By Word&quot; or &quot;By Character&quot;. Missing value for an effect without the choice.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTextDelivery"/>
+            </property>
+            <property name="text delivery order" code="bTxO" description="The order in which the words or characters of text delivered by word or by character come in: &quot;Forward&quot;, &quot;Backward&quot;, &quot;From Center&quot;, &quot;From Edges&quot; or &quot;Random&quot;. Missing value for an effect without the choice.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTextDeliveryOrder"/>
+            </property>
+            <property name="bounce" code="bBnc" description="Does the item bounce as it arrives or leaves? Missing value for an effect without the choice.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptBounce"/>
+            </property>
+            <property name="decay" code="bDcy" description="Do the bounces or blinks of a Bounce or Blink action die away? Missing value for other effects.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDecay"/>
+            </property>
+            <property name="repetitions" code="bRpt" description="How many times a Flip, Bounce, Blink or Pulse action flips, bounces, blinks or pulses. Missing value for other effects.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptRepetitions"/>
+            </property>
+            <property name="intensity" code="bInt" description="How much a Jiggle action jiggles: &quot;Small&quot;, &quot;Medium&quot; or &quot;Large&quot;. Missing value for other effects.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptIntensity"/>
+            </property>
+            <property name="build scale" code="bScl" description="The size a Scale action gives the item, or how much a Pop or Pulse action enlarges it, as a percentage of its size. Missing value for other effects.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptBuildScale"/>
+            </property>
+            <property name="opacity" code="pSOp" description="The opacity an Opacity action gives the item, as a percentage. Missing value for other effects.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptOpacity"/>
+            </property>
+            <property name="rotation angle" code="bRAg" description="How far a Rotate action turns the item, in degrees (more than 360 is more than one turn), or how a 3D chart turns as it builds, from -180 to 180 degrees. Missing value for other effects.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptRotationAngle"/>
+            </property>
+            <property name="end position" code="bEPs" description="Where a Move action takes the item: the top left corner of the box around the item at the end of the move, as it is then (turned or scaled by the actions before), in points, like the item's position. Missing value for other effects.">
+                <type type="point"/>
+                <type type="missing value"/>
+                <cocoa key="scriptEndPosition"/>
+            </property>
+            <property name="acceleration" code="bAcl" description="How a Move, Rotate, Scale or Opacity action speeds up and slows down: &quot;None&quot;, &quot;Ease In&quot;, &quot;Ease Out&quot; or &quot;Ease Both&quot;. Missing value for other effects.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptAcceleration"/>
+            </property>
+            <element type="build step" access="r">
+                <cocoa key="scriptBuildSteps"/>
+            </element>
             <property name="properties" code="pALL" type="record" access="r" description="All of the build's properties.">
                 <cocoa key="scriptingProperties"/>
             </property>
         </class>
 
-        <class-extension extends="comment" description="In Keynote a comment is on a slide or on some text of an item. A comment on a slide is a note stuck on it. Make one at the slide: make new comment at slide 1 with properties {text:&quot;…&quot;}. A comment on text is made at the text: make new comment at word 3 of object text of shape 1 of slide 1 with properties {text:&quot;…&quot;}. The comments of a slide are those on the slide; those on its text are the comments of the text.">
-            <property name="position" code="sipo" description="Where the top left corner of a comment on a slide is, in points; missing value for a comment on text.">
+        <class name="build step" plural="build steps" code="KnBS" description="One of the steps a build is played in: a build delivered by bullet, by series and so on has one for each bullet or series that is built, a build delivered all at once has one. Each step has its own start and delay, as the Build Order list shows; those of the first step are the build's.">
+            <cocoa class="IWSBuildStep"/>
+            <property name="index" code="pidx" type="integer" access="r" description="The place of the step among the steps of its build.">
+                <cocoa key="scriptIndex"/>
+            </property>
+            <property name="trigger" code="bTrg" type="build trigger" description="What starts the step. A step can't start with the step of the same item before it.">
+                <cocoa key="scriptTrigger"/>
+            </property>
+            <property name="build delay" code="bDly" type="real" description="How long the step waits before it starts, in seconds.">
+                <cocoa key="scriptBuildDelay"/>
+            </property>
+            <property name="order" code="bOrd" type="integer" description="The place of the step in the build order of its slide, as the Build Order list numbers it. Setting it moves the step there, if Keynote allows (an item builds in before it builds out).">
+                <cocoa key="scriptOrder"/>
+            </property>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the step's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+        </class>
+
+        <class-extension extends="comment" description="In Keynote a comment is on a slide, on an item or on some text of an item. A comment on a slide is a note stuck on it. Make one at the slide: make new comment at slide 1 with properties {text:&quot;…&quot;}. An item other than a table, a movie or an object placeholder can have one comment, made at the item: make new comment at shape 1 of slide 1 with properties {text:&quot;…&quot;}. A comment on text is made at the text: make new comment at word 3 of object text of shape 1 of slide 1 with properties {text:&quot;…&quot;}. The comments of a slide are those on the slide; the comment of an item and those on its text are the comments of the item and of the text.">
+            <property name="position" code="sipo" description="Where the top left corner of a comment on a slide is, in points; missing value for a comment on an item or on text.">
                 <type type="point"/>
                 <type type="missing value"/>
                 <cocoa key="scriptPosition"/>
             </property>
-            <property name="width" code="sitw" description="The width of a comment on a slide, in points; missing value for a comment on text.">
+            <property name="width" code="sitw" description="The width of a comment on a slide, in points; missing value for a comment on an item or on text.">
                 <type type="integer"/>
                 <type type="missing value"/>
                 <cocoa key="scriptWidth"/>
             </property>
-            <property name="height" code="sith" description="The height of a comment on a slide, in points; missing value for a comment on text.">
+            <property name="height" code="sith" description="The height of a comment on a slide, in points; missing value for a comment on an item or on text.">
                 <type type="integer"/>
                 <type type="missing value"/>
                 <cocoa key="scriptHeight"/>
             </property>
         </class-extension>
 
-        <class-extension extends="iWork item" description="What the item does when it is clicked in a slideshow.">
+        <class-extension extends="iWork item" description="What the item does when it is clicked in a slideshow, and its comment.">
+            <element type="comment">
+                <cocoa key="scriptComments"/>
+            </element>
             <property name="link" code="pLnk" description="The URL the item links to (a web page, or mailto: and an address), or missing value if it isn't a link. A link to a slide is &quot;?slide=next&quot;, &quot;?slide=previous&quot;, &quot;?slide=first&quot;, &quot;?slide=last&quot; or &quot;?slide=&quot; and the number of a slide; &quot;?action=retreat&quot; goes back to the last slide viewed, and &quot;?action=exitpresentation&quot; ends the slideshow. The link of text is written the same way.">
                 <type type="text"/>
                 <type type="missing value"/>
@@ -75,7 +338,25 @@
             </property>
         </class-extension>
 
-        <class-extension extends="slide" description="The slide's place in the outline of the navigator, its background, its builds and the comments on it.">
+        <class-extension extends="group" description="The comment of the group.">
+            <element type="comment">
+                <cocoa key="scriptComments"/>
+            </element>
+        </class-extension>
+
+        <class-extension extends="movie" description="A movie is made from a file, like an image: make new movie at slide 1 with properties {file:POSIX file &quot;…&quot;}.">
+            <property name="file" code="file" type="file" access="r" description="The movie file: a copy, in a temporary folder, of the movie inside the document.">
+                <cocoa key="sourceURL"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="audio clip" description="An audio clip is made from a file, like an image: make new audio clip at slide 1 with properties {file:POSIX file &quot;…&quot;}.">
+            <property name="file" code="file" type="file" access="r" description="The sound file: a copy, in a temporary folder, of the sound inside the document.">
+                <cocoa key="sourceURL"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="slide" description="The slide's place in the outline of the navigator, its background, the options of its transition, its builds and the comments on it.">
             <element type="build">
                 <cocoa key="scriptBuilds"/>
             </element>
@@ -93,6 +374,11 @@
             </property>
             <property name="indent level" code="pILv" type="integer" description="How far the slide is indented in the navigator, from 1. A slide can be one level deeper than the slide before it; the slides indented under a slide form a group with it, and go in or out with it.">
                 <cocoa key="scriptIndentLevel"/>
+            </property>
+            <property name="collapsed" code="pClp" description="Are the slides indented under the slide hidden in the navigator (its disclosure triangle)? A collapsed slide takes them with it when it is moved, as dragging it in the navigator does; the slides under a slide that isn't collapsed stay where they are. Only a slide with slides indented under it can be collapsed. Missing value for a master slide.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCollapsed"/>
             </property>
             <property name="slide number showing" code="KSnS" type="boolean" description="Does the slide show its number?">
                 <cocoa key="scriptSlideNumberShowing"/>
@@ -125,6 +411,41 @@
                 <type type="missing value"/>
                 <cocoa key="scriptFillImage"/>
             </property>
+            <property name="transition direction" code="tTDr" description="Where the slide's transition comes from or goes to, as the Animate inspector's menu names it: &quot;Left to Right&quot;, &quot;From Top&quot;, … Missing value for a transition without one.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTransitionDirection"/>
+            </property>
+            <property name="transition color" code="tClr" description="The color that the Fade Through Color transition fades through. Missing value for other transitions.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTransitionColor"/>
+            </property>
+            <property name="transition bounce" code="tBnc" description="Does the slide bounce in the transition? Missing value for a transition without the choice.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTransitionBounce"/>
+            </property>
+            <property name="twistiness" code="tTws" description="How much the Twist transition twists the slide, from 1 to 10. Missing value for other transitions.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTwistiness"/>
+            </property>
+            <property name="fade unmatched objects" code="tFUO" description="Do the items that only one of the two slides has fade during a Magic Move transition? Missing value for other transitions.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFadeUnmatchedObjects"/>
+            </property>
+            <property name="text matching" code="tTxM" description="How a Magic Move transition matches the text of the two slides: &quot;By Object&quot;, &quot;By Word&quot; or &quot;By Character&quot;. Missing value for other transitions.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTextMatching"/>
+            </property>
+            <property name="transition acceleration" code="tAcl" description="How the items of a Magic Move transition speed up and slow down: &quot;None&quot;, &quot;Ease In&quot;, &quot;Ease Out&quot; or &quot;Ease In &amp; Ease Out&quot;. Missing value for other transitions.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTransitionAcceleration"/>
+            </property>
             <property name="properties" code="pALL" type="record" access="r" description="All of the slide's properties.">
                 <cocoa key="scriptingProperties"/>
             </property>
@@ -136,7 +457,26 @@
             </property>
         </class-extension>
 
-        <class-extension extends="document" description="The size of the slides and the theme; the slide that the window shows, and what is selected in it.">
+        <class-extension extends="document" description="The size of the slides and the theme, how the slideshow plays and its soundtrack; the slide that the window shows, and what is selected in it.">
+            <property name="presentation type" code="Kpty" type="presentation type" description="How the slideshow goes from one slide or build to the next (Document inspector, Presentation Type).">
+                <cocoa key="scriptPresentationType"/>
+            </property>
+            <property name="transition delay" code="xdly" type="real" description="How long each slide of a self-playing slideshow stays before the next one, in seconds; also the delay of a self-playing QuickTime movie made without one of its own.">
+                <cocoa key="scriptTransitionDelay"/>
+            </property>
+            <property name="build delay" code="bDly" type="real" description="How long a self-playing slideshow waits before each build or transition that would start on a click, in seconds.">
+                <cocoa key="scriptBuildDelay"/>
+            </property>
+            <property name="soundtrack files" code="KnSf" description="The sound files of the soundtrack, played one after the other through the slideshow (Document inspector, Audio): copies, in a temporary folder, of the sound inside the document. Set it to a list of sound files to replace them, or to {} to have none.">
+                <type type="file" list="yes"/>
+                <cocoa key="scriptSoundtrackFiles"/>
+            </property>
+            <property name="soundtrack playback" code="KnSp" type="soundtrack playback" description="Whether the soundtrack plays once, loops or is off.">
+                <cocoa key="scriptSoundtrackPlayback"/>
+            </property>
+            <property name="soundtrack volume" code="KnSv" type="integer" description="The volume of the soundtrack, from 0 to 100 percent.">
+                <cocoa key="scriptSoundtrackVolume"/>
+            </property>
             <property name="document theme" code="Kndt" type="theme" description="The theme of the document. Each theme comes in two variants, Standard (slides of 1024 by 768 points) and Wide (1920 by 1080); the document has the one nearer to the proportions of its slides, and keeps the size of its slides when it is given another theme. To make a wide presentation: make new document with properties {document theme:theme &quot;White&quot;, width:1920, height:1080}.">
                 <cocoa key="themeDescription"/>
             </property>

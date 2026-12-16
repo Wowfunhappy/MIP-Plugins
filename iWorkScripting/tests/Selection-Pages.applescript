@@ -119,6 +119,27 @@ tell application "Pages"
 			my check("still nothing", selection of D, {})
 			my check("selection in the properties of the document", selection of (get properties of D), {})
 
+			-- What the plugin makes and changes leaves the selection as it was. (iWork's own make
+			-- selects what it makes, and its own setters of width and height select the item.)
+			tell page 1 of D
+				set A to make new shape with properties {position:{100, 500}, width:60, height:60}
+				set B to make new shape with properties {position:{250, 500}, width:60, height:60}
+			end tell
+			set selection of D to word 1 of paragraph 2 of body text of D
+			set theSelection to {my joined(selection of D), character offset of (get selection of D)}
+			tell page 1 of D
+				make new line with properties {connected from:A, connected to:B, connection kind:curved connection}
+				make new movie with properties {file name:POSIX file "/System/Library/Compositions/Fish.mov", position:{350, 500}}
+			end tell
+			duplicate A
+			set item style of A to 3
+			create item style A
+			set shadow kind of B to contact shadow
+			set placeholder of word 1 of paragraph 1 of body text of D to true
+			set shadow of word 2 of paragraph 1 of body text of D to true
+			unite shapes {A, B}
+			my check("the selection after the plugin's commands", {my joined(selection of D), character offset of (get selection of D)}, theSelection)
+
 			-- None of this has brought Pages forward.
 			my check("Pages in the background", frontmost, false)
 		on error message number n

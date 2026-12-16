@@ -48,11 +48,148 @@
             <enumerator name="cross symbol" code="ICs6" description="Diagonal crosses."/>
             <enumerator name="plus symbol" code="ICs7" description="Upright crosses."/>
         </enumeration>
+        <enumeration name="symbol fill source" code="IWSf" description="Where the fill of the data symbols of a series comes from, as the Fill menu of the Data Symbols pane has it.">
+            <enumerator name="own fill" code="ISf0" description="The symbols' own fill: the symbol fill of the series."/>
+            <enumerator name="series fill color" code="ISf1" description="The fill color of the series (Use Series Fill Color), for a series with a fill, such as an area series."/>
+            <enumerator name="series stroke color" code="ISf2" description="The stroke color of the series (Use Series Stroke Color)."/>
+        </enumeration>
         <enumeration name="series connection" code="IWLt" description="The lines that connect the points of a line or scatter series.">
             <enumerator name="no connection" code="ICl0" description="The points are not connected."/>
             <enumerator name="straight connection" code="ICl1" description="Straight lines."/>
             <enumerator name="curved connection" code="ICl2" description="A smooth curve."/>
         </enumeration>
+        <enumeration name="trendline kind" code="IWTk" description="The trendlines of a series, as the Series inspector has them.">
+            <enumerator name="no trendline" code="ITno" description="No trendline."/>
+            <enumerator name="linear trendline" code="ITli" description="A straight line."/>
+            <enumerator name="logarithmic trendline" code="ITlg" description="A logarithmic curve."/>
+            <enumerator name="polynomial trendline" code="ITpo" description="A polynomial curve, of the series' trendline order."/>
+            <enumerator name="power trendline" code="ITpw" description="A power curve."/>
+            <enumerator name="exponential trendline" code="ITex" description="An exponential curve."/>
+            <enumerator name="moving average" code="ITma" description="The average of each value and the ones before it, as many as the series' trendline period."/>
+        </enumeration>
+        <enumeration name="error bar setting" code="IWEs" description="Which error bars a series shows.">
+            <enumerator name="no error bars" code="IEno" description="No error bars."/>
+            <enumerator name="positive and negative" code="IEpn" description="Bars on both sides of each value."/>
+            <enumerator name="positive only" code="IEpo" description="Bars above (or to the right of) each value."/>
+            <enumerator name="negative only" code="IEng" description="Bars below (or to the left of) each value."/>
+        </enumeration>
+        <enumeration name="error bar kind" code="IWEk" description="What the length of error bars is.">
+            <enumerator name="fixed value" code="IEfx" description="The error bar fixed value."/>
+            <enumerator name="percentage" code="IEpc" description="The error bar percentage of each value."/>
+            <enumerator name="standard deviation" code="IEsd" description="The error bar deviations: a number of standard deviations of the values."/>
+            <enumerator name="standard error" code="IEse" description="The standard error of the values."/>
+            <enumerator name="custom values" code="IEcv" description="In Numbers, the values of the cells of the positive and negative errors references."/>
+        </enumeration>
+        <enumeration name="lighting style" code="IWLs" description="The lighting of a 3D chart.">
+            <enumerator name="default lighting" code="ILdf" description="Default."/>
+            <enumerator name="glossy" code="ILgl" description="Glossy."/>
+            <enumerator name="medium center" code="ILmc" description="Medium Center."/>
+            <enumerator name="medium left" code="ILml" description="Medium Left."/>
+            <enumerator name="medium right" code="ILmr" description="Medium Right."/>
+            <enumerator name="soft fill" code="ILsf" description="Soft Fill."/>
+            <enumerator name="soft light" code="ILsl" description="Soft Light."/>
+        </enumeration>
+        <enumeration name="bar shape" code="IWBs" description="The shapes of the bars of a 3D bar or column chart.">
+            <enumerator name="rectangle shape" code="IBrc" description="Boxes."/>
+            <enumerator name="cylinder shape" code="IBcy" description="Cylinders."/>
+        </enumeration>
+        <enumeration name="tick mark placement" code="IWTm" description="The tick marks of an axis, as the Tick Marks menu has them.">
+            <enumerator name="no tick marks" code="ITkn" description="No tick marks."/>
+            <enumerator name="inside" code="IVin" description="Inside the plot area."/>
+            <enumerator name="centered" code="ITkc" description="Across the axis line."/>
+            <enumerator name="outside" code="IVou" description="Outside the plot area."/>
+        </enumeration>
+        <enumeration name="axis label location" code="IWAl" description="Where a 3D chart puts the labels of its value axis.">
+            <enumerator name="automatic" code="faut" description="Where the chart's rotation shows them best."/>
+            <enumerator name="left" code="alft" description="At the left (of a vertical axis)."/>
+            <enumerator name="right" code="arit" description="At the right (of a vertical axis)."/>
+            <enumerator name="top" code="avtp" description="At the top (of the horizontal axis of a 3D bar chart)."/>
+            <enumerator name="bottom" code="avbt" description="At the bottom (of the horizontal axis of a 3D bar chart)."/>
+        </enumeration>
+        <enumeration name="label position kind" code="IWVp" description="Where the value labels of a series are, as the Location menu has them. A column has top, center, bottom and outside; a bar left, center, right and outside; a pie wedge inside and outside; a point of a line, area, scatter or bubble chart center and the eight places around it.">
+            <enumerator name="center" code="actr" description="In the middle of the column, bar or point."/>
+            <enumerator name="inside" code="IVin" description="Inside the wedge."/>
+            <enumerator name="outside" code="IVou" description="Beyond the end of the column or bar, or outside the wedge."/>
+            <enumerator name="top" code="avtp" description="At the top of the column, or above the point."/>
+            <enumerator name="bottom" code="avbt" description="At the bottom of the column, or below the point."/>
+            <enumerator name="left" code="alft" description="At the start of the bar, or left of the point."/>
+            <enumerator name="right" code="arit" description="At the end of the bar, or right of the point."/>
+            <enumerator name="top left" code="IVtl" description="Above and left of the point."/>
+            <enumerator name="top right" code="IVtr" description="Above and right of the point."/>
+            <enumerator name="bottom left" code="IVbl" description="Below and left of the point."/>
+            <enumerator name="bottom right" code="IVbr" description="Below and right of the point."/>
+        </enumeration>
+        <enumeration name="label axis kind" code="IWVa" description="Which values the value labels of a scatter or bubble series show.">
+            <enumerator name="x axis" code="IVax" description="The x values."/>
+            <enumerator name="y axis" code="IVay" description="The y values."/>
+            <enumerator name="x and y axes" code="IVxy" description="The x and the y values (scatter charts)."/>
+            <enumerator name="size axis" code="IVsz" description="The sizes of the bubbles (bubble charts)."/>
+        </enumeration>
+        <enumeration name="bubble size kind" code="IWBz" description="What the size values of a bubble series give.">
+            <enumerator name="bubble area" code="IBza" description="The area of each bubble."/>
+            <enumerator name="bubble diameter" code="IBzd" description="The diameter of each bubble."/>
+        </enumeration>
+        <enumeration name="name location kind" code="IWDn" description="Where an interactive chart shows the name of its data set.">
+            <enumerator name="top" code="avtp" description="Above the chart."/>
+            <enumerator name="bottom" code="avbt" description="Below the chart."/>
+        </enumeration>
+        <enumeration name="chart control kind" code="IWCc" description="The control with which a reader of an interactive chart changes the data set it shows.">
+            <enumerator name="slider and buttons" code="IIsb" description="A slider and buttons."/>
+            <enumerator name="buttons only" code="IIbo" description="Buttons only."/>
+        </enumeration>
+        <record-type name="chart shadow" code="IWSh" description="A shadow of some part of a chart: its legend, the trendline or error bars of a series, or some text. To change it, set it to a record of the properties to change (the others stay as they are, or are those of the inspector's shadow if there was none), or to missing value for no shadow.">
+            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360.">
+                <cocoa key="shadowAngle"/>
+            </property>
+            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points.">
+                <cocoa key="shadowBlur"/>
+            </property>
+            <property name="shadow color" code="pSwc" type="color" description="The color of the shadow.">
+                <cocoa key="shadowColor"/>
+            </property>
+            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from what casts it, in points.">
+                <cocoa key="shadowOffset"/>
+            </property>
+            <property name="shadow opacity" code="pSwp" type="real" description="The opacity of the shadow, from 0 (transparent) to 100 (opaque).">
+                <cocoa key="shadowOpacity"/>
+            </property>
+        </record-type>
+        <record-type name="chart font" code="IWCf" description="The look of some text of a chart: its title, its legend, the labels or title of an axis, the value labels of a series. To change it, set it to a record of the properties to change; the others stay as they are.">
+            <property name="font name" code="NMfn" type="text" description="The PostScript name of the font, like “Helvetica-Bold”.">
+                <cocoa key="fontName"/>
+            </property>
+            <property name="font size" code="NMfs" type="real" description="The size of the text, in points.">
+                <cocoa key="fontSize"/>
+            </property>
+            <property name="text color" code="texC" type="color" description="The color of the text.">
+                <cocoa key="textColor"/>
+            </property>
+            <property name="bold" code="pBld" type="boolean" description="Is the text bold?">
+                <cocoa key="bold"/>
+            </property>
+            <property name="italic" code="pItl" type="boolean" description="Is the text italic?">
+                <cocoa key="italic"/>
+            </property>
+            <property name="underline type" code="pUnd" type="underline kind" description="How the text is underlined.">
+                <cocoa key="underlineType"/>
+            </property>
+            <property name="strikethrough type" code="pStk" type="strikethrough kind" description="How the text is struck through.">
+                <cocoa key="strikethroughType"/>
+            </property>
+            <property name="character background color" code="pCBC" description="The color behind the characters, or missing value for none.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="characterBackgroundColor"/>
+            </property>
+            <property name="alignment" code="texA" type="tAHT" description="How the text is aligned (the Text inspector has it for the title of a chart).">
+                <cocoa key="alignment"/>
+            </property>
+            <property name="text shadow" code="IWts" description="The shadow of the text: a chart shadow record, or missing value for none.">
+                <type type="chart shadow"/>
+                <type type="missing value"/>
+                <cocoa key="textShadow"/>
+            </property>
+        </record-type>
 
         <class name="chart axis" code="ICax" plural="chart axes" description="An axis of a chart. A chart's axes are its value axis, category axis and second value axis properties.">
             <cocoa class="IWSChartAxis"/>
@@ -73,6 +210,9 @@
             </property>
             <property name="minor gridlines showing" code="IAMs" type="boolean" description="Are the minor gridlines of the axis shown?">
                 <cocoa key="scriptMinorGridlinesShowing"/>
+            </property>
+            <property name="axis line showing" code="IAal" type="boolean" description="Is the line of the axis shown?">
+                <cocoa key="scriptAxisLineShowing"/>
             </property>
             <property name="minimum value" code="TbMn" description="The value at which the axis begins, or missing value if the chart chooses it. Missing value for a category axis.">
                 <type type="real"/>
@@ -113,9 +253,142 @@
             <property name="thousands separator" code="TbTS" type="boolean" description="Do the labels of the axis have a thousands separator?">
                 <cocoa key="scriptThousandsSeparator"/>
             </property>
+            <property name="format" code="NMCT" description="The format of the labels of the axis (the Data Format menu): automatic for the format of the chart's data, number, currency, percent, scientific, fraction, date and time, or duration; missing value for a custom format (see custom format name). Setting one of the properties below that belong to a format gives the labels that format.">
+                <type type="NMCT"/>
+                <type type="any" hidden="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFormat"/>
+            </property>
+            <property name="negative style" code="TbNS" description="How negative numbers are shown, with a minus sign or in parentheses; missing value if the labels aren't numbers, currencies or percentages.">
+                <type type="negative number style"/>
+                <type type="missing value"/>
+                <cocoa key="scriptNegativeStyle"/>
+            </property>
+            <property name="currency code" code="TbCC" description="The three-letter code of the currency of labels with the currency format, like “USD”, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCurrencyCode"/>
+            </property>
+            <property name="accounting style" code="TbAS" type="boolean" description="Do labels with the currency format have the accounting style?">
+                <cocoa key="scriptAccountingStyle"/>
+            </property>
+            <property name="fraction accuracy" code="TbFA" description="How exact the fractions of labels with the fraction format are, or missing value for other labels.">
+                <type type="fraction kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFractionAccuracy"/>
+            </property>
+            <property name="date format" code="TbDF" description="The pattern that the dates of labels with the date and time format are shown with, like “M/d/yy”, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDateFormat"/>
+            </property>
+            <property name="time format" code="TbTF" description="The pattern that the times of labels with the date and time format are shown with, like “h:mm a”, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTimeFormat"/>
+            </property>
+            <property name="automatic duration units" code="TbDA" type="boolean" description="Do labels with the duration format choose their units by their values?">
+                <cocoa key="scriptAutomaticDurationUnits"/>
+            </property>
+            <property name="largest duration unit" code="TbDL" description="The largest unit that the durations of labels are shown in, or missing value if they don't have the duration format.">
+                <type type="duration unit"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLargestDurationUnit"/>
+            </property>
+            <property name="smallest duration unit" code="TbDS" description="The smallest unit that the durations of labels are shown in, or missing value if they don't have the duration format.">
+                <type type="duration unit"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSmallestDurationUnit"/>
+            </property>
+            <property name="duration style" code="TbDY" description="How the units of durations are labeled, or missing value if the labels don't have the duration format.">
+                <type type="duration unit style"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDurationStyle"/>
+            </property>
+            <property name="labels font" code="IAlf" description="The look of the labels along the axis: a chart font record.">
+                <type type="chart font"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelsFont"/>
+            </property>
+            <property name="title font" code="ICtf" description="The look of the title of the axis: a chart font record.">
+                <type type="chart font"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTitleFont"/>
+            </property>
+            <property name="custom format name" code="TbCF" description="The name of the custom format of the labels, one of the document's custom formats (made with the Custom Format sheet); missing value if they don't have a custom format. Set it to the name of a custom format for numbers or for dates and times to give the labels that format; the prefix and suffix stay.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCustomFormatName"/>
+            </property>
+            <property name="tick marks" code="IAtm" type="tick mark placement" description="The tick marks of the axis: no tick marks, inside, centered or outside.">
+                <cocoa key="scriptTickMarks"/>
+            </property>
+            <property name="minor tick marks showing" code="IAmt" type="boolean" description="Are there tick marks at the minor steps too (when the axis has tick marks)?">
+                <cocoa key="scriptMinorTickMarksShowing"/>
+            </property>
+            <property name="label angle" code="IAla" type="real" description="The angle of the labels, in degrees from 0 to 360: 0 is horizontal, 45 left diagonal, 90 left vertical, 270 right vertical, 315 right diagonal.">
+                <cocoa key="scriptLabelAngle"/>
+            </property>
+            <property name="label interval" code="IAli" description="Which labels a category axis shows: 1 for all of them, n for every nth one (from 2 to 50), missing value for as many as fit. Missing value for a value axis.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelInterval"/>
+            </property>
+            <property name="last label showing" code="IAll" description="Does a category axis show the label of the last category, whatever the label interval? Missing value for a value axis.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLastLabelShowing"/>
+            </property>
+            <property name="plotted to edges" code="IApe" description="Are the series of a line or area chart drawn out to the edges of the category axis? Missing value for a value axis.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPlottedToEdges"/>
+            </property>
+            <property name="series names showing" code="IAsn" description="Does the category axis of a column or bar chart show the names of the series beside their bars? Missing value for a value axis.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSeriesNamesShowing"/>
+            </property>
+            <property name="minimum label showing" code="IAmn" description="Does a value axis label its minimum value? Missing value for a category axis.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMinimumLabelShowing"/>
+            </property>
+            <property name="decades" code="IAdc" description="How many decades a value axis with a logarithmic scale shows, from 1 to 10; missing value for a category axis.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDecades"/>
+            </property>
+            <property name="label location" code="IAlo" description="Where a 3D chart puts the labels of its value axis: automatic, left or right (top or bottom in a 3D bar chart); missing value for other axes.">
+                <type type="axis label location"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelLocation"/>
+            </property>
+            <property name="gridline color" code="IAgc" description="The color of the major gridlines, or missing value if they have no stroke.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGridlineColor"/>
+            </property>
+            <property name="gridline width" code="IAgw" type="real" description="The width of the major gridlines, in points.">
+                <cocoa key="scriptGridlineWidth"/>
+            </property>
+            <property name="gridline stroke type" code="IAgt" type="stroke kind" description="The kind of line of the major gridlines.">
+                <cocoa key="scriptGridlineStrokeType"/>
+            </property>
+            <property name="minor gridline color" code="IAoc" description="The color of the minor gridlines, or missing value if they have no stroke.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMinorGridlineColor"/>
+            </property>
+            <property name="minor gridline width" code="IAow" type="real" description="The width of the minor gridlines, in points.">
+                <cocoa key="scriptMinorGridlineWidth"/>
+            </property>
+            <property name="minor gridline stroke type" code="IAot" type="stroke kind" description="The kind of line of the minor gridlines.">
+                <cocoa key="scriptMinorGridlineStrokeType"/>
+            </property>
         </class>
 
-        <class name="series" code="ICsr" plural="series" description="A series of a chart: a row or a column of its data, as the chart's group by says. In a pie chart each series is a wedge.">
+        <class name="series" code="ICsr" plural="series" description="A series of a chart: a row or a column of its data, as the chart's group by says. In a pie chart each series is a wedge. To add one: make new series at end of series of a chart with properties {…}; in Numbers give the cells it is to show (values reference, and for a scatter or bubble chart x values reference and size values reference, unless the x values are shared); a chart with data of its own gets a row or column for it, with its name and values if given. Delete a series to take it out of its chart (its row or column of data, or in Numbers its cells); a chart keeps one at least.">
             <cocoa class="IWSChartSeries"/>
             <property name="properties" code="pALL" type="record" access="r" description="All of the series's properties.">
                 <cocoa key="scriptingProperties"/>
@@ -126,15 +399,15 @@
             <property name="index" code="pidx" type="integer" access="r" description="The index of the series in its chart.">
                 <cocoa key="scriptIndex"/>
             </property>
-            <property name="values" code="ISvl" access="r" description="The values of the series: a list of numbers, dates or missing value. (The y values of a scatter or bubble series. A pie chart shows the first value of each series; an interactive chart has one value for the set of data it is showing.)">
+            <property name="values" code="ISvl" description="The values of the series: a list of numbers, dates or missing value. (The y values of a scatter or bubble series. A pie chart shows the first value of each series; an interactive chart has one value for the set of data it is showing.) A chart with data of its own takes new values for the series, as many as it has categories at most; in Numbers set the values reference instead.">
                 <type type="any"/>
                 <cocoa key="scriptValues"/>
             </property>
-            <property name="x values" code="ISxv" access="r" description="The x values of a scatter or bubble series; missing value for other series.">
+            <property name="x values" code="ISxv" description="The x values of a scatter or bubble series; missing value for other series. Settable as values is.">
                 <type type="any"/>
                 <cocoa key="scriptXValues"/>
             </property>
-            <property name="size values" code="ISsv" access="r" description="The sizes of the bubbles of a bubble series; missing value for other series.">
+            <property name="size values" code="ISsv" description="The sizes of the bubbles of a bubble series; missing value for other series. Settable as values is.">
                 <type type="any"/>
                 <cocoa key="scriptSizeValues"/>
             </property>
@@ -167,10 +440,79 @@
             <property name="on second value axis" code="IS2a" type="boolean" description="Is the series plotted against the second value axis of a two axis chart?">
                 <cocoa key="scriptOnSecondAxis"/>
             </property>
-            <property name="fill color" code="pFlC" description="The color the series (its bars, area, wedge or symbols) is filled with, or missing value if it has no fill or is filled with a gradient or an image.">
+            <property name="fill color" code="pFlC" description="The color the series (its bars, area, wedge or bubbles) is filled with, or missing value if it has no fill or is filled with a gradient, an image or a texture. (The data symbols of a series have a symbol fill.)">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptFillColor"/>
+            </property>
+            <property name="background fill type" code="bkft" description="The kind of fill the series has; missing value for a texture (see texture). Setting it gives the series the fill of that kind that the Fill menu of the Series pane gives, from the theme. Only a 2D column, bar, area, pie or bubble series can have a gradient.">
+                <type type="item fill options"/>
+                <type type="missing value"/>
+                <cocoa key="scriptBackgroundFillType"/>
+            </property>
+            <property name="texture" code="ICtx" description="The set of textures of Chart Colors that the series’ texture is from, by name, or missing value if the series isn’t filled with a texture. Setting it fills the series with a texture of that set, as the Textures tab of the popover of the Fill pane does, for a 2D series as well as a 3D one: the one at the index of its texture, or for a series without one at its own index, as the Texture Fill menu item does. A set can also be given by its index among the textures, from 1.">
+                <type type="text"/>
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTexture"/>
+            </property>
+            <property name="texture index" code="ICtI" description="The index of the series' texture in its set, from 1, or missing value if the series isn't filled with a texture. Setting it fills the series with that texture of its set, or for a series without a texture of the set the chart's style offers.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTextureIndex"/>
+            </property>
+            <property name="opacity" code="pSOp" type="integer" description="The opacity of the series, in percent. (The Format inspector has no control for it; Format &gt; Paste Style gives a series the opacity of a shape.)">
+                <cocoa key="scriptOpacity"/>
+            </property>
+            <property name="start color" code="pSSC" description="The first color of the gradient the series is filled with, or missing value if it has none. Setting it fills the series with a gradient.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStartColor"/>
+            </property>
+            <property name="end color" code="pSEC" description="The last color of the gradient the series is filled with, or missing value if it has none. Setting it fills the series with a gradient.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientEndColor"/>
+            </property>
+            <property name="color angle" code="pSCA" description="The angle of the gradient the series is filled with, in degrees from 0 to 360, or missing value if it has none. Setting it fills the series with a gradient.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientAngle"/>
+            </property>
+            <property name="gradient stops" code="IWgS" description="The colors of the gradient the series is filled with, from the start, or missing value if it has none. Setting it to two or more color stops fills the series with an advanced gradient.">
+                <type type="color stop" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStops"/>
+            </property>
+            <property name="gradient type" code="IWgT" description="Whether the gradient the series is filled with is linear or radial, or missing value if it has none. Setting it fills the series with an advanced gradient.">
+                <type type="gradient kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientType"/>
+            </property>
+            <property name="fill image" code="pFlI" description="The image the series is filled with, as a file, or missing value if it has none. Set it to an image file, which is scaled to fill (or, in place of an image, is shown as that one was), or to missing value to take the image away.">
+                <type type="file"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillImage"/>
+            </property>
+            <property name="image fill type" code="pSIT" description="How the image the series is filled with fills it, or missing value if it has none.">
+                <type type="image fill type"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageFillType"/>
+            </property>
+            <property name="image scale" code="IWiS" description="The size the image the series is filled with is shown at, in percent of its own, from 10 to 200; missing value unless its image fill type is original or tile, the two that have one.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageScale"/>
+            </property>
+            <property name="image tint color" code="pITC" description="The color the image the series is filled with is tinted with (an advanced image fill), or missing value if it has no tint. Set it to missing value to take the tint away.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintColor"/>
+            </property>
+            <property name="image tint opacity" code="IWiO" description="The opacity of the tint of the image the series is filled with, in percent, or missing value if it has no tint.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintOpacity"/>
             </property>
             <property name="stroke color" code="pSKC" description="The color of the stroke of the series (the outline of its bars, area, wedge or symbols; the line of a line series), or missing value if it has no stroke.">
                 <type type="color"/>
@@ -180,8 +522,93 @@
             <property name="stroke width" code="pSKW" type="real" description="The width of the stroke of the series, in points; 0 if it has no stroke.">
                 <cocoa key="scriptStrokeWidth"/>
             </property>
+            <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line of the stroke of the series: solid, short dash, medium dash, long dash, round dash, or no stroke.">
+                <cocoa key="scriptStrokeType"/>
+            </property>
             <property name="value labels showing" code="ISvs" type="boolean" description="Are the values of the series shown as labels in the chart?">
                 <cocoa key="scriptValueLabelsShowing"/>
+            </property>
+            <property name="value labels font" code="ISvf" description="The look of the value labels: a chart font record.">
+                <type type="chart font"/>
+                <type type="missing value"/>
+                <cocoa key="scriptValueLabelsFont"/>
+            </property>
+            <property name="value label position" code="ISvp" description="Where the value labels are (the Location menu); missing value for a series whose labels can't be placed. Each kind of series has some of the positions only.">
+                <type type="label position kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptValueLabelPosition"/>
+            </property>
+            <property name="value labels axis" code="ISva" description="Which values the value labels of a scatter or bubble series show: x axis, y axis, x and y axes (scatter) or size axis (bubble); missing value for other series.">
+                <type type="label axis kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptValueLabelsAxis"/>
+            </property>
+            <property name="value labels in front" code="ISvi" description="Are the value labels of a bubble chart drawn in front of all the bubbles? Missing value for other charts.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptValueLabelsInFront"/>
+            </property>
+            <property name="name showing" code="ISns" description="Is the name of the series shown beside its wedge, points or bubbles (Format &gt; Chart &gt; Show Series Names)? Missing value for a series of a chart other than a pie, scatter or bubble chart; the names of other series are shown by their category axis (series names showing).">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptNameShowing"/>
+            </property>
+            <property name="custom format name" code="TbCF" description="The name of the custom format of the value labels, one of the document's custom formats (made with the Custom Format sheet); missing value if they don't have a custom format. Set it to the name of a custom format for numbers or for dates and times to give the labels that format; the prefix and suffix stay.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCustomFormatName"/>
+            </property>
+            <property name="format" code="NMCT" description="The format of the value labels (the Data Format menu): automatic for the format of the chart's data, number, currency, percent, scientific, fraction, date and time, or duration; missing value for a custom format (see custom format name). Setting one of the properties below that belong to a format gives the labels that format.">
+                <type type="NMCT"/>
+                <type type="any" hidden="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFormat"/>
+            </property>
+            <property name="negative style" code="TbNS" description="How negative numbers are shown, with a minus sign or in parentheses; missing value if the labels aren't numbers, currencies or percentages.">
+                <type type="negative number style"/>
+                <type type="missing value"/>
+                <cocoa key="scriptNegativeStyle"/>
+            </property>
+            <property name="currency code" code="TbCC" description="The three-letter code of the currency of value labels with the currency format, like “USD”, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCurrencyCode"/>
+            </property>
+            <property name="accounting style" code="TbAS" type="boolean" description="Do value labels with the currency format have the accounting style?">
+                <cocoa key="scriptAccountingStyle"/>
+            </property>
+            <property name="fraction accuracy" code="TbFA" description="How exact the fractions of value labels with the fraction format are, or missing value for other labels.">
+                <type type="fraction kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFractionAccuracy"/>
+            </property>
+            <property name="date format" code="TbDF" description="The pattern that the dates of value labels with the date and time format are shown with, like “M/d/yy”, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDateFormat"/>
+            </property>
+            <property name="time format" code="TbTF" description="The pattern that the times of value labels with the date and time format are shown with, like “h:mm a”, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTimeFormat"/>
+            </property>
+            <property name="automatic duration units" code="TbDA" type="boolean" description="Do value labels with the duration format choose their units by their values?">
+                <cocoa key="scriptAutomaticDurationUnits"/>
+            </property>
+            <property name="largest duration unit" code="TbDL" description="The largest unit that the durations of value labels are shown in, or missing value if they don't have the duration format.">
+                <type type="duration unit"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLargestDurationUnit"/>
+            </property>
+            <property name="smallest duration unit" code="TbDS" description="The smallest unit that the durations of value labels are shown in, or missing value if they don't have the duration format.">
+                <type type="duration unit"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSmallestDurationUnit"/>
+            </property>
+            <property name="duration style" code="TbDY" description="How the units of durations are labeled, or missing value if the value labels don't have the duration format.">
+                <type type="duration unit style"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDurationStyle"/>
             </property>
             <property name="decimal places" code="TbDP" description="The number of decimal places of the value labels, or missing value for as many as the values need.">
                 <type type="integer"/>
@@ -207,6 +634,39 @@
                 <type type="missing value"/>
                 <cocoa key="scriptSymbolSize"/>
             </property>
+            <property name="symbol fill" code="ISyF" access="r" description="The fill of the data symbols of the series, whose properties can be set, or missing value for a series without data symbols. Setting one of its properties makes the symbols use it (their symbol fill source becomes own fill), as choosing a kind in the Fill menu does.">
+                <type type="chart fill"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSymbolFill"/>
+            </property>
+            <property name="symbol fill source" code="ISyS" description="Where the fill of the data symbols comes from: their own symbol fill, or the fill color or the stroke color of the series; missing value for a series without data symbols.">
+                <type type="symbol fill source"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSymbolFillSource"/>
+            </property>
+            <property name="symbol stroke color" code="ISyc" description="The color of the line around the data symbols, or missing value if they have none.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSymbolStrokeColor"/>
+            </property>
+            <property name="symbol stroke width" code="ISyw" type="real" description="The width of the line around the data symbols, in points; 0 if they have none.">
+                <cocoa key="scriptSymbolStrokeWidth"/>
+            </property>
+            <property name="symbol stroke type" code="ISyt" description="The kind of line around the data symbols; missing value for a series without data symbols.">
+                <type type="stroke kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptSymbolStrokeType"/>
+            </property>
+            <property name="bubble sizing" code="ISbz" description="Whether the size values of a bubble series give the bubble area or the bubble diameter; missing value for other series.">
+                <type type="bubble size kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptBubbleSize"/>
+            </property>
+            <property name="negative bubbles showing" code="ISnb" description="Are the bubbles of negative size values shown? Missing value for other series than those of bubble charts.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptNegativeBubblesShowing"/>
+            </property>
             <property name="connection" code="ISlt" description="The line that connects the points of a line or scatter series; missing value for other series.">
                 <type type="series connection"/>
                 <type type="missing value"/>
@@ -216,6 +676,234 @@
                 <type type="real"/>
                 <type type="missing value"/>
                 <cocoa key="scriptWedgeExplosion"/>
+            </property>
+            <property name="label distance" code="ISld" description="How far from the center of a pie the value labels of the wedge are, as a percentage of the radius from 30 to 200 (Distance from Center); missing value for the series of other charts.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLabelDistance"/>
+            </property>
+            <property name="shadow" code="pSdw" type="boolean" description="Does the series cast a shadow? (3D and interactive charts have none.)">
+                <cocoa key="scriptShadow"/>
+            </property>
+            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360.">
+                <cocoa key="scriptShadowAngle"/>
+            </property>
+            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points.">
+                <cocoa key="scriptShadowBlur"/>
+            </property>
+            <property name="shadow color" code="pSwc" type="color" description="The color of the shadow.">
+                <cocoa key="scriptShadowColor"/>
+            </property>
+            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the series, in points.">
+                <cocoa key="scriptShadowOffset"/>
+            </property>
+            <property name="shadow opacity" code="pSwp" type="real" description="The opacity of the shadow, from 0 (transparent) to 100 (opaque).">
+                <cocoa key="scriptShadowOpacity"/>
+            </property>
+            <property name="trendline" code="ISTl" description="The trendline of the series; missing value for a series of a chart that can't have one (pie, 3D and interactive charts, among others).">
+                <type type="trendline kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTrendline"/>
+            </property>
+            <property name="trendline order" code="ISTo" type="integer" description="The order of a polynomial trendline, from 2 to 6.">
+                <cocoa key="scriptTrendlineOrder"/>
+            </property>
+            <property name="trendline period" code="ISTp" type="integer" description="The number of values a moving average takes the average of, from 2 to the number of values of the series.">
+                <cocoa key="scriptTrendlinePeriod"/>
+            </property>
+            <property name="trendline equation showing" code="ISTe" type="boolean" description="Is the equation of the trendline shown?">
+                <cocoa key="scriptTrendlineEquationShowing"/>
+            </property>
+            <property name="trendline r squared showing" code="ISTr" type="boolean" description="Is the R² value of the trendline shown?">
+                <cocoa key="scriptTrendlineRSquaredShowing"/>
+            </property>
+            <property name="trendline name" code="ISTn" description="The name of the trendline in the legend, or missing value if it is named after the series.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTrendlineName"/>
+            </property>
+            <property name="trendline name showing" code="ISTs" type="boolean" description="Is the trendline in the legend?">
+                <cocoa key="scriptTrendlineNameShowing"/>
+            </property>
+            <property name="trendline equation font" code="ISTf" description="The look of the equation of the trendline: a chart font record.">
+                <type type="chart font"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTrendlineEquationFont"/>
+            </property>
+            <property name="trendline r squared font" code="ISTq" description="The look of the R² value of the trendline: a chart font record.">
+                <type type="chart font"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTrendlineRSquaredFont"/>
+            </property>
+            <property name="trendline color" code="ISTc" description="The color of the trendline, or missing value if it has no stroke.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTrendlineColor"/>
+            </property>
+            <property name="trendline width" code="ISTw" type="real" description="The width of the trendline, in points; 0 if it has no stroke.">
+                <cocoa key="scriptTrendlineWidth"/>
+            </property>
+            <property name="trendline stroke type" code="ISTk" type="stroke kind" description="The kind of line of the trendline.">
+                <cocoa key="scriptTrendlineStrokeType"/>
+            </property>
+            <property name="error bars" code="ISEb" description="The error bars of the values of the series; missing value for a series of a chart that can't have any.">
+                <type type="error bar setting"/>
+                <type type="missing value"/>
+                <cocoa key="scriptErrorBars"/>
+            </property>
+            <property name="error bar kind" code="ISEk" description="What the length of the error bars is; missing value for a series of a chart that can't have any.">
+                <type type="error bar kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptErrorBarKind"/>
+            </property>
+            <property name="error bar fixed value" code="ISEf" type="real" description="The length of error bars of the fixed value kind.">
+                <cocoa key="scriptErrorBarFixedValue"/>
+            </property>
+            <property name="error bar percentage" code="ISEp" type="real" description="The length of error bars of the percentage kind, as a percentage of each value.">
+                <cocoa key="scriptErrorBarPercentage"/>
+            </property>
+            <property name="error bar deviations" code="ISEd" type="real" description="The number of standard deviations that error bars of the standard deviation kind are long.">
+                <cocoa key="scriptErrorBarDeviations"/>
+            </property>
+            <property name="positive errors reference" code="ISEP" description="In Numbers, the cells that error bars of the custom values kind take the lengths of their positive bars from, one for each value; missing value if there are none, and outside Numbers.">
+                <type type="range"/>
+                <type type="range" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPositiveErrorsReference"/>
+            </property>
+            <property name="negative errors reference" code="ISEN" description="The same, for the negative bars.">
+                <type type="range"/>
+                <type type="range" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptNegativeErrorsReference"/>
+            </property>
+            <property name="error bar color" code="ISEc" description="The color of the error bars, or missing value if they have no stroke.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptErrorBarColor"/>
+            </property>
+            <property name="error bar width" code="ISEw" type="real" description="The width of the lines of the error bars, in points; 0 if they have no stroke.">
+                <cocoa key="scriptErrorBarWidth"/>
+            </property>
+            <property name="error bar stroke type" code="ISEt" type="stroke kind" description="The kind of line of the error bars.">
+                <cocoa key="scriptErrorBarStrokeType"/>
+            </property>
+            <property name="x error bars" code="ISXb" description="The error bars of the x values of a scatter or bubble series; missing value for other series. The x error bar properties are those of the error bars, for these.">
+                <type type="error bar setting"/>
+                <type type="missing value"/>
+                <cocoa key="scriptXErrorBars"/>
+            </property>
+            <property name="x error bar kind" code="ISXk" description="What the length of the x error bars is; missing value for other series than scatter and bubble ones.">
+                <type type="error bar kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptXErrorBarKind"/>
+            </property>
+            <property name="x error bar fixed value" code="ISXf" type="real" description="The length of x error bars of the fixed value kind.">
+                <cocoa key="scriptXErrorBarFixedValue"/>
+            </property>
+            <property name="x error bar percentage" code="ISXp" type="real" description="The length of x error bars of the percentage kind, as a percentage of each x value.">
+                <cocoa key="scriptXErrorBarPercentage"/>
+            </property>
+            <property name="x error bar deviations" code="ISXd" type="real" description="The number of standard deviations that x error bars of the standard deviation kind are long.">
+                <cocoa key="scriptXErrorBarDeviations"/>
+            </property>
+            <property name="x positive errors reference" code="ISXP" description="In Numbers, the cells that x error bars of the custom values kind take the lengths of their positive bars from.">
+                <type type="range"/>
+                <type type="range" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptXPositiveErrorsReference"/>
+            </property>
+            <property name="x negative errors reference" code="ISXN" description="The same, for the negative bars.">
+                <type type="range"/>
+                <type type="range" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptXNegativeErrorsReference"/>
+            </property>
+            <property name="x error bar color" code="ISXc" description="The color of the x error bars, or missing value if they have no stroke.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptXErrorBarColor"/>
+            </property>
+            <property name="x error bar width" code="ISXw" type="real" description="The width of the lines of the x error bars, in points.">
+                <cocoa key="scriptXErrorBarWidth"/>
+            </property>
+            <property name="x error bar stroke type" code="ISXt" type="stroke kind" description="The kind of line of the x error bars.">
+                <cocoa key="scriptXErrorBarStrokeType"/>
+            </property>
+            <property name="trendline shadow" code="ISTh" description="The shadow of the trendline: a chart shadow record, or missing value for none (and for a series of a chart that can't have trendlines).">
+                <type type="chart shadow"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTrendlineShadow"/>
+            </property>
+            <property name="error bar shadow" code="ISEh" description="The shadow of the error bars: a chart shadow record, or missing value for none (and for a series of a chart that can't have error bars).">
+                <type type="chart shadow"/>
+                <type type="missing value"/>
+                <cocoa key="scriptErrorBarShadow"/>
+            </property>
+        </class>
+
+        <class name="chart fill" code="ICfl" plural="chart fills" description="The fill of a part of a chart that is no object of its own: the plot area fill or the legend fill of a chart, or the symbol fill of a series. It has the fill properties of a series or of a range of cells; set them to change the fill: set gradient stops of plot area fill of chart 1 to {{color:{65535, 65535, 65535}, location:0}, {color:{0, 0, 65535}, location:100}}.">
+            <cocoa class="IWSChartFill"/>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the fill's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="fill color" code="pFlC" description="The color the part is filled with, or missing value if it has no fill or is filled with a gradient or an image. Set it to missing value to take the fill away.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillColor"/>
+            </property>
+            <property name="background fill type" code="bkft" type="item fill options" description="The kind of fill the part has. Setting it gives the part the fill of that kind that the Fill menu of the inspector gives: from the theme, or for the plot area white, or white to black.">
+                <cocoa key="scriptBackgroundFillType"/>
+            </property>
+            <property name="start color" code="pSSC" description="The first color of the gradient the part is filled with, or missing value if it has none. Setting it fills the part with a gradient.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStartColor"/>
+            </property>
+            <property name="end color" code="pSEC" description="The last color of the gradient the part is filled with, or missing value if it has none. Setting it fills the part with a gradient.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientEndColor"/>
+            </property>
+            <property name="color angle" code="pSCA" description="The angle of the gradient the part is filled with, in degrees from 0 to 360, or missing value if it has none. Setting it fills the part with a gradient.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientAngle"/>
+            </property>
+            <property name="gradient stops" code="IWgS" description="The colors of the gradient the part is filled with, from the start, or missing value if it has none. Setting it to two or more color stops fills the part with an advanced gradient.">
+                <type type="color stop" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStops"/>
+            </property>
+            <property name="gradient type" code="IWgT" description="Whether the gradient the part is filled with is linear or radial, or missing value if it has none. Setting it fills the part with an advanced gradient.">
+                <type type="gradient kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientType"/>
+            </property>
+            <property name="fill image" code="pFlI" description="The image the part is filled with, as a file, or missing value if it has none. Set it to an image file, which is scaled to fill (or, in place of an image, is shown as that one was), or to missing value to take the image away.">
+                <type type="file"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillImage"/>
+            </property>
+            <property name="image fill type" code="pSIT" description="How the image the part is filled with fills it, or missing value if it has none.">
+                <type type="image fill type"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageFillType"/>
+            </property>
+            <property name="image scale" code="IWiS" description="The size the image the part is filled with is shown at, in percent of its own, from 10 to 200; missing value unless its image fill type is original or tile, the two that have one.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageScale"/>
+            </property>
+            <property name="image tint color" code="pITC" description="The color the image the part is filled with is tinted with (an advanced image fill), or missing value if it has no tint. Set it to missing value to take the tint away.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintColor"/>
+            </property>
+            <property name="image tint opacity" code="IWiO" description="The opacity of the tint of the image the part is filled with, in percent, or missing value if it has no tint.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintOpacity"/>
             </property>
         </class>
 
@@ -260,13 +948,145 @@
                 <type type="missing value"/>
                 <cocoa key="scriptChartStyle"/>
             </property>
+            <property name="chart colors" code="ICcC" description="The colors of Chart Colors in the Chart inspector that the series of the chart are filled with, by name, or missing value if their fills aren’t those of one of them. Setting it gives every series its fill from that set, in one step, as choosing it in the Colors tab of Chart Colors does. A set can also be given by its index in that tab, from 1.">
+                <type type="text"/>
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptChartColors"/>
+            </property>
+            <property name="chart images" code="ICcI" description="The images of Chart Colors that the series are filled with, by name, or missing value; setting it gives every series its image from that set, as the Images tab of Chart Colors does.">
+                <type type="text"/>
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptChartImages"/>
+            </property>
+            <property name="chart textures" code="ICcT" description="The textures of Chart Colors that the series are filled with, by name, or missing value; setting it gives every series its texture from that set, as the Textures tab of Chart Colors does. A 2D chart gets them as images. (Some names are those of colors or images as well: each tab has its own property.)">
+                <type type="text"/>
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptChartTextures"/>
+            </property>
+            <property name="hidden data included" code="ICHd" type="boolean" description="In Numbers, does the chart show the cells of hidden rows and columns of its tables? (At first it leaves them out.) False outside Numbers.">
+                <cocoa key="scriptHiddenDataIncluded"/>
+            </property>
             <property name="font name" code="NMfn" type="text" description="The font of the chart's text. Setting it changes the title, legend and every label to that font's family.">
                 <cocoa key="scriptFontName"/>
             </property>
-            <property name="background color" code="ceBC" description="The color of the chart's background, or missing value if it has none or is filled with a gradient or an image.">
+            <property name="font size" code="NMfs" description="The size of the text of the chart's legend, in points. Setting it makes all the text of the chart larger or smaller in proportion, as the Chart inspector's font size buttons do.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFontSize"/>
+            </property>
+            <property name="title font" code="ICtf" description="The look of the chart's title: a chart font record.">
+                <type type="chart font"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTitleFont"/>
+            </property>
+            <property name="legend font" code="IClf" description="The look of the text of the chart's legend: a chart font record.">
+                <type type="chart font"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLegendFont"/>
+            </property>
+            <property name="depth" code="IC3d" description="How deep a 3D chart is, from 0 to 100 (the Chart Depth slider); missing value for other charts. Setting it fits the scene to the chart's frame, which stays as it is. The depth of cylinders follows their width, and can't be set.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDepth"/>
+            </property>
+            <property name="x rotation" code="IC3x" description="How far a 3D chart is tipped toward the viewer, in degrees (for a column chart from -9 to 30); missing value for other charts.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptXRotation"/>
+            </property>
+            <property name="y rotation" code="IC3y" description="How far a 3D chart is turned to the side, in degrees (from -40 to 40, for a bar chart to 9); missing value for other charts.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptYRotation"/>
+            </property>
+            <property name="lighting" code="IC3l" description="The lighting of a 3D chart; missing value for other charts.">
+                <type type="lighting style"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLighting"/>
+            </property>
+            <property name="bar shape" code="IC3s" description="The shape of the bars of a 3D bar or column chart; missing value for other charts.">
+                <type type="bar shape"/>
+                <type type="missing value"/>
+                <cocoa key="scriptBarShape"/>
+            </property>
+            <property name="beveled edges" code="IC3b" type="boolean" description="Do the bars or wedges of a 3D stacked bar, stacked column or pie chart have beveled edges? (Can be set for those only.)">
+                <cocoa key="scriptBeveledEdges"/>
+            </property>
+            <property name="depth gap" code="IC3g" description="The gap between the series of a 3D chart from front to back, as a percentage of their depth; missing value for other charts.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDepthGap"/>
+            </property>
+            <property name="background color" code="ceBC" description="The color of the background of the whole chart, behind its title, legend and plot area, or missing value if it has none or is filled with a gradient or an image. (The Background of the Chart pane is the plot area fill.)">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptBackgroundColor"/>
+            </property>
+            <property name="background fill type" code="bkft" type="item fill options" description="The kind of fill the background of the whole chart has. Setting it changes the fill keeping what it can of its colors and image; the rest comes from the theme.">
+                <cocoa key="scriptBackgroundFillType"/>
+            </property>
+            <property name="start color" code="pSSC" description="The first color of the gradient the chart's background is filled with, or missing value if it has none. Setting it fills the background with a gradient.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStartColor"/>
+            </property>
+            <property name="end color" code="pSEC" description="The last color of the gradient the chart's background is filled with, or missing value if it has none. Setting it fills the background with a gradient.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientEndColor"/>
+            </property>
+            <property name="color angle" code="pSCA" description="The angle of the gradient the chart's background is filled with, in degrees from 0 to 360, or missing value if it has none. Setting it fills the background with a gradient.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientAngle"/>
+            </property>
+            <property name="gradient stops" code="IWgS" description="The colors of the gradient the chart's background is filled with, from the start, or missing value if it has none. Setting it to two or more color stops fills the background with an advanced gradient.">
+                <type type="color stop" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStops"/>
+            </property>
+            <property name="gradient type" code="IWgT" description="Whether the gradient the chart's background is filled with is linear or radial, or missing value if it has none. Setting it fills the background with an advanced gradient.">
+                <type type="gradient kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientType"/>
+            </property>
+            <property name="fill image" code="pFlI" description="The image the chart's background is filled with, as a file, or missing value if it has none. Set it to an image file, which is scaled to fill (or, in place of an image, is shown as that one was), or to missing value to take the image away.">
+                <type type="file"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillImage"/>
+            </property>
+            <property name="image fill type" code="pSIT" description="How the image the chart's background is filled with fills it, or missing value if it has none.">
+                <type type="image fill type"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageFillType"/>
+            </property>
+            <property name="image scale" code="IWiS" description="The size the image the chart's background is filled with is shown at, in percent of its own, from 10 to 200; missing value unless its image fill type is original or tile, the two that have one.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageScale"/>
+            </property>
+            <property name="image tint color" code="pITC" description="The color the image the chart's background is filled with is tinted with (an advanced image fill), or missing value if it has no tint. Set it to missing value to take the tint away.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintColor"/>
+            </property>
+            <property name="image tint opacity" code="IWiO" description="The opacity of the tint of the image the chart's background is filled with, in percent, or missing value if it has no tint.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintOpacity"/>
+            </property>
+            <property name="plot area fill" code="ICpf" access="r" description="The fill of the plot area of the chart, inside its axes: the Background of the Chart pane. Its properties can be set. Missing value for a 3D chart, which has none.">
+                <type type="chart fill"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPlotAreaFill"/>
+            </property>
+            <property name="plot area opacity" code="ICpo" description="The opacity of the plot area fill, in percent, or missing value for a 3D chart. (A chart style can give it one; the Format inspector has no control for it.)">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPlotAreaOpacity"/>
             </property>
             <property name="border showing" code="ICbs" type="boolean" description="Is the border of the chart shown?">
                 <cocoa key="scriptBorderShowing"/>
@@ -276,6 +1096,42 @@
             </property>
             <property name="set gap" code="ICgs" type="real" description="The gap between the sets of bars in a column or bar chart, as a percentage of the width of a bar.">
                 <cocoa key="scriptSetGap"/>
+            </property>
+            <property name="stroke color" code="pSKC" description="The color of the chart's border, or missing value if it has none. Setting it shows the border.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptStrokeColor"/>
+            </property>
+            <property name="stroke width" code="pSKW" type="real" description="The width of the chart's border, in points; 0 if it has none. Setting it shows the border, and setting it to 0 hides it.">
+                <cocoa key="scriptStrokeWidth"/>
+            </property>
+            <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line of the chart's border; no stroke if it has none. Setting it shows the border, and setting it to no stroke hides it.">
+                <cocoa key="scriptStrokeType"/>
+            </property>
+            <property name="grouped shadows" code="ICsg" description="Do the series of a column, bar or pie chart cast one shadow together (Grouped) rather than each its own (Individual Series)? Missing value for other charts.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGroupedShadows"/>
+            </property>
+            <property name="pie rotation" code="ICpr" description="The angle a pie chart is turned by, in degrees from 0 to 360 (Rotation Angle); missing value for other charts.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPieRotation"/>
+            </property>
+            <property name="data set name location" code="ICdl" description="Where an interactive chart shows the name of its data set: top or bottom; missing value for other charts.">
+                <type type="name location kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDataSetNameLocation"/>
+            </property>
+            <property name="control type" code="ICct" description="The control with which a reader of an interactive chart changes the data set it shows: slider and buttons, or buttons only; missing value for other charts.">
+                <type type="chart control kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptControlType"/>
+            </property>
+            <property name="data set name font" code="ICdf" description="The look of the name of the data set of an interactive chart: a chart font record; missing value for other charts.">
+                <type type="chart font"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDataSetNameFont"/>
             </property>
             <property name="title" code="Pxet" type="text" description="The title of the chart.">
                 <cocoa key="scriptChartTitle"/>
@@ -294,6 +1150,33 @@
             </property>
             <property name="legend height" code="ICLh" type="real" description="The height of the legend, in points.">
                 <cocoa key="scriptLegendHeight"/>
+            </property>
+            <property name="legend stroke color" code="ILsc" description="The color of the line around the legend, or missing value if it has none. Setting it gives the legend a solid line.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLegendStrokeColor"/>
+            </property>
+            <property name="legend stroke width" code="ILsw" type="real" description="The width of the line around the legend, in points; 0 if it has none.">
+                <cocoa key="scriptLegendStrokeWidth"/>
+            </property>
+            <property name="legend stroke type" code="ILst" type="stroke kind" description="The kind of line around the legend.">
+                <cocoa key="scriptLegendStrokeType"/>
+            </property>
+            <property name="legend background color" code="ILbc" description="The color the legend is filled with, or missing value for none. (For a gradient or an image, see legend fill.)">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLegendBackgroundColor"/>
+            </property>
+            <property name="legend fill" code="ILfl" type="chart fill" access="r" description="The fill of the legend, as the Legend pane has it. Its properties can be set.">
+                <cocoa key="scriptLegendFill"/>
+            </property>
+            <property name="legend opacity" code="ILop" type="integer" description="The opacity of the legend as a whole (its fill, line and text), in percent. (The Format inspector has no control for it; Format &gt; Paste Style gives the legend the opacity of a shape.)">
+                <cocoa key="scriptLegendOpacity"/>
+            </property>
+            <property name="legend shadow" code="ILsh" description="The shadow of the legend: a chart shadow record, or missing value for none.">
+                <type type="chart shadow"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLegendShadow"/>
             </property>
             <property name="value axis" code="ICvA" access="r" description="The value axis of the chart (the y axis of a scatter or bubble chart); missing value for a pie chart.">
                 <type type="chart axis"/>

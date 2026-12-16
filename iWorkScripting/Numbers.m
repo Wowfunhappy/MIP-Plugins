@@ -12,9 +12,9 @@
 //  an item of another sheet.
 //
 //  It also adds the rules of a table's filter, which only Numbers has: they
-//  can be read, switched on and off and deleted, a rule of the Quick Filter's
-//  kind can be made, and a row tells whether the filter hides it. (Rules of
-//  the other kinds are made in the Sort & Filter pane.)
+//  can be read, made with any condition the Sort & Filter pane offers (or as
+//  the Quick Filter makes them), changed, switched on and off and deleted,
+//  and a row tells whether the filter hides it.
 //
 //  Sheets come and go through the tab bar's controller
 //  (TNMacTabNavigatorViewController), as they do for Numbers' own scripting;
@@ -22,7 +22,8 @@
 //  uses.
 //
 
-#import "iWorkScripting.h"
+#import "Tables.h"
+#import "Text.h"
 
 static NSArray *IWSSheets(id document)
 {
@@ -110,9 +111,375 @@ static void IWSMoveSheet(id document, id sheet, NSUInteger index)
     IWSEnqueue(IWSDocumentRoot(sheet), [[NSClassFromString(@"TNCommandSetAutofitValue") alloc] initWithSheet:sheet context:[sheet context]]);
 }
 
+// The rest of the Print Setup inspector of a sheet, set with the commands
+// its controls use.
+
+// Page Order: the pages of a sheet too large for one are numbered down its
+// columns of pages first (0), or across its rows of pages first (1).
+- (id)scriptPageOrder
+{
+    return @([(id <TNSheet>)[self sheet] pageOrder] == 1 ? 'NsAD' : 'NsDA');
+}
+
+- (void)setScriptPageOrder:(id)code
+{
+    FourCharCode order = [code unsignedIntValue];
+    if (order != 'NsDA' && order != 'NsAD') { IWSFail(errAECoercionFail, @"Not a page order."); return; }
+    id sheet = [self sheet];
+    if ((order == 'NsAD') == ([(id <TNSheet>)sheet pageOrder] == 1)) return;
+    IWSEnqueue(IWSDocumentRoot(sheet), [[NSClassFromString(@"TNCommandSetPageOrder") alloc] initWithSheet:sheet pageOrder:order == 'NsAD' context:[sheet context]]);
+}
+
+// Page Numbers: "Continue from previous sheet" (missing value), or "Start
+// at" a number.
+- (id)scriptPageNumberStart
+{
+    id sheet = [self sheet];
+    return [sheet isUsingStartPageNumber] ? @([sheet startPageNumber]) : nil;
+}
+
+- (void)setScriptPageNumberStart:(id)value
+{
+    BOOL starts = [value isKindOfClass:[NSNumber class]];
+    if (!starts && [value isKindOfClass:[NSString class]]) { IWSFail(errAECoercionFail, @"The page number start is a number, or missing value."); return; }
+    if (starts && [value longLongValue] < 1) { IWSFail(errAECoercionFail, @"Page numbers start at 1 or more."); return; }
+    id sheet = [self sheet], root = IWSDocumentRoot(sheet);
+    IWSPerformGrouped(root, ^{
+        if (starts != [sheet isUsingStartPageNumber]) {
+            IWSEnqueue(root, [[NSClassFromString(@"TNCommandSetUsingStartPageNumber") alloc] initWithSheet:sheet enableUsingStartPageNumber:starts context:[sheet context]]);
+        }
+        if (starts && [value longLongValue] != [sheet startPageNumber]) {
+            IWSEnqueue(root, [[NSClassFromString(@"TNCommandSetStartPageNumber") alloc] initWithSheet:sheet startPageNumber:[value longLongValue] context:[sheet context]]);
+        }
+    });
+}
+
+// Page Margins, in points, and the distance of the header from the top of
+// the page and of the footer from the bottom.
+enum { IWSMarginTop, IWSMarginLeft, IWSMarginBottom, IWSMarginRight, IWSMarginHeader, IWSMarginFooter };
+
+- (double)iwsMargin:(int)margin
+{
+    id sheet = [self sheet];
+    IWSPrintMargins margins = [sheet printMargins];
+    switch (margin) {
+        case IWSMarginTop: return margins.top;
+        case IWSMarginLeft: return margins.left;
+        case IWSMarginBottom: return margins.bottom;
+        case IWSMarginRight: return margins.right;
+        case IWSMarginHeader: return [sheet pageHeaderInset];
+    }
+    return [sheet pageFooterInset];
+}
+
+- (void)iwsSetMargin:(int)margin to:(double)value
+{
+    id sheet = [self sheet], root = IWSDocumentRoot(sheet);
+    CGSize page = [root pageSize];
+    if (![sheet inPortraitPageOrientation]) page = CGSizeMake(page.height, page.width);
+    IWSPrintMargins margins = [sheet printMargins];
+    double header = [sheet pageHeaderInset], footer = [sheet pageFooterInset];
+    switch (margin) {
+        case IWSMarginTop: margins.top = value; break;
+        case IWSMarginLeft: margins.left = value; break;
+        case IWSMarginBottom: margins.bottom = value; break;
+        case IWSMarginRight: margins.right = value; break;
+        case IWSMarginHeader: header = value; break;
+        default: footer = value; break;
+    }
+    if (!(value >= 0) || margins.left + margins.right >= page.width || margins.top + margins.bottom >= page.height || header + footer >= page.height) {
+        IWSFail(errAECoercionFail, @"A margin can’t be negative, and the margins must leave room on the page.");
+        return;
+    }
+    if (margin == IWSMarginHeader || margin == IWSMarginFooter) {
+        IWSEnqueue(root, [[NSClassFromString(@"TNCommandSetPrinterHeaderFooterInsets") alloc] initWithSheet:sheet headerInset:header footerInset:footer context:[sheet context]]);
+    } else {
+        IWSEnqueue(root, [[NSClassFromString(@"TNCommandSetPrinterMargins") alloc] initWithSheet:sheet printMargins:margins context:[sheet context]]);
+    }
+}
+
+#define IWS_MARGIN(Name, Margin) \
+    - (double)script##Name { return [self iwsMargin:Margin]; } \
+    - (void)setScript##Name:(double)value { [self iwsSetMargin:Margin to:value]; }
+
+IWS_MARGIN(TopMargin, IWSMarginTop)
+IWS_MARGIN(LeftMargin, IWSMarginLeft)
+IWS_MARGIN(BottomMargin, IWSMarginBottom)
+IWS_MARGIN(RightMargin, IWSMarginRight)
+IWS_MARGIN(HeaderMargin, IWSMarginHeader)
+IWS_MARGIN(FooterMargin, IWSMarginFooter)
+
+// The header and footer of the printed pages, each in three parts, typed
+// in the Print Setup view (where Insert > Page Number and Page Count put
+// their fields). A rich text object of the sheet; setting it replaces the
+// text.
+enum { IWSHeader, IWSFooter };
+
+- (id)iwsHeaderFooter:(int)type part:(int)part key:(NSString *)key
+{
+    id storage = [[self sheet] headerFooter:type fragmentAtIndex:part];
+    if (!storage) return nil;
+    return [[NSClassFromString(@"TMAScriptTextStorage") alloc] initWithStorage:storage container:self key:key rangeProvider:^NSRange {
+        return NSMakeRange(0, [storage length]);
+    }];
+}
+
+- (void)iwsSetHeaderFooter:(int)type part:(int)part to:(id)value
+{
+    NSString *string = IWSStringFromScriptValue(value);
+    if (!string) { IWSFail(errAECoercionFail, @"A header or footer can only be set to text."); return; }
+    id sheet = [self sheet], storage = [sheet headerFooter:type fragmentAtIndex:part];
+    if (!storage) return;
+    IWSPerformGrouped(IWSDocumentRoot(sheet), ^{
+        IWSReplaceText(storage, NSMakeRange(0, [storage length]), string);
+    });
+}
+
+#define IWS_HEADER_FOOTER(Name, Type, Part) \
+    - (id)script##Name { return [self iwsHeaderFooter:Type part:Part key:@"script" #Name]; } \
+    - (void)setScript##Name:(id)value { [self iwsSetHeaderFooter:Type part:Part to:value]; }
+
+IWS_HEADER_FOOTER(LeftHeader, IWSHeader, 0)
+IWS_HEADER_FOOTER(CenterHeader, IWSHeader, 1)
+IWS_HEADER_FOOTER(RightHeader, IWSHeader, 2)
+IWS_HEADER_FOOTER(LeftFooter, IWSFooter, 0)
+IWS_HEADER_FOOTER(CenterFooter, IWSFooter, 1)
+IWS_HEADER_FOOTER(RightFooter, IWSFooter, 2)
+
+// "Repeat table headers": the header rows and columns of every table of the
+// sheet, on each page. On if any table has either, as in the inspector.
+- (BOOL)scriptHeadersRepeated
+{
+    for (id table in [[self sheet] tableInfos]) {
+        id model = [table tableModel];
+        if ([model repeatingHeaderRowsEnabled] || [model repeatingHeaderColumnsEnabled]) return YES;
+    }
+    return NO;
+}
+
+- (void)setScriptHeadersRepeated:(BOOL)flag
+{
+    id root = IWSDocumentRoot([self sheet]);
+    IWSPerformGrouped(root, ^{
+        for (id table in [[self sheet] tableInfos]) {
+            for (int direction = 0; direction <= 1; direction++) {
+                IWSEnqueue(root, [[NSClassFromString(@"TSTCommandSetRepeatingHeaderEnabled") alloc] initWithTableInfo:table enableRepeatingHeader:flag inDirection:direction context:[table context]]);
+            }
+        }
+    });
+}
+
 + (void)load
 {
     IWSAddMethods("IWSNumbersSheet", "TNSheetScriptInfoProxy");
+}
+
+@end
+
+#pragma mark - Page numbers, page counts and dates in text
+
+// make new page number at end of center footer of sheet 1
+// Insert > Page Number, Page Count and Date & Time, for the header and
+// footer of a sheet (and any other text that can have them). A page number
+// or count is an attachment, a single character of the text; a date is a
+// smart field over the text that shows it. Each kind is an element of the
+// text it is in.
+#define IWSPageNumbersKey @"scriptPageNumbers"
+#define IWSPageCountsKey  @"scriptPageCounts"
+#define IWSDateFieldsKey  @"scriptDateFields"
+
+enum { IWSPageFieldElementKind = 0x20, IWSDateTimeSmartFieldKind = 8 };
+
+// The commands that insert a field, and the one that changes a date, leave
+// the insertion point after it, as typing does, and the window goes there:
+// to the field's sheet, into the header or footer. For a script the
+// selection stays where it was.
+static BOOL IWSSelectionKept;
+
+static void IWSEnqueueKeepingSelection(id documentRoot, id command)
+{
+    IWSSelectionKept = YES;
+    @try {
+        IWSEnqueue(documentRoot, command);
+    }
+    @finally {
+        IWSSelectionKept = NO;
+    }
+}
+
+@interface IWSFieldCommand : NSObject
+@end
+
+@implementation IWSFieldCommand
+
+- (void)setSelection:(id)selection onStorage:(id)storage withFlags:(unsigned long long)flags
+{
+    if (!IWSSelectionKept) ZKOrig(void, selection, storage, flags);
+}
+
+@end
+
+static NSArray *IWSFieldsOfText(id text, NSString *key)
+{
+    id storage = [text storage];
+    NSRange whole = [text storageRange];
+    NSMutableArray *fields = [NSMutableArray array];
+    if ([key isEqualToString:IWSDateFieldsKey]) {
+        for (id field in [storage smartFieldsWithAttributeKind:TSWPSmartFieldAttribute intersectingRange:whole]) {
+            NSRange range = [field range];
+            if (![field isKindOfClass:NSClassFromString(@"TSWPDateTimeSmartField")] || NSIntersectionRange(range, whole).length != range.length) continue;
+            [fields addObject:IWSTextElementObject(text, storage, key, range, [fields count], 'cDtF')];
+        }
+        return fields;
+    }
+    BOOL numbers = [key isEqualToString:IWSPageNumbersKey];
+    Class class = NSClassFromString(numbers ? @"TSWPPageNumberAttachment" : @"TSWPPageCountAttachment");
+    for (NSUInteger index = 0; index < [storage attachmentCount]; index++) {
+        NSUInteger place = NSNotFound;
+        id attachment = [storage attachmentAtAttachmentIndex:index outCharIndex:&place];
+        if (![attachment isMemberOfClass:class] || !NSLocationInRange(place, whole)) continue;
+        [fields addObject:IWSTextElementObject(text, storage, key, NSMakeRange(place, 1), [fields count], numbers ? 'cPgN' : 'cPgC')];
+    }
+    return fields;
+}
+
+// The new field is answered as itself (date field 1 of …), so that a date
+// can be given its format straight away.
+static id IWSMakeTextField(NSCreateCommand *command, id subject, NSString *key)
+{
+    id text = nil;
+    NSUInteger location = 0;
+    if (!IWSTextInsertion(command, subject, &text, &location)) return nil;
+    id storage = [text storage], root = IWSDocumentRoot(storage);
+    id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:NSMakeRange(location, 0)];
+    if ([key isEqualToString:IWSDateFieldsKey]) {
+        if (![storage allowsSmartFieldKind:IWSDateTimeSmartFieldKind]) return IWSFail(errAEEventFailed, @"This text can’t have a date.");
+        // As the menu item makes it: today's date, in full, with no time.
+        id field = [[NSClassFromString(@"TSWPDateTimeSmartField") alloc] initWithLocaleIdentifier:nil dateStyle:NSDateFormatterFullStyle timeStyle:NSDateFormatterNoStyle format:nil autoUpdate:NO context:[root context]];
+        IWSEnqueueKeepingSelection(root, [[NSClassFromString(@"TSWPInsertDateTimeFieldCommand") alloc] initWithStorage:storage selection:selection dateTimeField:field]);
+    } else {
+        if (![storage allowsElementKind:IWSPageFieldElementKind]) return IWSFail(errAEEventFailed, @"This text can’t have a page number or page count.");
+        NSString *class = [key isEqualToString:IWSPageNumbersKey] ? @"TSWPPageNumberAttachment" : @"TSWPPageCountAttachment";
+        id attachment = [[NSClassFromString(class) alloc] initWithContext:[root context]];
+        IWSEnqueueKeepingSelection(root, [[NSClassFromString(@"TSWPInsertAttachmentCommand") alloc] initWithStorage:storage selection:selection attachment:attachment dolcContext:nil]);
+    }
+    for (id field in IWSFieldsOfText(text, key)) {
+        if ([field storageRange].location == location) return [field objectSpecifier];
+    }
+    return nil;
+}
+
+// delete page number 1 of center footer of sheet 1: its text is deleted.
+static BOOL IWSDeleteTextFields(NSDeleteCommand *command)
+{
+    NSString *key = [[command keySpecifier] key];
+    if (![@[IWSPageNumbersKey, IWSPageCountsKey, IWSDateFieldsKey] containsObject:key ?: @""]) return NO;
+    id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    id fields = [[command keySpecifier] objectsByEvaluatingWithContainers:text];
+    // No such field: the error is the one getting it gives (Commands.m).
+    if (!fields) return NO;
+    if (![fields isKindOfClass:[NSArray class]]) fields = @[fields];
+    for (id field in [fields reverseObjectEnumerator]) IWSReplaceText([field storage], [field storageRange], @"");
+    return YES;
+}
+
+// The Date & Time pop-over: Set Date (and Set to Today), and the Format
+// menu, whose formats are a style of date and one of time. The date's text
+// changes with them.
+static const unsigned int IWSDateFieldStyles[] = {
+    NSDateFormatterNoStyle, 'mvrn', NSDateFormatterShortStyle, 'NsF1', NSDateFormatterMediumStyle, 'NsF2',
+    NSDateFormatterLongStyle, 'NsF3', NSDateFormatterFullStyle, 'NsF4',
+};
+
+@interface IWSNumbersTextFields : NSObject
+@end
+
+@implementation IWSNumbersTextFields
+
+- (NSArray *)scriptPageNumbers { return IWSFieldsOfText(self, IWSPageNumbersKey); }
+- (NSArray *)scriptPageCounts { return IWSFieldsOfText(self, IWSPageCountsKey); }
+- (NSArray *)scriptDateFields { return IWSFieldsOfText(self, IWSDateFieldsKey); }
+
+- (id)iwsDateField
+{
+    NSRange range = [(id)self storageRange];
+    id field = [[(id)self storage] smartFieldAtCharIndex:range.location attributeKind:TSWPSmartFieldAttribute effectiveRange:NULL];
+    return [field isKindOfClass:NSClassFromString(@"TSWPDateTimeSmartField")] ? field : nil;
+}
+
+- (void)iwsUpdateDateField:(NSDate *)date dateStyle:(long long)dateStyle timeStyle:(long long)timeStyle
+{
+    id field = [self iwsDateField];
+    if (!field) { IWSFail(errAEEventFailed, @"This text isn’t a date."); return; }
+    if (dateStyle == NSDateFormatterNoStyle && timeStyle == NSDateFormatterNoStyle) {
+        IWSFail(errAEEventFailed, @"A date shows a date, a time or both: its date style and time style can’t both be none.");
+        return;
+    }
+    id storage = [(id)self storage];
+    id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:[field range]];
+    IWSEnqueueKeepingSelection(IWSDocumentRoot(storage), [[NSClassFromString(@"TSWPUpdateDateTimeFieldCommand") alloc] initWithStorage:storage selection:selection dateTimeField:field date:date dateStyle:dateStyle timeStyle:timeStyle]);
+}
+
+- (NSDate *)scriptFieldDate { return [[self iwsDateField] date]; }
+
+- (void)setScriptFieldDate:(NSDate *)date
+{
+    id field = [self iwsDateField];
+    if (![date isKindOfClass:[NSDate class]]) { IWSFail(errAECoercionFail, @"A date field is set to a date."); return; }
+    [self iwsUpdateDateField:date dateStyle:[field dateStyle] timeStyle:[field timeStyle]];
+}
+
+#define IWSStyleCount (sizeof(IWSDateFieldStyles) / sizeof(*IWSDateFieldStyles))
+
+- (id)scriptDateStyle
+{
+    id field = [self iwsDateField];
+    return field ? @(IWSCodeForValue(IWSDateFieldStyles, IWSStyleCount, (int)[field dateStyle])) : nil;
+}
+
+- (id)scriptTimeStyle
+{
+    id field = [self iwsDateField];
+    return field ? @(IWSCodeForValue(IWSDateFieldStyles, IWSStyleCount, (int)[field timeStyle])) : nil;
+}
+
+static BOOL IWSDateFieldStyle(id value, long long *style)
+{
+    FourCharCode code = [value isKindOfClass:[NSNumber class]] ? [value unsignedIntValue] : 0;
+    for (size_t i = 0; i + 1 < IWSStyleCount; i += 2) {
+        if (IWSDateFieldStyles[i + 1] == code) { *style = IWSDateFieldStyles[i]; return YES; }
+    }
+    IWSFail(errAECoercionFail, @"A style of a date field is none, short, medium, long or full.");
+    return NO;
+}
+
+- (void)setScriptDateStyle:(id)value
+{
+    id field = [self iwsDateField];
+    long long style = 0;
+    if (IWSDateFieldStyle(value, &style)) [self iwsUpdateDateField:[field date] dateStyle:style timeStyle:[field timeStyle]];
+}
+
+- (void)setScriptTimeStyle:(id)value
+{
+    id field = [self iwsDateField];
+    long long style = 0;
+    if (IWSDateFieldStyle(value, &style)) [self iwsUpdateDateField:[field date] dateStyle:[field dateStyle] timeStyle:style];
+}
+
+// The pattern the date is shown with, like “EEEE, MMMM d, y”: what the
+// styles come to in the language of the document.
+- (NSString *)scriptDateFormat { return [[self iwsDateField] format]; }
+
++ (void)load
+{
+    if (!IWSIsNumbers()) return;
+    IWSAddMethods("IWSNumbersTextFields", "TMAScriptTextStorage");
+    IWSAddMethods("IWSFieldCommand", "TSWPTextBaseCommand");
+    IWSRegisterCreator('cPgN', ^id(NSCreateCommand *command, id container) { return IWSMakeTextField(command, container, IWSPageNumbersKey); });
+    IWSRegisterCreator('cPgC', ^id(NSCreateCommand *command, id container) { return IWSMakeTextField(command, container, IWSPageCountsKey); });
+    IWSRegisterCreator('cDtF', ^id(NSCreateCommand *command, id container) { return IWSMakeTextField(command, container, IWSDateFieldsKey); });
+    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteTextFields(command); });
 }
 
 @end
@@ -488,6 +855,125 @@ static BOOL IWSCollectSelection(id value, NSMutableArray *ranges, NSMutableArray
     else IWSFail(errAEEventFailed, @"Cells, text and items can't be selected together.");
 }
 
+#pragma mark Printer and paper
+
+// Printer & Page Size, of the Print Setup inspector: the document is laid out
+// for the pages of a paper of a printer, or of any printer. Both are chosen
+// from the lists of the system's printing, which are what the menus show.
+
+static BOOL IWSIsMissing(id value)
+{
+    if (!value || value == [NSNull null]) return YES;
+    return [value isKindOfClass:[NSAppleEventDescriptor class]] && [value typeCodeValue] == 'msng';
+}
+
+// The printers of the Printer menu: name by ID.
+static NSDictionary *IWSPrinters(void)
+{
+    NSMutableDictionary *printers = [NSMutableDictionary dictionary];
+    CFArrayRef list = NULL;
+    if (PMServerCreatePrinterList(kPMServerLocal, &list) != noErr || !list) return printers;
+    for (CFIndex index = 0; index < CFArrayGetCount(list); index++) {
+        PMPrinter printer = (PMPrinter)CFArrayGetValueAtIndex(list, index);
+        NSString *identifier = (__bridge NSString *)PMPrinterGetID(printer), *name = (__bridge NSString *)PMPrinterGetName(printer);
+        if (identifier && name) printers[identifier] = name;
+    }
+    CFRelease(list);
+    return printers;
+}
+
+// Each paper of the Page Size menu for a printer (nil: any printer): its ID,
+// its name as the menu shows it, and its size in points.
+static void IWSEnumeratePapers(NSString *printerID, void (^block)(NSString *paperID, NSString *name, CGSize size, BOOL *stop))
+{
+    PMPrinter printer = printerID ? PMPrinterCreateFromPrinterID((__bridge CFStringRef)printerID) : NULL;
+    if (!printer && PMCreateGenericPrinter(&printer) != noErr) return;
+    CFArrayRef papers = NULL;
+    if (PMPrinterGetPaperList(printer, &papers) == noErr && papers) {
+        BOOL stop = NO;
+        for (CFIndex index = 0; index < CFArrayGetCount(papers) && !stop; index++) {
+            PMPaper paper = (PMPaper)CFArrayGetValueAtIndex(papers, index);
+            CFStringRef identifier = NULL, name = NULL;
+            double width = 0, height = 0;
+            if (PMPaperGetID(paper, &identifier) != noErr || !identifier) continue;
+            PMPaperGetWidth(paper, &width);
+            PMPaperGetHeight(paper, &height);
+            if (PMPaperCreateLocalizedName(paper, printer, &name) != noErr) name = NULL;
+            block((__bridge NSString *)identifier, (__bridge NSString *)name ?: (__bridge NSString *)identifier, CGSizeMake(width, height), &stop);
+            if (name) CFRelease(name);
+        }
+    }
+    PMRelease(printer);
+}
+
+// The printer's name, or missing value for Any Printer (or a printer that
+// this Mac doesn't have).
+- (id)scriptTargetPrinter
+{
+    NSString *identifier = [[self documentRoot] printerID];
+    return identifier ? IWSPrinters()[identifier] : nil;
+}
+
+- (void)setScriptTargetPrinter:(id)value
+{
+    NSString *identifier = nil;
+    if (!IWSIsMissing(value)) {
+        if (![value isKindOfClass:[NSString class]]) { IWSFail(errAECoercionFail, @"A printer is the name of a printer, or missing value for any printer."); return; }
+        NSDictionary *printers = IWSPrinters();
+        for (NSString *each in printers) {
+            if ([printers[each] caseInsensitiveCompare:value] == NSOrderedSame || [each caseInsensitiveCompare:value] == NSOrderedSame) identifier = each;
+        }
+        if (!identifier) { IWSFail(errAEEventFailed, @"There is no printer named “%@”.", value); return; }
+    }
+    id root = [self documentRoot];
+    NSString *paperID = [root paperID];
+    CGSize size = [root pageSize];
+    // The paper stays, if the printer has it.
+    __block BOOL hasPaper = NO;
+    IWSEnumeratePapers(identifier, ^(NSString *each, NSString *name, CGSize eachSize, BOOL *stop) {
+        if ([each isEqualToString:paperID]) { hasPaper = *stop = YES; }
+    });
+    if (!hasPaper) paperID = [NSClassFromString(@"TSUMacPrintUtilities") paperIDForPageSize:size printerID:identifier] ?: paperID;
+    IWSEnqueue(root, [[NSClassFromString(@"TNCommandSetDocumentPrinterOptions") alloc] initWithPrinterID:identifier paperID:paperID pageSize:size context:[root context]]);
+}
+
+- (id)scriptPaperName
+{
+    id root = [self documentRoot];
+    NSString *paperID = [root paperID];
+    __block NSString *found = nil;
+    IWSEnumeratePapers([root printerID], ^(NSString *each, NSString *name, CGSize size, BOOL *stop) {
+        if ([each isEqualToString:paperID]) { found = name; *stop = YES; }
+    });
+    return found ?: [NSClassFromString(@"TSUMacPrintUtilities") paperNameWithPrinterID:[root printerID] paperID:paperID];
+}
+
+- (void)setScriptPaperName:(id)value
+{
+    if (![value isKindOfClass:[NSString class]]) { IWSFail(errAECoercionFail, @"A paper name is text, as the Page Size menu shows it."); return; }
+    id root = [self documentRoot];
+    __block NSString *paperID = nil;
+    __block CGSize size = CGSizeZero;
+    IWSEnumeratePapers([root printerID], ^(NSString *each, NSString *name, CGSize eachSize, BOOL *stop) {
+        if ([name caseInsensitiveCompare:value] == NSOrderedSame || [each caseInsensitiveCompare:value] == NSOrderedSame) {
+            paperID = each;
+            size = eachSize;
+            *stop = YES;
+        }
+    });
+    if (!paperID) { IWSFail(errAEEventFailed, @"The printer has no paper named “%@”.", value); return; }
+    if ([paperID isEqualToString:[root paperID]]) return;
+    IWSEnqueue(root, [[NSClassFromString(@"TNCommandSetDocumentPrinterOptions") alloc] initWithPrinterID:[root printerID] paperID:paperID pageSize:size context:[root context]]);
+}
+
+- (double)scriptPageWidth { return [[self documentRoot] pageSize].width; }
+- (double)scriptPageHeight { return [[self documentRoot] pageSize].height; }
+
+// Print: This Sheet / All Sheets, of Print Setup. It is set as the buttons
+// set it, on the document and not as a command: Undo doesn't take it back.
+- (BOOL)scriptPrintsAllSheets { return [[self documentRoot] isPrintingAllSheets]; }
+- (void)setScriptPrintsAllSheets:(BOOL)flag { [[self documentRoot] setPrintingAllSheets:flag]; }
+
 // set width of chart 1 of sheet 3 of document 1 to 300
 // iWork sets the size of an item, and its rotation and lock, on the item as
 // the window lays it out: it shows the item's sheet and selects the item
@@ -504,14 +990,13 @@ static id IWSSheetOfItem(id proxy)
     return info;
 }
 
-static BOOL IWSSetOffTheActiveSheet(NSSetCommand *command)
+// Performs the command again (the handler that calls this answers NO the
+// second time) if it is about an item of another sheet than the one the
+// window shows, and then puts the window back. NO if it isn't.
+static BOOL IWSPerformOffTheShownSheet(NSScriptCommand *command, id sheet)
 {
-    static BOOL setting;
-    if (setting) return NO;
-    if (!IWSSetsItemLayout(command)) return NO;
-    id receivers = [command evaluatedReceivers];
-    id item = [receivers isKindOfClass:[NSArray class]] ? [receivers firstObject] : receivers;
-    id sheet = IWSSheetOfItem(item);
+    static BOOL performing;
+    if (performing) return NO;
     id document = nil, documentRoot = sheet ? IWSDocumentRoot(sheet) : nil;
     for (NSDocument *each in [NSApp orderedDocuments]) {
         if ([each respondsToSelector:@selector(documentRoot)] && [(id)each documentRoot] == documentRoot) document = each;
@@ -520,21 +1005,112 @@ static BOOL IWSSetOffTheActiveSheet(NSSetCommand *command)
     id shown = [controller activeSheet];
     if (!sheet || !shown || shown == sheet) return NO;
     id selection = [document scriptSelection];
-    setting = YES;
+    id result = nil;
+    performing = YES;
     @try {
-        [command performDefaultImplementation];
+        result = [command performDefaultImplementation];
     }
     @finally {
-        setting = NO;
+        performing = NO;
     }
+    IWSSetCommandResult(command, result);
     if ([controller activeSheet] != shown) {
         NSUInteger index = [IWSSheets(document) indexOfObject:shown];
+        // Putting the window back isn't the script's business: it keeps the
+        // command's own answer, or its error.
+        NSInteger number = [command scriptErrorNumber];
+        NSString *message = [command scriptErrorString];
         if (index != NSNotFound) {
             [document setScriptActiveSheet:[[document scriptAllSheets] objectAtIndex:index]];
             [document setScriptSelection:selection];
         }
+        [command setScriptErrorNumber:number];
+        [command setScriptErrorString:message];
     }
     return YES;
+}
+
+static BOOL IWSSetOffTheActiveSheet(NSSetCommand *command)
+{
+    if (!IWSSetsItemLayout(command)) return NO;
+    id receivers = [command evaluatedReceivers];
+    id item = [receivers isKindOfClass:[NSArray class]] ? [receivers firstObject] : receivers;
+    return IWSPerformOffTheShownSheet(command, IWSSheetOfItem(item));
+}
+
+// make new shape at sheet 2 of document 1 (or in a group there), while the
+// window shows another sheet: iWork shows the sheet that it makes the item
+// on, and selects the new item. The window is put back as it was, the
+// sheet it showed and what was selected there, as for a size set above.
+static BOOL IWSMakeOffTheActiveSheet(NSCreateCommand *command)
+{
+    id location = [command arguments][@"Location"], container = nil;
+    if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
+        [location setInsertionClassDescription:[NSScriptClassDescription classDescriptionForClass:NSClassFromString(@"TMAScriptInfoProxy")]];
+        [location evaluate];
+        container = [location insertionContainer];
+    } else if ([location isKindOfClass:[NSScriptObjectSpecifier class]]) {
+        container = [location objectsByEvaluatingSpecifier];
+    } else {
+        container = IWSCommandSubject(command);
+    }
+    if ([container isKindOfClass:[NSArray class]]) container = [container firstObject];
+    if (![container isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")]) return NO;
+    return IWSPerformOffTheShownSheet(command, IWSSheetOfItem(container));
+}
+
+// delete chart 1 of sheet 2 of document 1, while the window shows another
+// sheet: iWork deletes an item as the Delete key does, so it shows the
+// item's sheet first. The window is put back as it was. (Commands.m offers
+// deletes of items before it opens the group that the command is undone in.)
+static BOOL IWSDeleteOffTheActiveSheet(NSDeleteCommand *command)
+{
+    NSScriptObjectSpecifier *key = [command keySpecifier];
+    id containers = [command evaluatedReceivers];
+    if (!key || !containers) return NO;
+    id items = [key objectsByEvaluatingWithContainers:containers];
+    id item = [items isKindOfClass:[NSArray class]] ? [items firstObject] : items;
+    if (![item isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return NO;
+    return IWSPerformOffTheShownSheet(command, IWSSheetOfItem(item));
+}
+
+// update date fields document 1 [to date]
+// Update All in the pop-over of a date: every date of the document, in any
+// text, gets the date, in its own styles, in one step. (The pop-over gives
+// them its own date; without one a script gives them now, as Set to Today.)
+- (id)handleUpdateDateFieldsScriptCommand:(NSScriptCommand *)command
+{
+    id date = [[command evaluatedArguments] objectForKey:@"Date"] ?: [NSDate date];
+    if (![date isKindOfClass:[NSDate class]]) return IWSFail(errAECoercionFail, @"Date fields are updated to a date.");
+    id root = [self documentRoot];
+    // The text of the document, and that of the headers and footers, which
+    // isn't part of it for iWork's own Update All.
+    NSMutableOrderedSet *texts = [NSMutableOrderedSet orderedSet];
+    for (id storage in [root modelEnumeratorForObjectsOfClass:NSClassFromString(@"TSWPStorage")]) [texts addObject:storage];
+    for (id sheet in [root sheets]) {
+        [texts addObjectsFromArray:[sheet headerStorages]];
+        [texts addObjectsFromArray:[sheet footerStorages]];
+    }
+    NSMutableArray *storages = [NSMutableArray array], *fields = [NSMutableArray array];
+    for (id storage in texts) {
+        if (![storage isKindOfClass:NSClassFromString(@"TSWPStorage")]) continue;
+        for (id field in [storage smartFieldsWithAttributeKind:TSWPSmartFieldAttribute intersectingRange:NSMakeRange(0, [storage length])]) {
+            if (![field isKindOfClass:NSClassFromString(@"TSWPDateTimeSmartField")]) continue;
+            [storages addObject:storage];
+            [fields addObject:field];
+        }
+    }
+    if (![fields count]) return nil;
+    IWSPerformGrouped(root, ^{
+        // From the end of each text, so that a date whose text grows doesn't
+        // move the ones still to come.
+        for (NSUInteger index = [fields count]; index-- > 0;) {
+            id field = fields[index], storage = storages[index];
+            id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:[field range]];
+            IWSEnqueueKeepingSelection(root, [[NSClassFromString(@"TSWPUpdateDateTimeFieldCommand") alloc] initWithStorage:storage selection:selection dateTimeField:field date:date dateStyle:[field dateStyle] timeStyle:[field timeStyle]]);
+        }
+    });
+    return nil;
 }
 
 + (void)load
@@ -543,6 +1119,34 @@ static BOOL IWSSetOffTheActiveSheet(NSSetCommand *command)
     IWSRegisterCommandHandler([NSSetCommand class], ^BOOL (id command) {
         return IWSSetOffTheActiveSheet(command);
     });
+    IWSRegisterCommandHandler([NSCreateCommand class], ^BOOL (id command) {
+        return IWSMakeOffTheActiveSheet(command);
+    });
+    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL (id command) {
+        return IWSDeleteOffTheActiveSheet(command);
+    });
+}
+
+@end
+
+// The command that changes the printer and paper finds the document through
+// its command controller. In a group of commands that are performed as they
+// come (as a script's are), it is committed before it has one: it changed
+// nothing, and Undo then put in the paper that it was to replace. It finds
+// the document through its context instead.
+@interface IWSPrinterOptionsCommand : NSObject
+@end
+
+@implementation IWSPrinterOptionsCommand
+
+- (id)documentRoot
+{
+    return ZKOrig(id) ?: [[(id)self context] documentRoot];
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSPrinterOptionsCommand", "TNCommandSetDocumentPrinterOptions");
 }
 
 @end
@@ -575,6 +1179,7 @@ static BOOL IWSCanChangeFilter(id tableProxy)
 }
 - (id)initWithTable:(id)tableProxy index:(NSUInteger)index;
 - (void)iwsDelete;
+- (void)iwsChange:(NSDictionary *)given;
 @end
 
 @implementation IWSFilterRule
@@ -640,6 +1245,82 @@ static BOOL IWSCanChangeFilter(id tableProxy)
     return [[self iwsRule] isEnabled];
 }
 
+// The cell that the condition of a rule tests, and the cell it is seen from,
+// as the Sort & Filter pane makes them: the first cell of the rule's column,
+// seen from the first cell of the second column.
+static IWSCellID IWSFilterHost(void)
+{
+    return (IWSCellID){ 0, 1, 0 };
+}
+
+static IWSCellReference IWSFilterSubject(id tableProxy, unsigned char column)
+{
+    return (IWSCellReference){ { 0, column, 0 }, [[[tableProxy tableInfo] tableModel] tableID] };
+}
+
+- (NSDictionary *)iwsCondition
+{
+    id rule = [self iwsRule];
+    return rule ? IWSConditionOfPredicate([rule predicate], IWSFilterHost(), _table) : nil;
+}
+
+- (id)scriptCondition { return [self iwsCondition][IWSConditionKey]; }
+- (void)setScriptCondition:(id)value { [self iwsChange:@{IWSConditionKey: value ?: [NSNull null]}]; }
+
+- (id)scriptValue { return IWSConditionDescriptor([self iwsCondition][IWSConditionValueKey]); }
+- (void)setScriptValue:(id)value { [self iwsChange:@{IWSConditionValueKey: value ?: [NSNull null]}]; }
+
+- (id)scriptSecondValue { return IWSConditionDescriptor([self iwsCondition][IWSConditionSecondValueKey]); }
+- (void)setScriptSecondValue:(id)value { [self iwsChange:@{IWSConditionSecondValueKey: value ?: [NSNull null]}]; }
+
+- (id)scriptUnit { return [self iwsCondition][IWSConditionUnitKey]; }
+- (void)setScriptUnit:(id)value { [self iwsChange:@{IWSConditionUnitKey: value ?: [NSNull null]}]; }
+
+- (BOOL)scriptAgo { return [[self iwsCondition][IWSConditionAgoKey] boolValue]; }
+- (void)setScriptAgo:(BOOL)flag { [self iwsChange:@{IWSConditionAgoKey: [NSNumber numberWithBool:flag]}]; }
+
+// Changes the condition of the rule, and whether it is in use: a new rule
+// takes its place, as the Sort & Filter pane does it.
+- (void)iwsChange:(NSDictionary *)given
+{
+    NSUInteger filter, index;
+    if (!IWSCanChangeFilter(_table) || ![self iwsGetFilter:&filter rule:&index]) return;
+    id rule = [self iwsRule], tableInfo = [_table tableInfo];
+    unsigned char column = [rule columnIndexForFilterRuleInTableModel:[tableInfo tableModel]];
+    NSMutableDictionary *condition = [NSMutableDictionary dictionary];
+    for (NSString *key in given) if (IWSIsConditionKey(key)) condition[key] = given[key];
+    id predicate = [rule predicate];
+    if ([condition count]) predicate = IWSPredicateWithCondition(condition, [self iwsCondition], IWSFilterSubject(_table, column), IWSFilterHost(), _table, NO);
+    if (!predicate) return;
+    id changed = [[NSClassFromString(@"TSTTableFilterRule") alloc] initWithFormulaPredicate:predicate];
+    [changed setEnabled:given[@"scriptEnabled"] ? [given[@"scriptEnabled"] boolValue] : [rule isEnabled]];
+    IWSEnqueue(IWSDocumentRoot(tableInfo), [[NSClassFromString(@"TSTCommandModifyFilterRule") alloc] initWithTableInfo:tableInfo rule:changed atIndex:index inFilter:filter]);
+}
+
+// Read in one go; a unit the rule doesn't have is left out (Cocoa can't put
+// missing value in a record for a property of that type).
+- (NSDictionary *)scriptingProperties
+{
+    NSMutableDictionary *properties = [NSMutableDictionary dictionary];
+    for (NSString *key in @[@"classCode", @"scriptName", @"scriptColumn", @"scriptEnabled", IWSConditionKey, IWSConditionValueKey, IWSConditionSecondValueKey, IWSConditionUnitKey, IWSConditionAgoKey]) {
+        id value = [self valueForKey:key];
+        if (value) properties[key] = value;
+    }
+    return properties;
+}
+
+// Several properties at once change the rule in one step, so that a
+// condition and its values can change together.
+- (void)setScriptingProperties:(NSDictionary *)properties
+{
+    NSMutableDictionary *coerced = [NSMutableDictionary dictionary];
+    for (NSString *key in properties) {
+        id value = [self coerceValue:properties[key] forKey:key];
+        if (value) coerced[key] = value;
+    }
+    [self iwsChange:coerced];
+}
+
 - (void)setScriptEnabled:(BOOL)flag
 {
     NSUInteger filter, rule;
@@ -676,23 +1357,51 @@ static BOOL IWSCanChangeFilter(id tableProxy)
     return rules;
 }
 
-// make new filter rule at end of filter rules of table 1 with data cell "C2" of table 1
-// The rule that the Quick Filter makes: it shows the rows that have, in the
-// column of that cell, the value of that cell.
+// make new filter rule at end of filter rules of table 1 with properties {column: column 3 of table 1, condition: number greater than, value: 100}
+// A rule with any condition that the Sort & Filter pane offers, on a column
+// of the table. With data a cell of the table instead, the rule that the
+// Quick Filter makes: it shows the rows that have, in the column of that
+// cell, the value of that cell.
+static id IWSEvaluated(id value)
+{
+    if ([value isKindOfClass:[NSAppleEventDescriptor class]] && [value descriptorType] == typeObjectSpecifier) value = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:value];
+    if ([value isKindOfClass:[NSScriptObjectSpecifier class]]) value = [value objectsByEvaluatingSpecifier];
+    return value;
+}
+
 - (id)iwsMakeFilterRule:(NSCreateCommand *)command
 {
-    id data = [[command evaluatedArguments] objectForKey:@"ObjectData"];
-    if ([data isKindOfClass:[NSAppleEventDescriptor class]]) data = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:data];
-    if ([data isKindOfClass:[NSScriptObjectSpecifier class]]) data = [data objectsByEvaluatingSpecifier];
-    if (![data isKindOfClass:NSClassFromString(@"TMAScriptCellWrapper")] || [[data tableInfoProxy] tableInfo] != [self tableInfo]) {
-        return IWSFail(errAEParamMissed, @"A filter rule is made with data a cell of the table: the rule shows the rows that have that cell's value in its column.");
+    id data = IWSEvaluated([[command evaluatedArguments] objectForKey:@"ObjectData"]);
+    NSDictionary *properties = [command resolvedKeyDictionary];
+    IWSFilterRule *prototype = [[IWSFilterRule alloc] initWithTable:self index:0];
+    NSMutableDictionary *given = [NSMutableDictionary dictionary];
+    for (NSString *key in properties) given[key] = [prototype coerceValue:properties[key] forKey:key] ?: [NSNull null];
+    if (!data && !given[@"scriptColumn"]) {
+        return IWSFail(errAEParamMissed, @"A filter rule is made with properties that give its column and condition ({column: column 3 of table 1, condition: number greater than, value: 100}), or with data a cell of the table, for the rule that the Quick Filter makes.");
     }
     if (!IWSCanChangeFilter(self)) return nil;
-    id tableInfo = [self tableInfo], model = [tableInfo tableModel], cell = nil;
-    unsigned char column = [data cellRange].origin.column;
-    [data p_getCell:&cell];
-    id rule = cell ? [NSClassFromString(@"TSTTableFilterRule") ruleWhereValuesInTable:model inColumn:column matchCell:cell] : nil;
+    id tableInfo = [self tableInfo], model = [tableInfo tableModel], rule = nil;
+    unsigned char column = 0;
+    if (data) {
+        if (![data isKindOfClass:NSClassFromString(@"TMAScriptCellWrapper")] || [[data tableInfoProxy] tableInfo] != tableInfo) {
+            return IWSFail(errAEParamMissed, @"A filter rule is made with data a cell of the table: the rule shows the rows that have that cell's value in its column.");
+        }
+        id cell = nil;
+        column = [data cellRange].origin.column;
+        [data p_getCell:&cell];
+        rule = cell ? [NSClassFromString(@"TSTTableFilterRule") ruleWhereValuesInTable:model inColumn:column matchCell:cell] : nil;
+    } else {
+        id columnObject = IWSEvaluated(given[@"scriptColumn"]);
+        if (![columnObject isKindOfClass:NSClassFromString(@"TMAScriptColumnWrapper")] || [[columnObject tableInfoProxy] tableInfo] != tableInfo) {
+            return IWSFail(errAECoercionFail, @"The column of a filter rule must be a column of its table.");
+        }
+        column = [columnObject cellRange].origin.column;
+        id predicate = IWSPredicateWithCondition(given, nil, IWSFilterSubject(self, column), IWSFilterHost(), self, NO);
+        if (!predicate) return nil;
+        rule = [[NSClassFromString(@"TSTTableFilterRule") alloc] initWithFormulaPredicate:predicate];
+    }
     if (!rule) return IWSFail(errAEEventFailed, @"The filter rule couldn't be made.");
+    if (given[@"scriptEnabled"]) [rule setEnabled:[given[@"scriptEnabled"] boolValue]];
     id filterSet = [model filterSet];
     NSUInteger filter = [filterSet firstFilterIndexForColumn:column inTable:model];
     if (filter == NSNotFound || filter >= [filterSet filterCount]) filter = [filterSet newFilterIndex];

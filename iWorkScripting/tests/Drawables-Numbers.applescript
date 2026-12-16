@@ -171,12 +171,9 @@ on testItems(theDocument)
 			on error message number errorNumber
 				if errorNumber is not -10000 then error message number errorNumber
 			end try
-			try
-				set shape type of theShape to custom
-				error "Drawables test failed: custom shape type accepted"
-			on error message number errorNumber
-				if errorNumber is not -10000 then error message number errorNumber
-			end try
+			-- Custom is Make Editable: the outline becomes points to edit.
+			set shape type of theShape to custom
+			if shape type of theShape is not custom then error "Drawables test failed: shape not made editable"
 			set shape type of theShape to callout
 			set corner radius of theShape to 8
 			my checkNear("callout corner radius", corner radius of theShape, 8)
@@ -566,6 +563,31 @@ on testGeometry(theDocument)
 			set properties of newShape to {opacity:50, position:{400, 600}, width:40}
 			my check("set properties: size, position and others", {position of newShape, width of newShape, height of newShape, opacity of newShape}, {{400, 600}, 40, 70, 50})
 			my check("the sheet shown and the selection stay", {name of active sheet of theDocument, name of selection range of here}, {name of firstSheet, "B2:B2"})
+
+			-- Making items on a sheet that isn't showing doesn't show it, and leaves the selection as it is.
+			set countBefore to count iWork items of theSheet
+			set made to {}
+			set end of made to make new shape at theSheet with properties {position:{600, 500}, width:30, height:30}
+			set end of made to make new text item at theSheet with properties {object text:"Not shown", position:{600, 550}}
+			set end of made to make new line at theSheet with properties {start point:{600, 600}, end point:{650, 620}}
+			set end of made to make new image at theSheet with properties {file:POSIX file (my imagePath), position:{600, 650}, width:50}
+			set end of made to make new table at theSheet with properties {name:"Not shown", row count:2, column count:2, position:{700, 500}}
+			set end of made to make new chart at theSheet with properties {position:{700, 650}}
+			set end of made to make new shape at end of shapes of theSheet with properties {position:{650, 500}, width:30, height:30}
+			tell theSheet to set end of made to make new text item with properties {object text:"Told", position:{650, 550}}
+			my check("the sheet shown and the selection stay when items are made on another sheet", {name of active sheet of theDocument, name of selection range of here}, {name of firstSheet, "B2:B2"})
+			my check("items made on a sheet that isn't showing", (count iWork items of theSheet) - countBefore, count made)
+			my check("an item made on a sheet that isn't showing is on it", {object text of item 2 of made, name of item 5 of made, exists table "Not shown" of theSheet}, {"Not shown", "Not shown", true})
+			my check("where an item made on a sheet that isn't showing is", position of item 1 of made, {600, 500})
+			set grouped to make new group at theSheet with data {item 1 of made, item 7 of made}
+			my check("a group made on a sheet that isn't showing", {count iWork items of grouped, name of active sheet of theDocument, name of selection range of here}, {2, name of firstSheet, "B2:B2"})
+			delete grouped
+			-- (Last first: the items are known by their place among the sheet's.)
+			delete item 8 of made
+			repeat with i from 6 to 2 by -1
+				delete item i of made
+			end repeat
+			my check("deleting on a sheet that isn't showing", {count iWork items of theSheet, name of active sheet of theDocument, name of selection range of here}, {countBefore, name of firstSheet, "B2:B2"})
 			delete here
 			delete newLine
 			delete newShape

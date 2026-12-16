@@ -1,8 +1,9 @@
 -- Exercises the terminology of the Keynote Additions suite: references to
 -- placeholders, slides (order, outline, backgrounds, transitions, current
 -- slide), master slides, builds, comments on slides, links, movies and sound,
--- export, the size of the slides and the variants of themes, and the
--- selection. Makes its own documents and closes them without saving.
+-- export, the presentation type and the soundtrack, the size of the slides
+-- and the variants of themes, and the selection. Makes its own documents and
+-- closes them without saving.
 -- Returns "OK", or raises an error that names the check that failed.
 
 property imagePath : missing value
@@ -29,6 +30,14 @@ on checkImageFile(what, aFile)
 	end try
 end checkImageFile
 
+on checkSameFile(what, aFile, thePath)
+	try
+		do shell script "cmp " & quoted form of POSIX path of aFile & " " & quoted form of thePath
+	on error
+		error "Keynote test failed: " & what
+	end try
+end checkSameFile
+
 -- The command is to fail, and with an error of the plugin's or of Cocoa's.
 on checkFailed(what, errorNumber)
 	if errorNumber is not in {-10000, -1700, -1728, -1715} then error "Keynote test failed: " & what & " (error " & errorNumber & ")"
@@ -51,6 +60,7 @@ on run
 			my testMedia(theDocument)
 			my testNotes(theDocument)
 			my testExport(theDocument)
+			my testPresentation(theDocument)
 			my testSelection(theDocument)
 			my testGeometry(theDocument)
 			my testSize()
@@ -90,6 +100,32 @@ on testPlaceholders(theDocument)
 				if message does not contain "body showing" then error "Keynote test failed: deleting the default body item doesn't say what to do"
 			end try
 			my check("default body item kept", count of iWork items of theSlide, 2)
+			try
+				delete text item 1 of theSlide
+				error "Keynote test failed: title deleted as a text item"
+			on error message number errorNumber
+				my checkFailed("title deleted as a text item", errorNumber)
+				if message does not contain "title showing" then error "Keynote test failed: deleting the title as a text item doesn't say what to do"
+			end try
+			tell theSlide to make new shape
+			try
+				delete every iWork item of theSlide
+				error "Keynote test failed: every item deleted with the placeholders"
+			on error message number errorNumber
+				my checkFailed("every item deleted with the placeholders", errorNumber)
+			end try
+			my check("placeholders kept", {title showing, body showing, count of iWork items} of theSlide, {true, true, 3})
+			delete shape 1 of theSlide
+			set slide number showing of theSlide to true
+			try
+				delete text item 3 of theSlide
+				error "Keynote test failed: slide number deleted"
+			on error message number errorNumber
+				my checkFailed("slide number deleted", errorNumber)
+				if message does not contain "slide number showing" then error "Keynote test failed: deleting the slide number doesn't say what to do"
+			end try
+			set slide number showing of theSlide to false
+			my check("shrink text to fit of a placeholder", shrink text to fit of default body item of theSlide, true)
 			set hiddenBody to make new slide at end of slides of theDocument with properties {base slide:master slide "Title - Center" of theDocument}
 			try
 				set object text of default body item of hiddenBody to "Hidden text"
@@ -156,6 +192,28 @@ on testSlides(theDocument)
 			my check("a slide moved to the end is at the first level", indent level of every slide of theDocument, {1, 1, 1, 1})
 			my check("order after outline", name of base slide of every slide of theDocument, {"Title & Bullets", "Quote", "Blank", "Photo"})
 
+			-- a collapsed slide takes the slides indented under it when it moves
+			set indent level of slide 3 of theDocument to 2
+			my check("not collapsed", collapsed of every slide of theDocument, {false, false, false, false})
+			set collapsed of slide 2 of theDocument to true
+			my check("collapsed", {collapsed of slide 2 of theDocument, collapsed of master slide 1 of theDocument}, {true, missing value})
+			move slide 2 of theDocument to after slide 4 of theDocument
+			my check("a collapsed slide moved with its group", {name of base slide of every slide of theDocument, indent level of every slide of theDocument}, {{"Title & Bullets", "Photo", "Quote", "Blank"}, {1, 1, 1, 2}})
+			move slide 3 of theDocument to beginning of slides of theDocument
+			my check("moved before the others with its group", {name of base slide of every slide of theDocument, indent level of every slide of theDocument}, {{"Quote", "Blank", "Title & Bullets", "Photo"}, {1, 2, 1, 1}})
+			set collapsed of slide 1 of theDocument to false
+			move slide 1 of theDocument to end of slides of theDocument
+			my check("a slide that isn't collapsed moved alone", {name of base slide of every slide of theDocument, indent level of every slide of theDocument}, {{"Blank", "Title & Bullets", "Photo", "Quote"}, {1, 1, 1, 1}})
+			try
+				set collapsed of slide 1 of theDocument to true
+				error "Keynote test failed: slide without a group collapsed"
+			on error message number errorNumber
+				my checkFailed("slide without a group collapsed", errorNumber)
+			end try
+			move slide 4 of theDocument to after slide 2 of theDocument
+			move slide 1 of theDocument to after slide 3 of theDocument
+			my check("order after groups", name of base slide of every slide of theDocument, {"Title & Bullets", "Quote", "Blank", "Photo"})
+
 			-- skipped, slide number
 			set skipped of slide 2 of theDocument to true
 			my check("skipped", skipped of every slide of theDocument, {false, true, false, false})
@@ -185,6 +243,45 @@ on testSlides(theDocument)
 			my check("transition", {transition effect, transition duration} of (get transition properties of slide 2 of theDocument), {dissolve, 1.0})
 			set transition properties of slide 2 of theDocument to {transition effect:magic move, transition duration:1.0, transition delay:0.0}
 			my check("transition duration equal to the slide's", {transition effect, transition duration} of (get transition properties of slide 2 of theDocument), {magic move, 1.0})
+
+			-- the options of the transition
+			set theSlide to slide 2 of theDocument
+			set text matching of theSlide to "by word"
+			set fade unmatched objects of theSlide to false
+			set transition acceleration of theSlide to "ease out"
+			my check("magic move options", {text matching, fade unmatched objects, transition acceleration, transition direction} of theSlide, {"By Word", false, "Ease Out", missing value})
+			try
+				set transition direction of theSlide to "Left to Right"
+				error "Keynote test failed: direction of magic move"
+			on error message number errorNumber
+				my checkFailed("direction of magic move", errorNumber)
+			end try
+			set transition properties of theSlide to {transition effect:push}
+			set transition direction of theSlide to "left to right"
+			my check("transition direction", {transition direction, text matching} of theSlide, {"Left to Right", missing value})
+			try
+				set transition direction of theSlide to "Nowhere"
+				error "Keynote test failed: unknown transition direction"
+			on error message number errorNumber
+				my checkFailed("unknown transition direction", errorNumber)
+				if message does not contain "Top to Bottom" then error "Keynote test failed: unknown transition direction doesn't list the directions"
+			end try
+			set transition properties of theSlide to {transition effect:fade through color}
+			set transition color of theSlide to {65535, 0, 0}
+			my checkColor("transition color", transition color of theSlide, {65535, 0, 0})
+			set transition properties of theSlide to {transition effect:twist}
+			set twistiness of theSlide to 7.5
+			my check("twistiness", twistiness of theSlide, 7.5)
+			set transition properties of theSlide to {transition effect:cube}
+			set transition bounce of theSlide to true
+			my check("transition bounce", transition bounce of theSlide, true)
+			try
+				set twistiness of theSlide to 20
+				error "Keynote test failed: twistiness of a cube"
+			on error message number errorNumber
+				my checkFailed("twistiness of a cube", errorNumber)
+			end try
+			my check("master slides have no transition", transition direction of master slide 1 of theDocument, missing value)
 			set transition properties of slide 2 of theDocument to {transition effect:no transition effect}
 
 			-- current slide
@@ -296,6 +393,28 @@ on testMasters(theDocument)
 			set fill color of shape 1 of theMaster to {65535, 0, 0}
 			my checkColor("master shape fill", fill color of shape 1 of theMaster, {65535, 0, 0})
 			my check("slides don't count their master's items", count of iWork items of slide 3 of theDocument, 0)
+			-- made, sized and locked in the document, without the window
+			-- going to the master slide: what is selected stays selected
+			tell slide 1 of theDocument to set selectedShape to make new shape
+			set selection of theDocument to selectedShape
+			tell theMaster
+				set theImage to make new image with properties {file:POSIX file imagePath}
+				set theTable to make new table with properties {row count:2, column count:2}
+				set theLine to make new line
+			end tell
+			my check("items made on master", {count of images of theMaster, count of tables of theMaster, count of lines of theMaster}, {1, 1, 1})
+			set {imageWidth, imageHeight} to {width, height} of theImage
+			set width of theImage to imageWidth * 2
+			my check("master image keeps its proportions", height of theImage, imageHeight * 2)
+			set height of shape 1 of theMaster to 90
+			set locked of shape 1 of theMaster to true
+			my check("master shape sized and locked", {width, height, locked} of shape 1 of theMaster, {80, 90, true})
+			set locked of shape 1 of theMaster to false
+			my check("selection kept by changes to master", selection of theDocument, {selectedShape})
+			delete theImage
+			delete theTable
+			delete theLine
+			delete selectedShape
 			delete shape 1 of theMaster
 			my check("delete on master", count of shapes of theMaster, 0)
 			try
@@ -427,6 +546,96 @@ on testBuilds(theDocument)
 			delete every build of theSlide
 			my check("delete every", count of builds of theSlide, 0)
 			my check("master slides have no builds", count of builds of master slide 1 of theDocument, 0)
+
+			-- the options of the effect
+			make new build at theSlide with properties {target:shape1, effect:"Move In", direction:"top to bottom", bounce:false}
+			my check("make with options", {direction, bounce, text delivery, text delivery order} of build 1 of theSlide, {"Top to Bottom", false, "By Object", missing value})
+			my check("options the effect hasn't", {decay, repetitions, intensity, build scale, opacity, rotation angle, end position, acceleration, delivery start, delivery end} of build 1 of theSlide, {missing value, missing value, missing value, missing value, missing value, missing value, missing value, missing value, missing value, missing value})
+			set direction of build 1 of theSlide to "Right to Left"
+			set bounce of build 1 of theSlide to true
+			set text delivery of build 1 of theSlide to "by word"
+			set text delivery order of build 1 of theSlide to "From Center"
+			my check("set options", {direction, bounce, text delivery, text delivery order} of build 1 of theSlide, {"Right to Left", true, "By Word", "From Center"})
+			try
+				set direction of build 1 of theSlide to "Nowhere"
+				error "Keynote test failed: unknown direction"
+			on error message number errorNumber
+				my checkFailed("unknown direction", errorNumber)
+				if message does not contain "Left to Right" then error "Keynote test failed: unknown direction doesn't list the directions"
+			end try
+			set text delivery of build 1 of theSlide to "By Object"
+			try
+				set text delivery order of build 1 of theSlide to "Random"
+				error "Keynote test failed: order of text delivered by object"
+			on error message number errorNumber
+				my checkFailed("order of text delivered by object", errorNumber)
+			end try
+			make new build at theSlide with properties {target:shape1, kind:build out, effect:"Disappear"}
+			my check("an effect without options", {direction, bounce, text delivery} of build 2 of theSlide, {missing value, missing value, missing value})
+			try
+				set bounce of build 2 of theSlide to true
+				error "Keynote test failed: an option the effect hasn't"
+			on error message number errorNumber
+				my checkFailed("an option the effect hasn't", errorNumber)
+			end try
+			delete build 2 of theSlide
+			make new build at theSlide with properties {target:shape1, kind:action, effect:"Rotate", direction:"Counterclockwise", rotation angle:720, acceleration:"ease in"}
+			my check("rotate", {direction, rotation angle, acceleration} of build 2 of theSlide, {"Counterclockwise", 720.0, "Ease In"})
+			make new build at theSlide with properties {target:shape1, kind:action, effect:"Scale", build scale:75}
+			my check("scale", {build scale, acceleration} of build 3 of theSlide, {75.0, "Ease Both"})
+			make new build at theSlide with properties {target:shape1, kind:action, effect:"Opacity", opacity:20}
+			my check("opacity", opacity of build 4 of theSlide, 20.0)
+			make new build at theSlide with properties {target:shape1, kind:action, effect:"Move", end position:{400, 300}}
+			my check("move", end position of build 5 of theSlide, {400, 300})
+			set end position of build 5 of theSlide to {350, 250}
+			my check("set end position", end position of build 5 of theSlide, {350, 250})
+			make new build at theSlide with properties {target:shape1, kind:action, effect:"Jiggle", intensity:"large"}
+			my check("jiggle", intensity of build 6 of theSlide, "Large")
+			make new build at theSlide with properties {target:shape1, kind:action, effect:"Bounce", repetitions:7, decay:false}
+			my check("bounce", {repetitions, decay} of build 7 of theSlide, {7, false})
+			make new build at theSlide with properties {target:shape1, kind:action, effect:"Pulse", build scale:150}
+			my check("pulse", build scale of build 8 of theSlide, 150.0)
+			repeat with theCase in {{"repetitions", 1000}, {"pulse", 99}, {"intensity", "huge"}, {"opacity", 120}}
+				try
+					if item 1 of theCase is "repetitions" then set repetitions of build 7 of theSlide to item 2 of theCase
+					if item 1 of theCase is "pulse" then set build scale of build 8 of theSlide to item 2 of theCase
+					if item 1 of theCase is "intensity" then set intensity of build 6 of theSlide to item 2 of theCase
+					if item 1 of theCase is "opacity" then set opacity of build 4 of theSlide to item 2 of theCase
+					error "Keynote test failed: " & item 1 of theCase & " out of range"
+				on error message number errorNumber
+					my checkFailed(item 1 of theCase & " out of range", errorNumber)
+				end try
+			end repeat
+			delete (every build of theSlide whose kind is action)
+
+			-- steps
+			make new build at theSlide with properties {target:shape2, effect:"Dissolve", delivery:"By Paragraph"}
+			my check("steps", {count of build steps of build 2 of theSlide, delivery start of build 2 of theSlide, delivery end of build 2 of theSlide}, {2, 1, 2})
+			my check("steps of a build all at once", order of every build step of build 1 of theSlide, {1})
+			my check("step properties", properties of build step 2 of build 2 of theSlide, {class:build step, index:2, trigger:on click, build delay:0.0, order:3})
+			set trigger of build step 2 of build 2 of theSlide to after previous build
+			set build delay of build step 2 of build 2 of theSlide to 1.5
+			my check("set step", {trigger, build delay} of build step 2 of build 2 of theSlide, {after previous build, 1.5})
+			my check("the first step is the build's", {trigger, build delay} of build 2 of theSlide, {on click, 0.0})
+			set order of build step 1 of build 2 of theSlide to 1
+			my check("step order", {effect of every build of theSlide, order of every build step of build 1 of theSlide}, {{"Dissolve", "Move In"}, {1, 3}})
+			try
+				set order of build step 2 of build 1 of theSlide to 1
+				error "Keynote test failed: a step before the one before it"
+			on error message number errorNumber
+				my checkFailed("a step before the one before it", errorNumber)
+			end try
+			move build 2 of theSlide to beginning of builds of theSlide
+			my check("move a build with its steps apart", {effect of every build of theSlide, order of every build step of build 2 of theSlide}, {{"Move In", "Dissolve"}, {2, 3}})
+			set delivery start of build 2 of theSlide to 2
+			my check("delivery start", {delivery start, delivery end, count of build steps} of build 2 of theSlide, {2, 2, 1})
+			try
+				set delivery end of build 2 of theSlide to 1
+				error "Keynote test failed: delivery end before the start"
+			on error message number errorNumber
+				my checkFailed("delivery end before the start", errorNumber)
+			end try
+			delete every build of theSlide
 		end using terms from
 	end tell
 end testBuilds
@@ -471,6 +680,36 @@ on testComments(theDocument)
 			delete every comment of theSlide
 			my check("delete every comment", count of comments of theSlide, 0)
 			my check("items untouched", count of iWork items of theSlide, itemCount)
+
+			-- An item has one comment at most, which isn't one of its slide's.
+			tell theSlide to set theShape to make new shape
+			set itemComment to make new comment at theShape with properties {text:"On the shape"}
+			my check("make item comment", itemComment, comment 1 of theShape)
+			my check("item comment", {text, position, highlighted text} of comment 1 of theShape, {"On the shape", missing value, missing value})
+			my check("item comment isn't the slide's", count of comments of theSlide, 0)
+			try
+				make new comment at theShape with properties {text:"Again"}
+				error "Keynote test failed: second comment on an item"
+			on error message number errorNumber
+				my checkFailed("second comment on an item", errorNumber)
+			end try
+			set text of comment 1 of theShape to "Changed"
+			my check("set item comment", text of comment 1 of theShape, "Changed")
+			tell theSlide to set theTable to make new table
+			try
+				make new comment at theTable with properties {text:"Cells have comments"}
+				error "Keynote test failed: comment on a table"
+			on error message number errorNumber
+				my checkFailed("comment on a table", errorNumber)
+			end try
+			delete theTable
+			tell base slide of theSlide to set masterShape to make new shape
+			make new comment at masterShape with properties {text:"On the master"}
+			my check("comment on a master item", text of every comment of masterShape, {"On the master"})
+			delete masterShape
+			delete comment 1 of theShape
+			my check("delete item comment", {count of comments of theShape, exists theShape}, {0, true})
+			delete theShape
 		end using terms from
 	end tell
 end testComments
@@ -558,6 +797,15 @@ on testMedia(theDocument)
 			delete audio clip 1 of theSlide
 			delete movie 1 of theSlide
 			my check("media deleted", {count of movies of theSlide, count of audio clips of theSlide}, {0, 0})
+
+			-- made from a file, like an image
+			make new movie at theSlide with properties {file:POSIX file moviePath, width:100}
+			make new audio clip at theSlide with properties {file:POSIX file soundPath}
+			my check("made with file", {file name of movie 1 of theSlide, width of movie 1 of theSlide, file name of audio clip 1 of theSlide}, {"Fish.mov", 100, "Glass.aiff"})
+			my checkSameFile("file of a movie", get file of movie 1 of theSlide, moviePath)
+			my checkSameFile("file of an audio clip", get file of audio clip 1 of theSlide, soundPath)
+			delete audio clip 1 of theSlide
+			delete movie 1 of theSlide
 		end using terms from
 	end tell
 end testMedia
@@ -621,7 +869,9 @@ on testNotes(theDocument)
 end testNotes
 
 -- Export takes the options of the Export panel: the presenter notes in a
--- PDF, the skipped slides in a PDF and in slide images.
+-- PDF, the skipped slides in a PDF and in slide images; and those of the
+-- Print panel: handouts, a grid or an outline, slide numbers, the date, a
+-- range of slides.
 on testExport(theDocument)
 	set exportFolder to POSIX path of (path to temporary items) & "Keynote Test Export/"
 	do shell script "rm -rf " & quoted form of exportFolder & "; mkdir -p " & quoted form of exportFolder
@@ -632,14 +882,35 @@ on testExport(theDocument)
 			export theDocument to POSIX file (exportFolder & "notes.pdf") as PDF with properties {export style:SlideWithNotes}
 			export theDocument to POSIX file (exportFolder & "slides.pdf") as PDF with properties {export style:IndividualSlides}
 			export theDocument to POSIX file (exportFolder & "all.pdf") as PDF with properties {export style:SlideWithNotes, skipped slides:true}
+			export theDocument to POSIX file (exportFolder & "handouts.pdf") as PDF with properties {export style:Handouts, slides per page:2, presenter notes:true}
+			export theDocument to POSIX file (exportFolder & "grid.pdf") as PDF with properties {export style:grid, slides per page:2, slide numbers:true, date:true}
+			export theDocument to POSIX file (exportFolder & "outline.pdf") as PDF with properties {export style:Outline}
+			export theDocument to POSIX file (exportFolder & "range.pdf") as PDF with properties {slide range:{1, 2}, PDF image quality:Best}
+			export theDocument to POSIX file (exportFolder & "locked.pdf") as PDF with properties {export style:Handouts, password:"secret", password hint:"A word"}
 			try
-				export theDocument to POSIX file (exportFolder & "handouts.pdf") as PDF with properties {export style:Handouts}
-				error "Keynote test failed: handouts exported"
+				export theDocument to POSIX file (exportFolder & "five.pdf") as PDF with properties {export style:grid, slides per page:5}
+				error "Keynote test failed: a grid of 5 slides per page exported"
 			on error message number errorNumber
-				my checkFailed("handouts exported", errorNumber)
+				my checkFailed("a grid of 5 slides per page exported", errorNumber)
+			end try
+			try
+				export theDocument to POSIX file (exportFolder & "nine.pdf") as PDF with properties {slide range:{2, 9}}
+				error "Keynote test failed: slides 2 to 9 of 4 exported"
+			on error message number errorNumber
+				my checkFailed("slides 2 to 9 of 4 exported", errorNumber)
+			end try
+			try
+				export theDocument to POSIX file (exportFolder & "range.pptx") as Microsoft PowerPoint with properties {slide range:{1, 2}}
+				error "Keynote test failed: PowerPoint of a range of slides"
+			on error message number errorNumber
+				my checkFailed("PowerPoint of a range of slides", errorNumber)
 			end try
 			export theDocument to POSIX file (exportFolder & "images") as slide images with properties {image format:PNG}
 			export theDocument to POSIX file (exportFolder & "all images") as slide images with properties {image format:PNG, skipped slides:true}
+			export theDocument to POSIX file (exportFolder & "two images") as slide images with properties {image format:PNG, slide range:{1, 2}}
+			export theDocument to POSIX file (exportFolder & "small.m4v") as QuickTime movie with properties {movie format:small}
+			export theDocument to POSIX file (exportFolder & "narrow.m4v") as QuickTime movie with properties {width:320}
+			export theDocument to POSIX file (exportFolder & "low.mov") as QuickTime movie with properties {height:300, compression type:ProRes}
 			set skipped of slide 3 of theDocument to false
 			set presenter notes of slide 1 of theDocument to ""
 		end using terms from
@@ -647,18 +918,82 @@ on testExport(theDocument)
 	my check("PDF with notes", my pdfText(exportFolder & "notes.pdf"), "3 True")
 	my check("PDF without notes", my pdfText(exportFolder & "slides.pdf"), "3 False")
 	my check("PDF with skipped slides", my pdfText(exportFolder & "all.pdf"), "4 True")
+	my check("handouts with notes, 2 slides a page", my pdfText(exportFolder & "handouts.pdf"), "2 True")
+	my check("grid of 2 slides a page", my pdfText(exportFolder & "grid.pdf"), "2 False")
+	my check("outline", my pdfText(exportFolder & "outline.pdf"), "1 False")
+	my check("PDF of slides 1 to 2", my pdfText(exportFolder & "range.pdf"), "2 False")
+	my check("PDF with a password", my pdfText(exportFolder & "locked.pdf"), "locked")
 	my check("slide images", do shell script "ls " & quoted form of (exportFolder & "images") & " | wc -l | tr -d ' '", "3")
 	my check("slide images with skipped slides", do shell script "ls " & quoted form of (exportFolder & "all images") & " | wc -l | tr -d ' '", "4")
+	my check("images of slides 1 to 2", do shell script "ls " & quoted form of (exportFolder & "two images") & " | wc -l | tr -d ' '", "2")
+	my check("small movie", my movieSize(exportFolder & "small.m4v"), "480 360")
+	my check("movie 320 wide", my movieSize(exportFolder & "narrow.m4v"), "320 240")
+	my check("ProRes movie 300 high", my movieSize(exportFolder & "low.mov"), "400 300 apcn")
 	do shell script "rm -rf " & quoted form of exportFolder
 end testExport
 
--- The number of pages of a PDF, and whether it shows the notes.
+-- The Document inspector: the presentation type, the delays of a
+-- self-playing slideshow, and the soundtrack.
+on testPresentation(theDocument)
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			my check("presentation defaults", {presentation type, transition delay, build delay, soundtrack files, soundtrack playback} of theDocument, {normal, 5.0, 2.0, {}, off})
+			set presentation type of theDocument to self playing
+			set transition delay of theDocument to 3.5
+			set build delay of theDocument to 1
+			my check("self playing", {presentation type, transition delay, build delay} of theDocument, {self playing, 3.5, 1.0})
+			set presentation type of theDocument to links only
+			my check("links only", presentation type of theDocument, links only)
+			try
+				set build delay of theDocument to -1
+				error "Keynote test failed: negative delay"
+			on error message number errorNumber
+				my checkFailed("negative delay", errorNumber)
+			end try
+			set soundtrack files of theDocument to {POSIX file soundPath, POSIX file "/System/Library/Sounds/Ping.aiff"}
+			my check("soundtrack", {count of soundtrack files of theDocument, soundtrack playback of theDocument, soundtrack volume of theDocument}, {2, play once, 100})
+			my checkSameFile("soundtrack file", item 1 of (get soundtrack files of theDocument), soundPath)
+			set soundtrack playback of theDocument to loop
+			set soundtrack volume of theDocument to 40
+			my check("soundtrack options", {soundtrack playback, soundtrack volume} of theDocument, {loop, 40})
+			try
+				set soundtrack files of theDocument to {POSIX file imagePath}
+				error "Keynote test failed: picture in the soundtrack"
+			on error message number errorNumber
+				my checkFailed("picture in the soundtrack", errorNumber)
+			end try
+			try
+				set soundtrack volume of theDocument to 101
+				error "Keynote test failed: soundtrack volume 101"
+			on error message number errorNumber
+				my checkFailed("soundtrack volume 101", errorNumber)
+			end try
+			set soundtrack files of theDocument to {}
+			set presentation type of theDocument to normal
+			my check("no soundtrack", {count of soundtrack files of theDocument, presentation type of theDocument}, {0, normal})
+		end using terms from
+	end tell
+end testPresentation
+
+-- The width and height of a movie's picture, and its compression if it
+-- isn't H.264.
+on movieSize(thePath)
+	return do shell script "/usr/bin/python -c 'import sys
+from AVFoundation import AVAsset, AVMediaTypeVideo
+from Foundation import NSURL
+track = AVAsset.assetWithURL_(NSURL.fileURLWithPath_(sys.argv[1])).tracksWithMediaType_(AVMediaTypeVideo)[0]
+codec = \"apcn\" if \"apcn\" in str(track.formatDescriptions()[0]) else \"\"
+print (\"%d %d %s\" % (track.naturalSize().width, track.naturalSize().height, codec)).strip()' " & quoted form of thePath
+end movieSize
+
+-- The number of pages of a PDF, and whether it shows the notes; or that it
+-- is locked with a password.
 on pdfText(thePath)
 	return do shell script "/usr/bin/python -c 'import sys
 from Quartz import PDFDocument
 from Foundation import NSURL
 d = PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(sys.argv[1]))
-print d.pageCount(), u\"Notes to export\" in d.string()' " & quoted form of thePath
+print \"locked\" if d.isLocked() else \"%d %s\" % (d.pageCount(), u\"Notes to export\" in d.string())' " & quoted form of thePath
 end pdfText
 
 on testSelection(theDocument)
@@ -732,12 +1067,43 @@ on testSelection(theDocument)
 			my check("cells selected", theCells, range "B2:C3" of table 1 of theSlide)
 			delete table 1 of theSlide
 
+			-- master slides and their items are selected as the window edits
+			-- master slides; a slide is selected out of that mode again
+			set theMaster to master slide "Title & Bullets" of theDocument
+			set selection of theDocument to theMaster
+			my check("master slide selected", selection of theDocument, {theMaster})
+			set selection of theDocument to {text item 1 of theMaster, text item 2 of theMaster}
+			my check("items of a master slide selected", selection of theDocument, {text item 1 of theMaster, text item 2 of theMaster})
+			tell theMaster to set masterText to make new text item with properties {object text:"Hello master world"}
+			set selection of theDocument to word 2 of object text of masterText
+			set theText to selection of theDocument
+			my check("text of a master slide selected", {character offset of theText, length of theText}, {7, 6})
+			set selection of theDocument to {}
+			my check("nothing selected on the master slide", selection of theDocument, {theMaster})
+			delete masterText
+			set selection of theDocument to slide 3 of theDocument
+			my check("slide selected after master slides", {selection of theDocument, current slide of theDocument}, {{slide 3 of theDocument}, slide 3 of theDocument})
 			try
-				set selection of theDocument to text item 1 of master slide 1 of theDocument
-				error "Keynote test failed: item of a master slide selected"
+				set selection of theDocument to {theMaster, slide 1 of theDocument}
+				error "Keynote test failed: a master slide and a slide selected"
 			on error message number errorNumber
-				my checkFailed("item of a master slide selected", errorNumber)
+				my checkFailed("a master slide and a slide selected", errorNumber)
 			end try
+			try
+				set current slide of theDocument to theMaster
+				error "Keynote test failed: a master slide made current"
+			on error message number errorNumber
+				my checkFailed("a master slide made current", errorNumber)
+			end try
+
+			-- notes are selected in the notes pane, which is shown for them
+			-- if it is hidden
+			set presenter notes of theSlide to "Some notes here"
+			set selection of theDocument to word 2 of presenter notes of theSlide
+			set theText to selection of theDocument
+			my check("text of notes selected", {character offset of theText, length of theText, theText as text, current slide of theDocument}, {6, 5, "notes", theSlide})
+			set selection of theDocument to slide 3 of theDocument
+			set presenter notes of theSlide to ""
 			try
 				set selection of theDocument to {shape 1 of theSlide, text item 1 of slide 1 of theDocument}
 				error "Keynote test failed: items of two slides selected"
@@ -749,6 +1115,17 @@ on testSelection(theDocument)
 				error "Keynote test failed: a number selected"
 			on error message number errorNumber
 				my checkFailed("a number selected", errorNumber)
+			end try
+			-- a selection kept from before an item was deleted names the item
+			tell theSlide to make new shape
+			set selection of theDocument to {shape 1 of theSlide, shape 3 of theSlide}
+			set theSelection to selection of theDocument
+			delete shape 3 of theSlide
+			try
+				set selection of theDocument to theSelection
+				error "Keynote test failed: a deleted item selected"
+			on error message number errorNumber
+				if errorNumber is not -1719 or message does not contain "shape 3 of slide 3" then error "Keynote test failed: the deleted item isn't named (" & message & ")"
 			end try
 			set selection of theDocument to slide 1 of theDocument
 			set theProperties to properties of theDocument
@@ -804,6 +1181,18 @@ on testSize()
 				set titleWidth to width of default title item of theSlide
 				if x + titleWidth / 2 < 940 or x + titleWidth / 2 > 980 or titleWidth < 1500 then error "Keynote test failed: title of a wide slide"
 				my check("wide theme by its id", id of theme id "Application/White/Wide", "Application/White/Wide")
+				-- items made without a position go in the middle of the slide,
+				-- whatever part of it the window shows
+				set blankSlide to make new slide at end of slides of theDocument with properties {base slide:master slide "Blank" of theDocument}
+				tell blankSlide
+					set theShape to make new shape with properties {width:100, height:100}
+					set theTable to make new table with properties {row count:3, column count:3}
+					set theLine to make new line
+				end tell
+				my check("shape in the middle", position of theShape, {910, 490})
+				set {x, y} to position of theTable
+				if x < 0 or y < 0 or (x + (width of theTable) / 2 - 960) > 30 or (y + (height of theTable) / 2 - 540) > 30 then error "Keynote test failed: table in the middle"
+				my check("line in the middle", {start point, end point} of theLine, {{910, 540}, {1010, 540}})
 				set document theme of theDocument to theme "Black"
 				my check("theme set to a wide document", {width of theDocument, height of theDocument, id of document theme of theDocument}, {1920, 1080, "Application/Black/Wide"})
 				set properties of theDocument to {width:1024, height:768}

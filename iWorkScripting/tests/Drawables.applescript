@@ -164,12 +164,9 @@ on testItems(theDocument)
 			on error message number errorNumber
 				if errorNumber is not -10000 then error message number errorNumber
 			end try
-			try
-				set shape type of theShape to custom
-				error "Drawables test failed: custom shape type accepted"
-			on error message number errorNumber
-				if errorNumber is not -10000 then error message number errorNumber
-			end try
+			-- Custom is Make Editable: the outline becomes points to edit.
+			set shape type of theShape to custom
+			if shape type of theShape is not custom then error "Drawables test failed: shape not made editable"
 			set shape type of theShape to callout
 			set corner radius of theShape to 8
 			my checkNear("callout corner radius", corner radius of theShape, 8)

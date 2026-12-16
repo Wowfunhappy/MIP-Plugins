@@ -11,6 +11,16 @@ on check(what, actual, expected)
 	end if
 end check
 
+on makeDate(y, m, d, h, min)
+	set t to current date
+	set day of t to 1
+	set year of t to y
+	set month of t to m
+	set day of t to d
+	set time of t to h * 3600 + min * 60
+	return t
+end makeDate
+
 tell application "Numbers"
 	using terms from script "Numbers Scripting"
 		set D to make new document
@@ -83,6 +93,94 @@ tell application "Numbers"
 			end try
 			set p to properties of S
 			my check("properties", {name of p, auto fit of p, page orientation of p}, {"One", false, portrait orientation})
+
+			-- The rest of Print Setup: page order, page numbers, margins, header and footer, repeated table headers.
+			my check("print setup", {page order, page number start} of S, {down then across, missing value})
+			set footer0 to footer margin of S
+			set page order of S to across then down
+			set page number start of S to 5
+			set top margin of S to 30
+			set left margin of S to 40
+			set header margin of S to 10
+			my check("print setup changed", {page order, page number start, top margin, left margin, header margin, footer margin} of S, {across then down, 5, 30.0, 40.0, 10.0, footer0})
+			set page number start of S to missing value
+			my check("page numbers go on", page number start of S, missing value)
+			try
+				set left margin of S to 2000
+				error "Numbers test, margin too wide: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set center header of S to "Report"
+			set right footer of S to "Draft"
+			my check("header and footer", {center header of S as text, right footer of S as text, left header of S as text}, {"Report", "Draft", ""})
+			-- Insert > Page Number, Page Count, Date & Time in a header or footer.
+			my check("the page number of a new sheet", count page numbers of center footer of S, 1)
+			set selection range of table 1 of S to range "B2" of table 1 of S
+			set left header of S to "Page "
+			set pageNumber to make new page number at end of left header of S
+			make new page count at end of left header of S
+			my check("page number and count", {class of pageNumber, count page numbers of left header of S, count page counts of left header of S, id of (left header of S as text)}, {page number, 1, 1, {80, 97, 103, 101, 32, 65532, 65532}})
+			set theDate to make new date field at end of right header of S
+			my check("a date", {class of theDate, date style of theDate, time style of theDate, date format of theDate}, {date field, full, none, "EEEE, MMMM d, y"})
+			set field date of theDate to my makeDate(2014, 1, 2, 13, 30)
+			set date style of theDate to short
+			set time style of theDate to short
+			my check("a date changed", {right header of S as text, field date of date field 1 of right header of S}, {"1/2/14, 1:30 PM", my makeDate(2014, 1, 2, 13, 30)})
+			try
+				set date style of theDate to none
+				set time style of theDate to none
+				error "Numbers test, a date with no style: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			my check("a time alone", right header of S as text, "1:30 PM")
+			-- Update All: every date of the document gets one date, each in its own styles.
+			make new date field at end of right footer of S
+			update date fields D to my makeDate(2015, 6, 7, 8, 9)
+			my check("update date fields", {field date of date field 1 of right header of S, field date of date field 1 of right footer of S, right header of S as text, right footer of S as text}, {my makeDate(2015, 6, 7, 8, 9), my makeDate(2015, 6, 7, 8, 9), "8:09 AM", "DraftSunday, June 7, 2015"})
+			delete date field 1 of right footer of S
+			delete page count 1 of left header of S
+			delete date field 1 of right header of S
+			my check("fields deleted", {count page counts of left header of S, count date fields of right header of S, right header of S as text}, {0, 0, ""})
+			my check("selection after the fields", name of selection range of table 1 of S, "B2:B2")
+			set active sheet of D to sheet "Last" of D
+			make new page number at end of left footer of S
+			set theDate to make new date field at end of left footer of S
+			set date style of theDate to long
+			my check("fields on a sheet that isn't showing", {name of active sheet of D, count page numbers of left footer of S, date style of date field 1 of left footer of S}, {"Last", 1, long})
+			delete every date field of left footer of S
+			delete page number 1 of left footer of S
+			my check("left footer emptied", left footer of S as text, "")
+			set headers repeated of S to false
+			my check("headers not repeated", {headers repeated of S, header rows repeated of table 1 of S, header columns repeated of table 1 of S}, {false, false, false})
+			set headers repeated of S to true
+			my check("headers repeated", {headers repeated of S, header rows repeated of table 1 of S}, {true, true})
+			set paper0 to paper name of D
+			set paper name of D to "A4"
+			my check("paper", {paper name of D, round (get page width of D), round (get page height of D)}, {"A4", 595, 842})
+			set paper name of D to "na-letter"
+			my check("paper by its system name", {round (get page width of D), round (get page height of D)}, {612, 792})
+			try
+				set paper name of D to "No Such Paper"
+				error "Numbers test, no such paper: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set printer0 to target printer of D
+			set target printer of D to missing value
+			my check("any printer", target printer of D, missing value)
+			my check("prints the sheet shown", prints all sheets of D, false)
+			set prints all sheets of D to true
+			my check("prints all sheets", prints all sheets of D, true)
+			set prints all sheets of D to false
+			try
+				set target printer of D to "No Such Printer"
+				error "Numbers test, no such printer: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set page order of S to down then across
 			
 			-- The rules of a table's filter.
 			set T to table 1 of S
@@ -135,6 +233,55 @@ tell application "Numbers"
 			end try
 			set locked of T to false
 			
+			-- Rules with the conditions of the Sort & Filter pane, on any column.
+			delete every filter rule of T
+			set R to make new filter rule at end of filter rules of T with properties {column:column 2 of T, condition:number greater than, value:2}
+			my check("filter rule with a condition", {condition of R, value of R, second value of R, unit of R, name of column of R, enabled of R}, {number greater than, 2, missing value, missing value, "Qty", true})
+			my check("filter rule condition", filtered out of rows of T, {false, true, true, false, false, false})
+			set value of R to 3
+			my check("filter rule value", {value of R, filtered out of rows of T}, {3, {false, true, true, true, false, false}})
+			set condition of R to number less than or equal to
+			my check("filter rule condition changed", {condition of R, value of R, filtered out of rows of T}, {number less than or equal to, 3, {false, false, false, false, true, true}})
+			set properties of R to {condition:number between, value:2, second value:4}
+			my check("filter rule between", {second value of R, filtered out of rows of T}, {4, {false, true, false, false, false, true}})
+			set enabled of R to false
+			set value of R to 1
+			my check("a changed rule stays off", {enabled of R, value of R, filtered out of rows of T}, {false, 1, {false, false, false, false, false, false}})
+			set properties of R to {value:2, enabled:true}
+			set R2 to make new filter rule at end of filter rules of T with properties {column:column 3 of T, condition:text equal to, value:"Rome"}
+			my check("text filter rule", {condition of R2, value of R2, name of column of R2, name of R2}, {text equal to, "Rome", "City", name of R2})
+			my check("two conditions", filtered out of rows of T, {false, true, true, false, true, true})
+			set filter mode of T to any rule
+			my check("either condition", filtered out of rows of T, {false, false, false, false, false, false})
+			set filter mode of T to all rules
+			set p to properties of R2
+			my check("properties of a rule with a condition", {class of p, condition of p, value of p, name of column of p}, {filter rule, text equal to, "Rome", "City"})
+			set R3 to make new filter rule at end of filter rules of T with properties {column:column 2 of T, condition:number in top, value:2, unit:percent}
+			my check("top filter rule", {condition of R3, value of R3, unit of R3}, {number in top, 2, percent})
+			set R4 to make new filter rule at end of filter rules of T with properties {column:column 1 of T, condition:date in last, value:2, unit:calendar weeks, enabled:false}
+			my check("date filter rule", {condition of R4, value of R4, unit of R4, ago of R4, enabled of R4}, {date in last, 2, calendar weeks, false, false})
+			set Q to make new filter rule at end of filter rules of T with data cell "C3" of T
+			my check("quick filter rule", {condition of Q, value of Q}, {text equal to, "Oslo"})
+			try
+				make new filter rule at end of filter rules of T with properties {column:column 2 of T, condition:number greater than, value:cell "B2" of T}
+				error "Numbers test, filter rule with a cell as value: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			try
+				make new filter rule at end of filter rules of T with properties {condition:number greater than, value:2}
+				error "Numbers test, filter rule without a column: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			try
+				make new filter rule at end of filter rules of T with properties {column:column 2 of T, condition:text containing, value:2}
+				error "Numbers test, filter rule with a value of the wrong kind: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			my check("no rule made by mistake", count of filter rules of T, 5)
+
 			-- The selection of the document: cells, text or items.
 			delete every filter rule of T
 			tell S

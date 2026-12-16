@@ -1,4 +1,4 @@
--- Text: formatting, attribute runs, links, editing ranges, making text, named styles, lists and comments.
+-- Text: formatting, attribute runs, links, editing ranges, making text, named styles, lists, comments and misspelled words.
 -- Runs in Pages; the same terms are in Keynote and Numbers.
 -- Makes a document, checks everything of Text.sdef, closes the document without saving.
 -- Returns "OK", or fails with an error that names the check.
@@ -46,7 +46,7 @@ end notThere
 
 -- Each part has a document of its own, so that nothing is left over from the part before.
 on run
-	repeat with part from 1 to 9
+	repeat with part from 1 to 10
 		tell application "Pages" to set D to make new document
 		try
 			if part is 1 then my testCharacters(D)
@@ -58,6 +58,7 @@ on run
 			if part is 7 then my testLists(D)
 			if part is 8 then my testComments(D)
 			if part is 9 then my testOtherText(D)
+			if part is 10 then my testShadowTabsAndSpelling(D)
 		on error message number n
 			tell application "Pages" to close D saving no
 			error message number n
@@ -253,6 +254,36 @@ on testParagraphs(D)
 				my check("paragraph background color", {paragraph background color of paragraph 1, paragraph background color of paragraph 2}, {missing value, {0, 65535, 65535}})
 				set paragraph background color of paragraph 2 to missing value
 				my check("paragraph background color removed", paragraph background color of paragraph 2, missing value)
+
+				-- Borders & Rules: a line below a paragraph unless placed otherwise.
+				my check("no border", {paragraph border type, paragraph border color, paragraph border width, paragraph border position, paragraph border offset} of paragraph 2, {no stroke, missing value, 0.0, missing value, 0.0})
+				set paragraph border type of paragraph 2 to solid
+				my check("border", {paragraph border type, paragraph border color, paragraph border width, paragraph border position} of paragraph 2, {solid, {0, 0, 0}, 1.0, rule below})
+				my check("border of that paragraph only", {paragraph border type of paragraph 1, paragraph border type of paragraph 3}, {no stroke, no stroke})
+				set paragraph border position of paragraph 2 to box around
+				set paragraph border color of paragraph 2 to {65535, 0, 0}
+				set paragraph border width of paragraph 2 to 3
+				set paragraph border offset of paragraph 2 to 4
+				set paragraph border type of paragraph 2 to round dash
+				my check("border changed", {paragraph border type, paragraph border color, paragraph border width, paragraph border position, paragraph border offset} of paragraph 2, {round dash, {65535, 0, 0}, 3.0, box around, 4.0})
+				set paragraph border width of paragraph 2 to 0
+				my check("border removed", {paragraph border type, paragraph border position} of paragraph 2, {no stroke, missing value})
+				set paragraph border position of paragraph 3 to rules above and below
+				my check("border by its position", {paragraph border type, paragraph border position, paragraph border width} of paragraph 3, {solid, rules above and below, 1.0})
+				set paragraph border color of paragraph 3 to missing value
+				my check("border removed by its color", paragraph border type of paragraph 3, no stroke)
+				try
+					set paragraph border type of paragraph 3 to chalk
+					my refused("a brush stroke border")
+				on error message number n
+					if n is 9999 then error message
+				end try
+				try
+					set paragraph border width of paragraph 3 to 101
+					my refused("a border too wide")
+				on error message number n
+					if n is 9999 then error message
+				end try
 
 				-- A range of paragraphs in one command.
 				set alignment of paragraphs 2 thru 3 to right
@@ -646,6 +677,11 @@ on testStyles(D)
 				set prevent widows and orphans to false
 				set remove hyphenation to true
 				set paragraph background color to {10, 11, 12}
+				set paragraph border position to rule above
+				set paragraph border offset to 2
+				my check("style, border", {paragraph border type, paragraph border position, paragraph border offset}, {solid, rule above, 2.0})
+				set paragraph border type to no stroke
+				my check("style, border removed", {paragraph border type, paragraph border position}, {no stroke, missing value})
 				my check("style, characters", {bold, italic, outline, underline type, underline color, strikethrough type, strikethrough color, superscript, subscript, capitalization type, ligatures, character background color}, {false, false, true, double underline, {1, 2, 3}, single strikethrough, {4, 5, 6}, true, false, small caps, no ligatures, {7, 8, 9}})
 				my near("style, baseline shift", baseline shift, 2)
 				my near("style, tracking", tracking, 10)
@@ -854,7 +890,89 @@ on testLists(D)
 				set list style of paragraphs 2 thru 4 to "None"
 				set indent level of paragraphs 2 thru 4 to 1
 				my check("list off", {name of list style of every paragraph, indent level of every paragraph}, {{"None", "None", "None", "None", "None"}, {1, 1, 1, 1, 1}})
+
+				-- Where the numbers start again.
+				set list style of paragraphs 2 thru 4 to "Numbered"
+				my check("numbers go on", list number start of every paragraph, {missing value, missing value, missing value, missing value, missing value})
+				set list number start of paragraph 3 to 7
+				my check("numbers start again", {list number start of paragraph 3, list number start of word 1 of paragraph 3, list number start of paragraph 2, list number start of paragraph 4}, {7, 7, missing value, missing value})
+				set list number start of paragraph 3 to missing value
+				my check("numbers go on again", list number start of paragraph 3, missing value)
+				repeat with bad in {0, 10000, "x"}
+					try
+						set list number start of paragraph 3 to bad
+						my refused("list number start " & bad)
+					on error message number n
+						if n is 9999 then error message
+					end try
+				end repeat
+				set list style of paragraphs 2 thru 4 to "None"
 			end tell
+
+			-- The levels of the list styles, as the Bullets & Lists inspector shows them.
+			my check("nine levels", {count of list levels of list style "Bullet" of D, class of list level 1 of list style "Bullet" of D, class of (get properties of list level 9 of list style "Bullet" of D)}, {9, list level, list level})
+			tell list level 1 of list style "Bullet" of D
+				my check("a text bullet", {label type, text label string, label indent, number label tiered}, {text bullet, "•", 0.0, false})
+				my near("its text indent", text indent, 81.818)
+				my near("its size", label size, 100)
+			end tell
+			tell list style "Numbered" of D
+				my check("numbers", {label type, number label style, number label tiered, label color, label indent of list level 2}, {numbered, number paren zero, false, missing value, 18.0})
+				my check("levels that differ", label indent, missing value)
+				my near("their text indent", text indent of list level 1, 163.636)
+			end tell
+			my check("no labels", label type of list level 3 of list style "None" of D, none)
+			set imageFile to label image of list style "Image" of D
+			my check("an image bullet", {label type of list style "Image" of D, imageFile is missing value, label image of list style "Bullet" of D}, {image bullet, false, missing value})
+
+			-- A list style made with the properties of every level, then a level at a time.
+			set S to make new list style at D with properties {name:"Steps", label type:numbered, number label style:letter upper paren one, text indent:150, label size:120, label color:{65535, 0, 0}}
+			my check("made with levels", {label type of S, number label style of S, label type of list level 9 of S, number label style of list level 5 of S, label color of S}, {numbered, letter upper paren one, numbered, letter upper paren one, {65535, 0, 0}})
+			my near("text indent of every level", text indent of list level 7 of S, 150)
+			my near("label size of every level", label size of S, 120)
+			set number label style of list level 2 of S to roman lower paren two
+			set label indent of list level 2 of S to 30
+			set number label tiered of list level 3 of S to true
+			set label type of list level 4 of S to text bullet
+			set text label string of list level 4 of S to "→"
+			set label baseline shift of list level 4 of S to 2
+			my check("levels set", {number label style of list level 2 of S, label indent of list level 2 of S, label indent of list level 3 of S, number label tiered of list level 3 of S, label type of list level 4 of S, text label string of list level 4 of S, label baseline shift of list level 4 of S}, {roman lower paren two, 30.0, 0.0, true, text bullet, "→", 2.0})
+			my check("the style's own levels differ", {number label style of S, number label tiered of S, label type of S, label baseline shift of S, number label style of list level 1 of S}, {missing value, missing value, missing value, missing value, letter upper paren one})
+			my check("other styles left alone", {number label style of list level 2 of list style "Numbered" of D, text label string of list style "Bullet" of D}, {number paren zero, "•"})
+			set label image of list level 5 of S to imageFile
+			set label type of list level 5 of S to image bullet
+			my check("an image bullet given", {label type of list level 5 of S, label image of list level 5 of S is missing value, label image of list level 6 of S}, {image bullet, false, missing value})
+			set label color of S to missing value
+			set label indent of S to 12
+			my check("every level set", {label color of S, label indent of S, label indent of list level 2 of S}, {missing value, 12.0, 12.0})
+			set list style of paragraphs 2 thru 4 of body text of D to S
+			my check("text in the made style", name of list style of paragraph 3 of body text of D, "Steps")
+			repeat with attempt in {{"label type", "x"}, {"number label style", "page footnotes"}, {"label size", 0}, {"label indent", -5}, {"text label string", ""}, {"label image", "/nowhere/at/all.png"}}
+				try
+					if item 1 of attempt is "label type" then set label type of list level 1 of S to item 2 of attempt
+					if item 1 of attempt is "number label style" then set number label style of list level 1 of S to text bullet
+					if item 1 of attempt is "label size" then set label size of list level 1 of S to item 2 of attempt
+					if item 1 of attempt is "label indent" then set label indent of list level 1 of S to item 2 of attempt
+					if item 1 of attempt is "text label string" then set text label string of list level 1 of S to item 2 of attempt
+					if item 1 of attempt is "label image" then set label image of list level 1 of S to POSIX file (item 2 of attempt)
+					my refused(item 1 of attempt & " set to " & item 2 of attempt)
+				on error message number n
+					if n is 9999 then error message
+				end try
+			end repeat
+			my check("the level kept", {label type, number label style, label size, label indent, text label string, label image} of list level 1 of S, {numbered, letter upper paren one, 120.0, 12.0, "•", missing value})
+			try
+				set label type of list style "None" of D to numbered
+				my refused("changing the list style None")
+			on error message number n
+				if n is 9999 then error message
+			end try
+			try
+				make new list style at D with properties {name:"With Image", label image:imageFile}
+				my refused("an image for a style not yet made")
+			on error message number n
+				if n is 9999 then error message
+			end try
 		end using terms from
 	end tell
 end testLists
@@ -913,6 +1031,38 @@ on testComments(D)
 				end try
 				my check("no comment about nothing", count of comments, 0)
 			end tell
+
+			-- The author of new comments is the application's: changing it changes the author of those that open
+			-- documents have under the old name, and only those.
+			set oldName to author name
+			try
+				if oldName is "" then error "Text test, author name: empty"
+				set author name to "Author Test One"
+				tell body text of D
+					make new comment at word 1 with properties {text:"By the author"}
+					make new comment at word 3 with properties {text:"By someone else", author:"Somebody Else"}
+					my check("comments by the author name", {author name of application "Pages", author of every comment}, {"Author Test One", {"Author Test One", "Somebody Else"}})
+					my check("comments whose author is", {text of (every comment whose author is "Author Test One"), count of (comments whose author is "Somebody Else")}, {{"By the author"}, 1})
+				end tell
+				set author name to "Author Test Two"
+				tell body text of D
+					my check("renamed with the author name", {author of every comment, count of (comments whose author is "Author Test One")}, {{"Author Test Two", "Somebody Else"}, 0})
+					make new comment at word 5 with properties {text:"After the change"}
+					my check("new comments by the new name", author of comment 3, "Author Test Two")
+				end tell
+				try
+					set author name to ""
+					my refused("an empty author name")
+				on error message number n
+					if n is 9999 then error message
+				end try
+				my check("author name kept", author name, "Author Test Two")
+			on error message number n
+				set author name to oldName
+				error message number n
+			end try
+			set author name to oldName
+			my check("author name back", author name, oldName)
 		end using terms from
 	end tell
 end testComments
@@ -962,3 +1112,52 @@ on testOtherText(D)
 		end using terms from
 	end tell
 end testOtherText
+
+-- The shadow of characters, tab stops at even intervals and the decimal tab character, author colors, and misspelled words.
+on testShadowTabsAndSpelling(D)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set body text of D to "Hello brave new world" & linefeed & "Price 12.50"
+			tell body text of D
+				my check("no shadow", {shadow of word 1, shadow of paragraph style of paragraph 1}, {false, false})
+				set shadow of word 1 to true
+				set shadow blur of word 1 to 4
+				set shadow offset of word 1 to 3
+				set shadow angle of word 1 to 45
+				set shadow opacity of word 1 to 60
+				my check("shadow", {shadow of word 1, shadow of word 2, shadow of (get properties of word 1)}, {true, false, true})
+				my near("shadow blur", shadow blur of word 1, 4)
+				my near("shadow offset", shadow offset of word 1, 3)
+				my near("shadow angle", shadow angle of word 1, 45)
+				my near("shadow opacity", shadow opacity of word 1, 60)
+				set shadow of word 1 to false
+				my check("shadow off", shadow of word 1, false)
+				my near("default tab spacing", default tab spacing of paragraph 1, 36)
+				my check("decimal tab character", decimal tab character of paragraph 1, ".")
+				set default tab spacing of paragraph 2 to 50
+				set decimal tab character of paragraph 2 to ","
+				my near("default tab spacing set", default tab spacing of paragraph 2, 50)
+				my near("default tab spacing of the paragraph before", default tab spacing of paragraph 1, 36)
+				my check("decimal tab character set", {decimal tab character of paragraph 2, decimal tab character of paragraph 1}, {",", "."})
+				try
+					set decimal tab character of paragraph 2 to "ab"
+					my refused("decimal tab character of two characters")
+				on error message number n
+					if n is 9999 then error message
+				end try
+			end tell
+			my near("default tab spacing of a style", default tab spacing of paragraph style "Body" of D, 36)
+			set author color of D to teal color
+			my check("author color", author color of D, teal color)
+			set body text of D to "Thsi is a tset of teh spell checker." & linefeed & "Fine words here."
+			tell body text of D
+				my check("misspelled words", {count misspelled words, (get misspelled words) as list, count misspelled words of paragraph 2}, {3, {"Thsi", "tset", "teh"}, 0})
+				my check("a misspelled word", {class of misspelled word 1, character offset of misspelled word 2, suggestions of misspelled word 2 contains "test"}, {misspelled word, 11, true})
+				set misspelled word 1 to "This"
+				my check("misspelled word replaced", {paragraph 1 as text, count misspelled words}, {"This is a tset of teh spell checker.", 2})
+				delete misspelled word 2
+				my check("misspelled word deleted", paragraph 1 as text, "This is a tset of  spell checker.")
+			end tell
+		end using terms from
+	end tell
+end testShadowTabsAndSpelling

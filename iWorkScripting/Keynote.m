@@ -22,15 +22,39 @@
 #import "Text.h"
 
 #define IWSBuildsKey        @"scriptBuilds"
+#define IWSBuildStepsKey    @"scriptBuildSteps"
 #define IWSSlideCommentsKey @"scriptSlideComments"
 
 enum { IWSBuildIn = 1, IWSBuildOut = 2, IWSBuildAction = 4 };
 // KNBuildChunk's event triggers.
 enum { IWSTriggerWithPrevious = 0, IWSTriggerOnClick = 1, IWSTriggerAfterPrevious = 2 };
+// The directions of a Rotate action.
+enum { IWSDirectionClockwise = 31, IWSDirectionCounterclockwise = 32 };
+
+// The attributes of a build for which the Animate inspector has controls.
+#define IWSDirectionAttribute           @"KNBuildAttributesDirection"
+#define IWSStartOffsetAttribute         @"KNBuildAttributesStartOffset"
+#define IWSRotationDirectionAttribute   @"sfx-action-rotation-direction"
+#define IWSRotationAngleAttribute       @"sfx-action-rotation-angle"
+#define IWSOpacityAttribute             @"sfx-action-color-alpha"
+#define IWSScaleAttribute               @"sfx-action-scale-size"
+#define IWSMotionPathAttribute          @"sfx-action-motion-path"
+#define IWSAccelerationAttribute        @"sfx-action-acceleration"
+// The options that effects have of their own.
+#define IWSTextDeliveryAttribute        @"KNBuildCustomAttributesTextDelivery"
+#define IWSTextOrderAttribute           @"KNBuildCustomAttributesDeliveryOption"
+#define IWSBounceAttribute              @"KNBuildCustomAttributesBounce"
+#define IWSDecayAttribute               @"KNActionBuildCustomAttributesDecay"
+#define IWSRepeatCountAttribute         @"KNActionBuildCustomAttributesRepeatCount"
+#define IWSPulseScaleAttribute          @"KNActionBuildCustomAttributesScale"
+#define IWSIntensityAttribute           @"KNActionBuildCustomAttributesJiggleIntensity"
+#define IWSChartRotationAttribute       @"TSCH3DBuildAttributesRotation"
 // TSDImageFillTechnique: the image covers the slide, keeping its proportions.
 enum { IWSImageFillScaleToFill = 3 };
 // TSTTableSelection's type when the table is selected as an item, not its cells.
 enum { IWSTableSelectionWholeTable = 5 };
+// The export styles, as scripts give them; grid is this plugin's.
+enum { IWSExportIndividualSlides = 0, IWSExportSlideWithNotes = 1, IWSExportOutline = 2, IWSExportHandouts = 3, IWSExportGrid = 4 };
 
 #pragma mark Helpers
 
@@ -106,7 +130,8 @@ static id IWSItemProxy(id info)
 }
 
 // What a script gave where objects are wanted: specifiers, objects, or lists
-// of either.
+// of either. An object that isn't there (an item deleted since the script
+// got it, say) fails the command, which names it.
 static void IWSCollectObjects(id value, NSMutableArray *objects)
 {
     if ([value isKindOfClass:[NSAppleEventDescriptor class]]) {
@@ -117,7 +142,19 @@ static void IWSCollectObjects(id value, NSMutableArray *objects)
         }
         value = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:descriptor];
     }
-    if ([value isKindOfClass:[NSScriptObjectSpecifier class]]) value = [value objectsByEvaluatingSpecifier];
+    if ([value isKindOfClass:[NSScriptObjectSpecifier class]]) {
+        NSScriptObjectSpecifier *specifier = value;
+        value = [specifier objectsByEvaluatingSpecifier];
+        if (!value && [specifier evaluationErrorNumber] != NSNoSpecifierError) {
+            // The object, or the first of its containers, that isn't there.
+            NSAppleEventDescriptor *missing = [[specifier evaluationErrorSpecifier] ?: specifier descriptor];
+            NSScriptCommand *command = [NSScriptCommand currentCommand];
+            [command setScriptErrorNumber:[specifier evaluationErrorNumber] == NSInvalidIndexSpecifierError ? errAEIllegalIndex : errAENoSuchObject];
+            [command setScriptErrorOffendingObjectDescriptor:missing];
+            [command setScriptErrorString:nil];
+            return;
+        }
+    }
     if ([value isKindOfClass:[NSArray class]]) {
         for (id element in value) IWSCollectObjects(element, objects);
     } else if (value && value != [NSNull null]) {
@@ -275,6 +312,33 @@ static id IWSPlaceholderProxy(id slideProxy, id proxy, NSString *identifier)
     if (command) IWSEnqueue(root, command);
 }
 
+// The disclosure triangle of the navigator. A collapsed slide hides the
+// slides indented under it there, and takes them with it when it is moved.
+- (id)scriptCollapsed
+{
+    return IWSIsSlideProxy(self) ? @([[self slideNode] isCollapsed]) : nil;
+}
+
+- (void)setScriptCollapsed:(id)value
+{
+    id node = [self slideNode];
+    id editor = [IWSWindowController(IWSDocumentRoot(node)) slideTreeEditor];
+    if (![value isKindOfClass:[NSNumber class]]) {
+        IWSFail(errAECoercionFail, @"Collapsed is true or false.");
+        return;
+    }
+    BOOL flag = [value boolValue];
+    if (!IWSIsSlideProxy(self) || ![node hasChildren]) {
+        IWSFail(errAEEventFailed, @"Only a slide with slides indented under it can be collapsed.");
+        return;
+    }
+    if (!editor) {
+        IWSFail(errAEEventFailed, @"The slide can be collapsed in the window of its document.");
+        return;
+    }
+    if (flag != [node isCollapsed]) [editor setCollapsedPropertyTo:flag onSlideNodes:@[node] includeDescendants:NO];
+}
+
 - (BOOL)scriptSlideNumberShowing
 {
     return [IWSSlide(self) isSlideNumberVisible];
@@ -419,22 +483,36 @@ static id IWSOpaqueModelColor(NSColor *color)
 
 // Whether a slide has presenter notes is kept in its node, for the slide
 // navigator's mark and for the exporters and printing, which leave out the
-// notes of a slide that hasn't any. Keynote sets it as the notes are typed;
-// notes given by a script left it unset. With undo the flag goes back with
-// the notes; otherwise it is set as the app sets it, outside the undo history.
-static void IWSUpdateHasNote(id node, BOOL undoable)
+// notes of a slide that hasn't any. Keynote sets it as the notes are typed,
+// outside the undo history, and so is it set here.
+static void IWSUpdateHasNote(id node)
 {
     id slide = [node slide];
     if (![slide isKindOfClass:NSClassFromString(@"KNSlide")]) return;
     BOOL hasNote = [[[slide note] containedStorage] length] > 0;
     if (hasNote == [node hasNote]) return;
     id command = [[NSClassFromString(@"KNCommandSlideNodeSetProperty") alloc] initWithSlideNode:node property:@"KNSlideNodeHasNoteProperty" value:@(hasNote)];
-    if (undoable) {
-        IWSEnqueue(IWSDocumentRoot(node), command);
-    } else if ([command process]) {
-        [command commit];
-    }
+    if ([command process]) [command commit];
 }
+
+// The notes of a slide changed a word or a paragraph at a time, by a script
+// or by Undo, set the flag as typing in the notes pane does: Keynote's pane
+// sets it as it sees the text change, and sees only the notes it shows.
+@interface IWSKeynoteNoteStorage : NSObject
+@end
+
+@implementation IWSKeynoteNoteStorage
+
+- (void)p_didChangeRange:(NSRange)range delta:(long long)delta broadcastKind:(int)kind
+{
+    ZKOrig(void, range, delta, kind);
+    id note = [self parentInfo];
+    if (![note isKindOfClass:NSClassFromString(@"KNNoteInfo")]) return;
+    id slide = [note parentInfo];
+    if ([slide respondsToSelector:@selector(slideNode)]) IWSUpdateHasNote([slide slideNode]);
+}
+
+@end
 
 @interface IWSKeynoteScriptingSlide : NSObject
 @end
@@ -468,12 +546,6 @@ static void IWSUpdateHasNote(id node, BOOL undoable)
     if ([[NSScriptCommand currentCommand] scriptErrorNumber] == noErr) ZKOrig(void, others);
 }
 
-- (void)setPresenterNotes:(id)notes
-{
-    ZKOrig(void, notes);
-    IWSUpdateHasNote([self slideNode], YES);
-}
-
 @end
 
 // A master slide answers for the properties of a slide that it doesn't
@@ -486,6 +558,13 @@ static void IWSUpdateHasNote(id node, BOOL undoable)
 - (BOOL)skipped { return NO; }
 - (NSUInteger)slideNumber { return 0; }
 - (id)transitionProperties { return nil; }
+- (id)scriptTransitionDirection { return nil; }
+- (id)scriptTransitionColor { return nil; }
+- (id)scriptTransitionBounce { return nil; }
+- (id)scriptTwistiness { return nil; }
+- (id)scriptFadeUnmatchedObjects { return nil; }
+- (id)scriptTextMatching { return nil; }
+- (id)scriptTransitionAcceleration { return nil; }
 - (id)presenterNotes { return nil; }
 - (id)master { return nil; }
 
@@ -505,21 +584,45 @@ static void IWSUpdateHasNote(id node, BOOL undoable)
 
 @end
 
+// The slides the navigator has rows for: all but those under a collapsed one.
+static NSArray *IWSVisibleSlideNodes(NSArray *nodes)
+{
+    NSMutableArray *visible = [NSMutableArray array];
+    NSUInteger hiddenBelow = NSUIntegerMax;
+    for (id node in nodes) {
+        NSUInteger depth = [(id <KNSlideNode>)node depth];
+        if (depth > hiddenBelow) continue;
+        hiddenBelow = [node isCollapsed] ? depth : NSUIntegerMax;
+        [visible addObject:node];
+    }
+    return visible;
+}
+
 // Moves slides so that the first of them ends up before the slide that is
 // now at an index (the count of the slides, for the end), at a level of the
-// outline. Each goes alone: the slides indented under it stay where they
-// are, a level up.
+// outline, as dragging them in the navigator does: a collapsed slide takes
+// the slides indented under it along; the slides under one that isn't stay
+// where they are. The navigator counts its rows, which collapsed
+// slides hide; a slide that has no row, or that is put among slides that
+// have none, goes alone.
 static BOOL IWSMoveSlideNodes(id root, NSArray *moving, NSUInteger index, NSUInteger depth)
 {
-    NSArray *nodes = IWSSlideNodes(root);
+    NSArray *nodes = IWSSlideNodes(root), *rows = IWSVisibleSlideNodes(nodes);
     id editor = [IWSWindowController(root) slideTreeEditor];
-    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+    index = MIN(index, [nodes count]);
+    NSUInteger row = index < [nodes count] ? [rows indexOfObjectIdenticalTo:nodes[index]] : [rows count];
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet], *rowIndexes = [NSMutableIndexSet indexSet];
     for (id node in moving) {
         NSUInteger each = [nodes indexOfObjectIdenticalTo:node];
         if (each != NSNotFound) [indexes addIndex:each];
+        each = [rows indexOfObjectIdenticalTo:node];
+        if (each != NSNotFound) [rowIndexes addIndex:each];
     }
     if (!editor || [indexes count] != [moving count]) return NO;
-    id command = [editor commandToMoveSlideNodesAtIndexes:indexes primaryIndex:[indexes firstIndex] toIndex:MIN(index, [nodes count]) targetDepth:MAX(depth, (NSUInteger)1) ignoreCollapsedState:YES separateChildrenFromExpandedParents:YES commandSelectionBehavior:NULL];
+    BOOL byRows = row != NSNotFound && [rowIndexes count] == [moving count];
+    id command = byRows ?
+        [editor commandToMoveSlideNodesAtIndexes:rowIndexes primaryIndex:[rowIndexes firstIndex] toIndex:row targetDepth:MAX(depth, (NSUInteger)1) ignoreCollapsedState:NO separateChildrenFromExpandedParents:YES commandSelectionBehavior:NULL] :
+        [editor commandToMoveSlideNodesAtIndexes:indexes primaryIndex:[indexes firstIndex] toIndex:index targetDepth:MAX(depth, (NSUInteger)1) ignoreCollapsedState:YES separateChildrenFromExpandedParents:YES commandSelectionBehavior:NULL];
     if (command) IWSEnqueue(root, command);
     return YES;
 }
@@ -534,8 +637,15 @@ static BOOL IWSMoveSlideNodes(id root, NSArray *moving, NSUInteger index, NSUInt
 // The builds of a slide in the order they are delivered.
 static NSArray *IWSOrderedBuilds(id slideProxy)
 {
+    // The slide's own list in that order isn't brought up to date when a
+    // step is moved in the build order.
     id slide = IWSSlide(slideProxy);
-    return [slide respondsToSelector:@selector(buildsOrderedByFirstChunk)] ? [slide buildsOrderedByFirstChunk] : @[];
+    if (![slide respondsToSelector:@selector(buildChunks)]) return @[];
+    NSMutableArray *builds = [NSMutableArray array];
+    for (id chunk in [slide buildChunks]) {
+        if ([builds indexOfObjectIdenticalTo:[chunk build]] == NSNotFound) [builds addObject:[chunk build]];
+    }
+    return builds;
 }
 
 static IWSBuild *IWSBuildObject(id slideProxy, id build)
@@ -566,6 +676,145 @@ static NSString *IWSEffectIdentifier(id info, int type, NSString *name)
     }
     NSArray *names = [[effects allKeys] sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)];
     return IWSFail(errAECoercionFail, @"This item has no such effect as “%@”. Its effects of that kind are: %@.", name, [names componentsJoinedByString:@", "]);
+}
+
+// The index of a name in a list of names, whatever its case; NSNotFound.
+static NSUInteger IWSIndexOfName(NSArray *names, id name)
+{
+    if (![name isKindOfClass:[NSString class]]) return NSNotFound;
+    return [names indexOfObjectPassingTest:^BOOL(NSString *each, NSUInteger index, BOOL *stop) {
+        return [each caseInsensitiveCompare:name] == NSOrderedSame;
+    }];
+}
+
+// An effect describes its own options (Bounce, Text Delivery, …): each has a
+// key, and a kind of control: a pop-up menu, whose titles and values are
+// under IWSCustomOptionMenu, a checkbox, or a slider or stepper from a
+// minimum to a maximum, which are under the next two keys after the kind.
+// Builds and transitions have them alike.
+enum { IWSCustomOptionKey = 1, IWSCustomOptionKind = 3, IWSCustomOptionMenu = 401 };
+enum { IWSCustomOptionSliderKind = 100, IWSCustomOptionAngleKind = 200, IWSCustomOptionMenuKind = 400, IWSCustomOptionCheckboxKind = 500 };
+
+static NSDictionary *IWSCustomOption(id animation, NSString *key)
+{
+    for (NSDictionary *each in [[animation animationInfo] customAttributes]) {
+        if ([each[@(IWSCustomOptionKey)] isEqual:key]) return each;
+    }
+    return nil;
+}
+
+static id IWSCustomOptionRawValue(id animation, NSString *key)
+{
+    return [[(id <KNBuild>)animation attributes] valueForAttributeKey:key] ?: [[animation animationInfo] customAttributeDefaults][key];
+}
+
+static BOOL IWSCustomOptionIsReal(NSDictionary *option)
+{
+    int kind = [option[@(IWSCustomOptionKind)] intValue];
+    return kind == IWSCustomOptionSliderKind || kind == IWSCustomOptionAngleKind;
+}
+
+// The value as a script sees it: the title of a menu's choice, a boolean,
+// a number; nil if the effect hasn't the option.
+static id IWSCustomOptionValue(id animation, NSString *key)
+{
+    NSDictionary *option = IWSCustomOption(animation, key);
+    id value = IWSCustomOptionRawValue(animation, key);
+    if (!option || !value) return nil;
+    switch ([option[@(IWSCustomOptionKind)] intValue]) {
+        case IWSCustomOptionMenuKind:
+            return [[option[@(IWSCustomOptionMenu)] allKeysForObject:value] firstObject];
+        case IWSCustomOptionCheckboxKind:
+            return @([value boolValue]);
+        default:
+            return IWSCustomOptionIsReal(option) ? @([value doubleValue]) : @([value integerValue]);
+    }
+}
+
+// The value a script gave as the model has it; nil, with the command
+// failed, if it isn't one the option takes.
+static id IWSCustomOptionModelValue(id animation, NSString *key, id value, NSString *name)
+{
+    NSDictionary *option = IWSCustomOption(animation, key);
+    int kind = [option[@(IWSCustomOptionKind)] intValue];
+    if (kind == IWSCustomOptionMenuKind) {
+        NSDictionary *menu = option[@(IWSCustomOptionMenu)];
+        NSArray *titles = [[menu allKeys] sortedArrayUsingComparator:^NSComparisonResult(id one, id other) {
+            return [menu[one] compare:menu[other]];
+        }];
+        NSUInteger index = IWSIndexOfName(titles, value);
+        if (index != NSNotFound) return menu[titles[index]];
+        return IWSFail(errAECoercionFail, @"The %@ must be one of: %@.", name, [titles componentsJoinedByString:@", "]);
+    }
+    if (![value isKindOfClass:[NSNumber class]]) return IWSFail(errAECoercionFail, @"The %@ must be a %@.", name, kind == IWSCustomOptionCheckboxKind ? @"boolean" : @"number");
+    if (kind == IWSCustomOptionCheckboxKind) return @([value boolValue]);
+    double minimum = [option[@(kind + 1)] doubleValue], maximum = [option[@(kind + 2)] doubleValue];
+    if (maximum > minimum && ([value doubleValue] < minimum || [value doubleValue] > maximum)) {
+        return IWSFail(errAECoercionFail, @"The %@ must be from %g to %g.", name, minimum, maximum);
+    }
+    return IWSCustomOptionIsReal(option) ? @([value doubleValue]) : @([value integerValue]);
+}
+
+#pragma mark Steps
+
+// A build delivered by bullet, by series and so on is played in steps, its
+// chunks. Those that "Build from … to …" leaves out aren't played, and aren't
+// in the Build Order list.
+static NSArray *IWSActiveChunks(id build)
+{
+    NSArray *chunks = [build chunks];
+    return [chunks objectsAtIndexes:[chunks indexesOfObjectsPassingTest:^BOOL(id chunk, NSUInteger index, BOOL *stop) {
+        return [chunk isActive];
+    }]];
+}
+
+// A step belongs to its build, and has no document of its own.
+static id IWSChunkDocumentRoot(id chunk)
+{
+    return IWSDocumentRoot([chunk build]);
+}
+
+static const unsigned int IWSTriggerCodes[] = { IWSTriggerOnClick, 'bTcl', IWSTriggerWithPrevious, 'bTwp', IWSTriggerAfterPrevious, 'bTap' };
+
+static FourCharCode IWSChunkTrigger(id chunk)
+{
+    return IWSCodeForValue(IWSTriggerCodes, 6, (int)[chunk eventTrigger]);
+}
+
+// The first step of a slide has none before it to start with; started
+// "after previous build", it starts by itself after the slide's transition.
+// A step can't start with the step before it of the same item.
+static void IWSSetChunkTrigger(id chunk, FourCharCode code)
+{
+    NSUInteger trigger = IWSValueForCode(IWSTriggerCodes, 6, code);
+    if (!chunk || trigger == [chunk eventTrigger]) return;
+    if (![[chunk availableEventTriggers] containsObject:@(trigger)]) {
+        IWSFail(errAEEventFailed, @"This build can’t start that way.");
+        return;
+    }
+    IWSEnqueue(IWSChunkDocumentRoot(chunk), [chunk commandToSetReferentAndAutomaticFromEventTrigger:trigger]);
+}
+
+static void IWSSetChunkDelay(id chunk, double seconds)
+{
+    if (seconds < 0 || seconds > 60) {
+        IWSFail(errAECoercionFail, @"The delay of a build is from 0 to 60 seconds.");
+    } else if (chunk && seconds != [(id <KNBuild>)chunk delay]) {
+        IWSEnqueue(IWSChunkDocumentRoot(chunk), [chunk commandToSetDelay:seconds]);
+    }
+}
+
+@interface IWSBuildStep : NSObject
+@property (strong) IWSBuild *build;
+@property (strong) id chunk;    // KNBuildChunk
+@end
+
+static IWSBuildStep *IWSBuildStepObject(IWSBuild *build, id chunk)
+{
+    IWSBuildStep *step = [[IWSBuildStep alloc] init];
+    step.build = build;
+    step.chunk = chunk;
+    return step;
 }
 
 @implementation IWSBuild
@@ -644,39 +893,31 @@ static NSString *IWSEffectIdentifier(id info, int type, NSString *name)
     }
 }
 
+// The start and delay of a build are those of its first step; the steps
+// after it have their own.
+- (id)iws_firstStep
+{
+    return [IWSActiveChunks(_build) firstObject] ?: [_build firstChunk];
+}
+
 - (double)scriptBuildDelay
 {
-    return [(id <KNBuild>)_build delay];
+    return [(id <KNBuild>)[self iws_firstStep] delay];
 }
 
 - (void)setScriptBuildDelay:(double)seconds
 {
-    if (seconds < 0 || seconds > 60) {
-        IWSFail(errAECoercionFail, @"The delay of a build is from 0 to 60 seconds.");
-    } else {
-        [self iws_enqueue:[[_build firstChunk] commandToSetDelay:seconds]];
-    }
+    IWSSetChunkDelay([self iws_firstStep], seconds);
 }
-
-static const unsigned int IWSTriggerCodes[] = { IWSTriggerOnClick, 'bTcl', IWSTriggerWithPrevious, 'bTwp', IWSTriggerAfterPrevious, 'bTap' };
 
 - (FourCharCode)scriptTrigger
 {
-    return IWSCodeForValue(IWSTriggerCodes, 6, (int)[_build eventTrigger]);
+    return IWSChunkTrigger([self iws_firstStep]);
 }
 
-// The first build of a slide has none before it to start with; started
-// "after previous build", it starts by itself after the slide's transition.
 - (void)setScriptTrigger:(FourCharCode)code
 {
-    NSUInteger trigger = IWSValueForCode(IWSTriggerCodes, 6, code);
-    id chunk = [_build firstChunk];
-    if (trigger == [_build eventTrigger]) return;
-    if (![[chunk availableEventTriggers] containsObject:@(trigger)]) {
-        IWSFail(errAEEventFailed, @"This build can’t start that way.");
-        return;
-    }
-    [self iws_enqueue:[chunk commandToSetReferentAndAutomaticFromEventTrigger:trigger]];
+    IWSSetChunkTrigger([self iws_firstStep], code);
 }
 
 // The ways a build can be delivered (All at Once, By Bullet, By Row, …)
@@ -701,6 +942,322 @@ static const unsigned int IWSTriggerCodes[] = { IWSTriggerOnClick, 'bTcl', IWSTr
         return;
     }
     IWSFail(errAECoercionFail, @"This build can’t be delivered “%@”. It can be delivered: %@.", name, [localized componentsJoinedByString:@", "]);
+}
+
+#pragma mark Options of the effect
+
+// The controls the Animate inspector shows for a build are those of the
+// attributes the build calls inspectable; nothing else applies to its effect.
+- (BOOL)iws_has:(NSString *)attribute
+{
+    return [[_build inspectableAttributes] containsObject:attribute];
+}
+
+- (id)iws_noSuchOption:(NSString *)option
+{
+    return IWSFail(errAEEventFailed, @"The effect “%@” has no %@.", [self scriptEffect], option);
+}
+
+// The effect's own options: Bounce, Text Delivery and the like.
+- (id)iws_option:(NSString *)key
+{
+    return [self iws_has:key] ? IWSCustomOptionValue(_build, key) : nil;
+}
+
+- (id)scriptTextDelivery { return [self iws_option:IWSTextDeliveryAttribute]; }
+- (id)scriptTextDeliveryOrder { return [self iws_option:IWSTextOrderAttribute]; }
+- (id)scriptBounce { return [self iws_option:IWSBounceAttribute]; }
+- (id)scriptDecay { return [self iws_option:IWSDecayAttribute]; }
+- (id)scriptRepetitions { return [self iws_option:IWSRepeatCountAttribute]; }
+- (id)scriptIntensity { return [self iws_option:IWSIntensityAttribute]; }
+
+- (void)iws_setOption:(NSString *)key to:(id)value name:(NSString *)option
+{
+    if ([key isEqualToString:IWSTextOrderAttribute] && IWSCustomOption(_build, key) && ![self iws_has:key]) {
+        IWSFail(errAEEventFailed, @"Only text delivered by word or by character has a text delivery order.");
+        return;
+    }
+    if (![self iws_has:key] || !IWSCustomOption(_build, key)) { [self iws_noSuchOption:option]; return; }
+    id modelValue = IWSCustomOptionModelValue(_build, key, value, option);
+    if (modelValue && ![modelValue isEqual:IWSCustomOptionRawValue(_build, key)]) [self iws_enqueue:[_build commandToSetValue:modelValue forCustomAttributeKey:key]];
+}
+
+- (void)setScriptTextDelivery:(id)value { [self iws_setOption:IWSTextDeliveryAttribute to:value name:@"text delivery"]; }
+- (void)setScriptTextDeliveryOrder:(id)value { [self iws_setOption:IWSTextOrderAttribute to:value name:@"text delivery order"]; }
+- (void)setScriptBounce:(id)value { [self iws_setOption:IWSBounceAttribute to:value name:@"bounce"]; }
+- (void)setScriptDecay:(id)value { [self iws_setOption:IWSDecayAttribute to:value name:@"decay"]; }
+- (void)setScriptRepetitions:(id)value { [self iws_setOption:IWSRepeatCountAttribute to:value name:@"repetitions"]; }
+- (void)setScriptIntensity:(id)value { [self iws_setOption:IWSIntensityAttribute to:value name:@"intensity"]; }
+
+// The direction of an effect that comes from a side, or that a Rotate action
+// turns in, by the name the inspector's menu gives it.
+- (NSArray *)iws_directions:(NSArray **)names
+{
+    Class menuClass = NSClassFromString(@"KNAnimationPluginMenu");
+    if ([self iws_has:IWSRotationDirectionAttribute]) {
+        NSArray *directions = @[@(IWSDirectionClockwise), @(IWSDirectionCounterclockwise)];
+        *names = @[[menuClass localizedStringForDirection:IWSDirectionClockwise shortVersion:NO], [menuClass localizedStringForDirection:IWSDirectionCounterclockwise shortVersion:NO]];
+        return directions;
+    }
+    id menu = [self iws_has:IWSDirectionAttribute] ? [_build directionMenu] : nil;
+    *names = [menu localizedDirections];
+    return [menu directions];
+}
+
+- (NSString *)scriptDirection
+{
+    NSArray *names = nil, *directions = [self iws_directions:&names];
+    NSUInteger direction = [self iws_has:IWSRotationDirectionAttribute] ? [_build actionRotationDirection] : [_build direction];
+    NSUInteger index = [directions indexOfObject:@(direction)];
+    return index < [names count] ? names[index] : nil;
+}
+
+- (void)setScriptDirection:(id)name
+{
+    NSArray *names = nil, *directions = [self iws_directions:&names];
+    if (![directions count]) { [self iws_noSuchOption:@"direction"]; return; }
+    NSUInteger index = IWSIndexOfName(names, name);
+    if (index == NSNotFound) {
+        IWSFail(errAECoercionFail, @"The effect “%@” has no direction “%@”. Its directions are: %@.", [self scriptEffect], name, [names componentsJoinedByString:@", "]);
+        return;
+    }
+    if ([name isEqual:[self scriptDirection]]) return;
+    NSUInteger direction = [directions[index] unsignedIntegerValue];
+    [self iws_enqueue:[self iws_has:IWSRotationDirectionAttribute] ? [_build commandToSetActionRotationDirection:direction] : [_build commandToSetDirection:direction]];
+}
+
+// The Acceleration menu of the Move, Rotate, Scale and Opacity actions.
+static NSArray *IWSAccelerationNames(void)
+{
+    return @[@"None", @"Ease In", @"Ease Out", @"Ease Both"];
+}
+
+- (id)scriptAcceleration
+{
+    NSUInteger acceleration = [_build actionAcceleration];
+    return [self iws_has:IWSAccelerationAttribute] && acceleration < [IWSAccelerationNames() count] ? IWSAccelerationNames()[acceleration] : nil;
+}
+
+- (void)setScriptAcceleration:(id)name
+{
+    if (![self iws_has:IWSAccelerationAttribute]) { [self iws_noSuchOption:@"acceleration"]; return; }
+    NSUInteger index = IWSIndexOfName(IWSAccelerationNames(), name);
+    if (index == NSNotFound) {
+        IWSFail(errAECoercionFail, @"The acceleration of an action is one of: %@.", [IWSAccelerationNames() componentsJoinedByString:@", "]);
+    } else if (index != [_build actionAcceleration]) {
+        [self iws_enqueue:[_build commandToSetActionAcceleration:index]];
+    }
+}
+
+// The Scale action's size, and how far Pop and Pulse grow the item, both
+// as percentages.
+- (id)scriptBuildScale
+{
+    if ([self iws_has:IWSScaleAttribute]) return @(round([_build actionScale] * 1000) / 10);
+    return [self iws_option:IWSPulseScaleAttribute];
+}
+
+- (void)setScriptBuildScale:(id)value
+{
+    if (![self iws_has:IWSScaleAttribute]) {
+        [self iws_setOption:IWSPulseScaleAttribute to:value name:@"build scale"];
+    } else if (![value isKindOfClass:[NSNumber class]] || [value doubleValue] < 1 || [value doubleValue] > 1000) {
+        IWSFail(errAECoercionFail, @"The build scale of a Scale action is a percentage from 1 to 1000.");
+    } else {
+        [self iws_enqueue:[_build commandToSetActionScale:[value doubleValue] / 100]];
+    }
+}
+
+- (id)scriptOpacity
+{
+    return [self iws_has:IWSOpacityAttribute] ? @([_build actionOpacity]) : nil;
+}
+
+- (void)setScriptOpacity:(id)value
+{
+    if (![self iws_has:IWSOpacityAttribute]) {
+        [self iws_noSuchOption:@"opacity"];
+    } else if (![value isKindOfClass:[NSNumber class]] || [value doubleValue] < 0 || [value doubleValue] > 100) {
+        IWSFail(errAECoercionFail, @"Opacity must be a percentage between 0 and 100.");
+    } else {
+        [self iws_enqueue:[_build commandToSetActionOpacity:[value doubleValue]]];
+    }
+}
+
+// How far a Rotate action turns the item, or a 3D chart turns as it builds.
+- (id)scriptRotationAngle
+{
+    if (![self iws_has:IWSRotationAngleAttribute]) return [self iws_option:IWSChartRotationAttribute];
+    return @([_build actionRotationAngle]);
+}
+
+// More than 360 degrees is more than one turn.
+- (void)setScriptRotationAngle:(id)value
+{
+    if (![self iws_has:IWSRotationAngleAttribute]) {
+        [self iws_setOption:IWSChartRotationAttribute to:value name:@"rotation angle"];
+    } else if (![value isKindOfClass:[NSNumber class]] || [value doubleValue] < 0 || [value doubleValue] > 36000) {
+        IWSFail(errAECoercionFail, @"The rotation angle of a Rotate action is a number of degrees from 0 to 36000.");
+    } else {
+        [self iws_enqueue:[_build commandToSetActionRotationAngle:[value doubleValue]]];
+    }
+}
+
+// Where a Move action takes the item: the top left corner of the box around
+// the item at the end of the move, which the canvas shows as a ghost of it.
+- (BOOL)iws_getEndFrame:(CGRect *)frame
+{
+    id ghost = [self iws_has:IWSMotionPathAttribute] ? [_build ghostInfo] : nil;
+    if (![ghost geometry]) return NO;
+    *frame = [[[NSClassFromString(@"TSDLayoutGeometry") alloc] initWithInfoGeometry:[ghost geometry]] frame];
+    return YES;
+}
+
+- (id)scriptEndPosition
+{
+    CGRect frame;
+    return [self iws_getEndFrame:&frame] ? [NSClassFromString(@"TMAScriptUtilities") scriptValueForPoint:frame.origin] : nil;
+}
+
+- (void)setScriptEndPosition:(id)value
+{
+    CGRect frame;
+    CGPoint position;
+    if (![self iws_getEndFrame:&frame]) {
+        [self iws_noSuchOption:@"end position"];
+    } else if (![NSClassFromString(@"TMAScriptUtilities") getPoint:&position forScriptValue:value]) {
+        IWSFail(errAECoercionFail, @"The end position of a Move action is a point.");
+    } else {
+        [self iws_enqueue:[_build commandToMoveActionMotionPathEndPointByDelta:CGPointMake(position.x - frame.origin.x, position.y - frame.origin.y)]];
+    }
+}
+
+// "Build from … to …": the steps of a build delivered in several that are
+// built, counted from the first; the others are on the slide from the start
+// (those before) or to the end (those after).
+- (id)scriptDeliveryStart
+{
+    return [self iws_has:IWSStartOffsetAttribute] ? @([_build startOffset] + 1) : nil;
+}
+
+- (id)scriptDeliveryEnd
+{
+    return [self iws_has:IWSStartOffsetAttribute] ? @([_build chunkCount] - [_build endOffset]) : nil;
+}
+
+- (void)setScriptDeliveryStart:(id)value
+{
+    NSInteger end = [[self scriptDeliveryEnd] integerValue];
+    if (![self iws_has:IWSStartOffsetAttribute]) {
+        IWSFail(errAEEventFailed, @"Only a build delivered in several steps has a delivery start.");
+    } else if (![value isKindOfClass:[NSNumber class]] || [value integerValue] < 1 || [value integerValue] > end) {
+        IWSFail(errAECoercionFail, @"The delivery start of this build is a step from 1 to %ld.", (long)end);
+    } else if ([value integerValue] != [[self scriptDeliveryStart] integerValue]) {
+        [self iws_enqueue:[_build commandToSetStartOffset:[value integerValue] - 1]];
+    }
+}
+
+- (void)setScriptDeliveryEnd:(id)value
+{
+    NSInteger start = [[self scriptDeliveryStart] integerValue], count = [_build chunkCount];
+    if (![self iws_has:IWSStartOffsetAttribute]) {
+        IWSFail(errAEEventFailed, @"Only a build delivered in several steps has a delivery end.");
+    } else if (![value isKindOfClass:[NSNumber class]] || [value integerValue] < start || [value integerValue] > count) {
+        IWSFail(errAECoercionFail, @"The delivery end of this build is a step from %ld to %ld.", (long)start, (long)count);
+    } else if ([value integerValue] != [[self scriptDeliveryEnd] integerValue]) {
+        [self iws_enqueue:[_build commandToSetEndOffset:count - [value integerValue]]];
+    }
+}
+
+#pragma mark Steps
+
+- (NSArray *)scriptBuildSteps
+{
+    NSMutableArray *steps = [NSMutableArray array];
+    for (id chunk in IWSActiveChunks(_build)) [steps addObject:IWSBuildStepObject(self, chunk)];
+    return steps;
+}
+
+@end
+
+@implementation IWSBuildStep
+
+- (id)iwsDocumentRoot
+{
+    return IWSChunkDocumentRoot(_chunk);
+}
+
+- (NSUInteger)hash
+{
+    return [_chunk hash];
+}
+
+- (BOOL)isEqual:(id)other
+{
+    return [other isKindOfClass:[IWSBuildStep class]] && [(IWSBuildStep *)other chunk] == _chunk;
+}
+
+- (NSScriptObjectSpecifier *)objectSpecifier
+{
+    NSUInteger index = [IWSActiveChunks([_build build]) indexOfObjectIdenticalTo:_chunk];
+    if (index == NSNotFound) return nil;
+    NSScriptClassDescription *description = [NSScriptClassDescription classDescriptionForClass:[IWSBuild class]];
+    return [[NSIndexSpecifier alloc] initWithContainerClassDescription:description containerSpecifier:[_build objectSpecifier] key:IWSBuildStepsKey index:index];
+}
+
+- (NSInteger)scriptIndex
+{
+    NSUInteger index = [IWSActiveChunks([_build build]) indexOfObjectIdenticalTo:_chunk];
+    return index == NSNotFound ? 0 : index + 1;
+}
+
+- (FourCharCode)scriptTrigger
+{
+    return IWSChunkTrigger(_chunk);
+}
+
+- (void)setScriptTrigger:(FourCharCode)code
+{
+    IWSSetChunkTrigger(_chunk, code);
+}
+
+- (double)scriptBuildDelay
+{
+    return [(id <KNBuild>)_chunk delay];
+}
+
+- (void)setScriptBuildDelay:(double)seconds
+{
+    IWSSetChunkDelay(_chunk, seconds);
+}
+
+// The Order menu of the Animate inspector: the place of the step in the
+// build order of the slide, which the Build Order list numbers.
+- (NSInteger)scriptOrder
+{
+    NSUInteger index = [[[_chunk slide] activeBuildChunks] indexOfObjectIdenticalTo:_chunk];
+    return index == NSNotFound ? 0 : index + 1;
+}
+
+- (void)setScriptOrder:(NSInteger)order
+{
+    id slide = [_chunk slide];
+    NSArray *active = [slide activeBuildChunks];
+    if (order < 1 || order > (NSInteger)[active count]) {
+        IWSFail(errAECoercionFail, @"The order of a step is from 1 to %lu, the number of steps of its slide.", (unsigned long)[active count]);
+        return;
+    }
+    if (order == [self scriptOrder]) return;
+    // The step takes the place of the one that has the order now. Zero from
+    // the check is a move that can be made; the others are a move to where
+    // the step is, across another step of its build, or of a locked item.
+    NSUInteger index = [[slide buildChunks] indexOfObjectIdenticalTo:active[order - 1]];
+    id command = [slide canMoveBuildChunk:_chunk toIndex:index] == 0 ? [slide commandToMoveBuildChunk:_chunk toIndex:index] : nil;
+    if (!command) {
+        IWSFail(errAEEventFailed, @"The step can’t be moved there: the steps of a build keep their order, and an item’s build in comes before its actions and its build out.");
+        return;
+    }
+    IWSEnqueue(IWSDocumentRoot(slide), command);
 }
 
 @end
@@ -730,13 +1287,14 @@ static BOOL IWSMoveBuild(IWSBuild *build, NSUInteger index)
     if (from == NSNotFound) return NO;
     index = MIN(index, [ordered count] - 1);
     if (index == from) return YES;
-    // The place among the steps of the slide once the build's own are out.
-    NSUInteger chunkIndex = 0;
-    for (NSUInteger each = 0; each < [ordered count] && each <= index; each++) {
-        if (each == from) continue;
-        if (each < index || from < index) chunkIndex += [ordered[each] chunkCount];
-    }
+    // The place among the steps of the slide once the build's own are out:
+    // before the first step of the build that is to come after it. Steps of
+    // builds before that one may come later, moved there by their order.
     NSArray *chunks = [build.build chunks];
+    NSMutableArray *others = [[slide buildChunks] mutableCopy], *otherBuilds = [ordered mutableCopy];
+    [others removeObjectsInArray:chunks];
+    [otherBuilds removeObjectAtIndex:from];
+    NSUInteger chunkIndex = index < [otherBuilds count] ? [others indexOfObjectIdenticalTo:[otherBuilds[index] chunks][0]] : [others count];
     // Zero from the validation is a move that can be made.
     id command = [slide validateMoveBuildChunks:chunks toIndex:chunkIndex] == 0 ? [slide commandToMoveBuildChunksFromIndexes:[slide indexesOfBuildChunks:chunks] toBuildChunkIndex:chunkIndex reverseEnumerate:NO] : nil;
     if (!command) {
@@ -783,7 +1341,10 @@ static id IWSMakeBuild(NSCreateCommand *command, id container)
         if (![before containsObject:build] && [build drawable] == info) made = IWSBuildObject(container, build);
     }
     [properties removeObjectsForKeys:@[@"scriptTarget", @"scriptKind", @"scriptEffect"]];
-    for (NSString *key in @[@"scriptDelivery", @"scriptBuildDuration", @"scriptBuildDelay", @"scriptTrigger"]) {
+    // The delivery first: it decides the steps that the delivery start and
+    // end count, and the options that text delivered by bullet has.
+    NSArray *keys = @[@"scriptDelivery", @"scriptDeliveryStart", @"scriptDeliveryEnd", @"scriptBuildDuration", @"scriptBuildDelay", @"scriptTrigger", @"scriptDirection", @"scriptTextDelivery", @"scriptTextDeliveryOrder", @"scriptBounce", @"scriptDecay", @"scriptRepetitions", @"scriptIntensity", @"scriptBuildScale", @"scriptOpacity", @"scriptRotationAngle", @"scriptAcceleration", @"scriptEndPosition"];
+    for (NSString *key in keys) {
         if (!made || [command scriptErrorNumber] != noErr) break;
         if (properties[key]) [made setValue:properties[key] forKey:key];
     }
@@ -816,6 +1377,116 @@ static BOOL IWSDeleteBuilds(NSDeleteCommand *command)
     return YES;
 }
 
+#pragma mark - Transitions
+
+// What the Animate inspector shows for the transition of a slide beyond its
+// effect, duration, start and delay, which are in its transition properties:
+// the direction, the color of Fade Through Color, and the options effects
+// have of their own. Each is missing value for an effect without it.
+#define IWSTransitionDirectionAttribute @"KNTransitionAttributesDirection"
+#define IWSTransitionColorAttribute     @"KNTransitionAttributesColor"
+#define IWSTransitionBounceAttribute    @"KNTransitionCustomAttributesBounce"
+#define IWSTransitionTwistAttribute     @"com.apple.iWork.Keynote.BUKTwist.twist"
+#define IWSTransitionFadeAttribute      @"KNTransitionCustomAttributesMagicMoveFadeUnmatchedObjects"
+#define IWSTransitionMatchAttribute     @"KNTransitionCustomAttributesTextDelivery"
+#define IWSTransitionTimingAttribute    @"KNTransitionCustomAttributesTimingCurve"
+
+@interface IWSKeynoteSlideTransition : NSObject
+@end
+
+@implementation IWSKeynoteSlideTransition
+
+- (id)iws_transition
+{
+    return [[[self slideNode] slide] transition];
+}
+
+- (BOOL)iws_transitionHas:(NSString *)attribute
+{
+    return [[[self iws_transition] inspectableAttributes] containsObject:attribute];
+}
+
+- (id)iws_transitionCommands
+{
+    return [[NSClassFromString(@"KNTransitionCommandProvider") alloc] initWithSlideNode:[self slideNode]];
+}
+
+- (void)iws_enqueueTransitionCommand:(id)command
+{
+    IWSEnqueue(IWSDocumentRoot([self slideNode]), command);
+}
+
+- (id)iws_noTransitionOption:(NSString *)option
+{
+    id effect = [[[self iws_transition] animationInfo] localizedTransitionName];
+    if (!effect) return IWSFail(errAEEventFailed, @"The slide has no transition, and no %@.", option);
+    return IWSFail(errAEEventFailed, @"The transition “%@” has no %@.", effect, option);
+}
+
+- (NSString *)scriptTransitionDirection
+{
+    id transition = [self iws_transition], menu = [transition directionMenu];
+    if (![self iws_transitionHas:IWSTransitionDirectionAttribute]) return nil;
+    NSUInteger index = [[menu directions] indexOfObject:@([transition direction])];
+    return index < [[menu localizedDirections] count] ? [menu localizedDirections][index] : nil;
+}
+
+- (void)setScriptTransitionDirection:(id)name
+{
+    if (![self iws_transitionHas:IWSTransitionDirectionAttribute]) { [self iws_noTransitionOption:@"direction"]; return; }
+    id menu = [[self iws_transition] directionMenu];
+    NSUInteger index = IWSIndexOfName([menu localizedDirections], name);
+    if (index == NSNotFound || index >= [[menu directions] count]) {
+        IWSFail(errAECoercionFail, @"The transition has no direction “%@”. Its directions are: %@.", name, [[menu localizedDirections] componentsJoinedByString:@", "]);
+    } else if (![name isEqual:[self scriptTransitionDirection]]) {
+        [self iws_enqueueTransitionCommand:[[self iws_transitionCommands] commandToSetTransitionDirection:[menu directions][index]]];
+    }
+}
+
+- (id)scriptTransitionColor
+{
+    if (![self iws_transitionHas:IWSTransitionColorAttribute]) return nil;
+    return [IWSColorFromModel([[self iws_transition] color]) colorWithAlphaComponent:1.0];
+}
+
+- (void)setScriptTransitionColor:(id)color
+{
+    if (![self iws_transitionHas:IWSTransitionColorAttribute]) {
+        [self iws_noTransitionOption:@"color"];
+    } else if (![color isKindOfClass:[NSColor class]]) {
+        IWSFail(errAECoercionFail, @"The transition color must be a color.");
+    } else {
+        [self iws_enqueueTransitionCommand:[[self iws_transitionCommands] commandToSetTransitionColor:IWSOpaqueModelColor(color)]];
+    }
+}
+
+- (id)iws_transitionOption:(NSString *)key
+{
+    return [self iws_transitionHas:key] ? IWSCustomOptionValue([self iws_transition], key) : nil;
+}
+
+- (void)iws_setTransitionOption:(NSString *)key to:(id)value name:(NSString *)option
+{
+    id transition = [self iws_transition];
+    if (![self iws_transitionHas:key] || !IWSCustomOption(transition, key)) { [self iws_noTransitionOption:option]; return; }
+    id modelValue = IWSCustomOptionModelValue(transition, key, value, option);
+    if (!modelValue || [modelValue isEqual:IWSCustomOptionRawValue(transition, key)]) return;
+    [self iws_enqueueTransitionCommand:[[self iws_transitionCommands] commandToSetValue:modelValue forCustomAttributeKey:key]];
+}
+
+- (id)scriptTransitionBounce { return [self iws_transitionOption:IWSTransitionBounceAttribute]; }
+- (id)scriptTwistiness { return [self iws_transitionOption:IWSTransitionTwistAttribute]; }
+- (id)scriptFadeUnmatchedObjects { return [self iws_transitionOption:IWSTransitionFadeAttribute]; }
+- (id)scriptTextMatching { return [self iws_transitionOption:IWSTransitionMatchAttribute]; }
+- (id)scriptTransitionAcceleration { return [self iws_transitionOption:IWSTransitionTimingAttribute]; }
+- (void)setScriptTransitionBounce:(id)value { [self iws_setTransitionOption:IWSTransitionBounceAttribute to:value name:@"bounce"]; }
+- (void)setScriptTwistiness:(id)value { [self iws_setTransitionOption:IWSTransitionTwistAttribute to:value name:@"twistiness"]; }
+- (void)setScriptFadeUnmatchedObjects:(id)value { [self iws_setTransitionOption:IWSTransitionFadeAttribute to:value name:@"fade unmatched objects"]; }
+- (void)setScriptTextMatching:(id)value { [self iws_setTransitionOption:IWSTransitionMatchAttribute to:value name:@"text matching"]; }
+- (void)setScriptTransitionAcceleration:(id)value { [self iws_setTransitionOption:IWSTransitionTimingAttribute to:value name:@"acceleration"]; }
+
+@end
+
 #pragma mark - Comments
 
 // The author of new comments: the name in the app's preferences, which iWork
@@ -842,6 +1513,10 @@ static id IWSCommentAuthor(id root, NSString *name)
 // in Annotations.m; a subclass of that, because Cocoa finds the scripting
 // class of an object by its class) and, being a note stuck on the slide, a
 // place and a size.
+// Annotations.m: a comment made or changed by a script isn't opened in its
+// popover.
+extern void IWSNoteScriptAnnotation(id annotation);
+
 @interface IWSComment : NSObject
 @end
 
@@ -891,6 +1566,7 @@ static IWSSlideComment *IWSSlideCommentObject(id slideProxy, id info)
 {
     id root = [self iwsDocumentRoot];
     if (![string isKindOfClass:[NSString class]]) { IWSFail(errAECoercionFail, @"The text of a comment is text."); return; }
+    IWSNoteScriptAnnotation([_info commentStorage]);
     IWSEnqueue(root, [[NSClassFromString(@"TSDCommentStorageApplyCommand") alloc] initWithContext:[root context] commentStorage:[_info commentStorage] commentString:string]);
 }
 
@@ -982,6 +1658,7 @@ static id IWSMakeSlideComment(NSCreateCommand *command, id slideProxy)
     if (text && ![text isKindOfClass:[NSString class]]) return IWSFail(errAECoercionFail, @"The text of a comment is text.");
     id author = IWSCommentAuthor(root, [name isKindOfClass:[NSString class]] ? name : nil);
     id storage = [[NSClassFromString(@"TSDCommentStorage") alloc] initWithContext:[root context] text:text ?: @"" creationDate:[NSDate date] author:author];
+    IWSNoteScriptAnnotation(storage);
     id info = [NSClassFromString(@"TSWPCommentInfo") commentInfoWithContext:[root context] size:CGSizeMake(200, 120) storage:storage];
     // Clear of the corner, and of the comments that are there already.
     CGFloat offset = 40 + 20 * [IWSCommentInfos(slideProxy) count];
@@ -997,6 +1674,8 @@ static id IWSMakeSlideComment(NSCreateCommand *command, id slideProxy)
     return [comment objectSpecifier];
 }
 
+static id IWSShownCanvasController(id root);
+
 static BOOL IWSDeleteSlideComments(NSDeleteCommand *command)
 {
     if (![[[command keySpecifier] key] isEqualToString:IWSSlideCommentsKey]) return NO;
@@ -1004,8 +1683,12 @@ static BOOL IWSDeleteSlideComments(NSDeleteCommand *command)
     id comments = [[command keySpecifier] objectsByEvaluatingWithContainers:slide];
     if (comments && ![comments isKindOfClass:[NSArray class]]) comments = @[comments];
     for (IWSSlideComment *comment in comments) {
-        id node = [comment.slide slideNode];
-        IWSEnqueue(IWSDocumentRoot(node), [[NSClassFromString(@"KNCommandSlideRemoveDrawables") alloc] initWithDrawables:@[comment.info] onSlideNode:node]);
+        id node = [comment.slide slideNode], root = IWSDocumentRoot(node);
+        // A comment open in its popover is closed first, as its Delete
+        // button does.
+        id canvas = IWSShownCanvasController(root), shown = [canvas displayedAnnotation];
+        if (shown && (shown == comment.info || shown == [comment.info commentStorage])) [canvas hideDisplayedAnnotation];
+        IWSEnqueue(root, [[NSClassFromString(@"KNCommandSlideRemoveDrawables") alloc] initWithDrawables:@[comment.info] onSlideNode:node]);
     }
     return YES;
 }
@@ -1105,6 +1788,87 @@ static NSString *IWSLinkForScriptLink(NSString *link, id root)
 
 #pragma mark - Making items
 
+// The node of the master slide that "make" is putting items on. iWork's
+// "make", and this plugin's, insert by way of the canvas editor of the window,
+// which edits what the window shows: a master slide only once the window has
+// gone to it (View ▸ Edit Master Slides), and back again. While this is set
+// the window stays as it is, and the canvas editor puts what it is given on
+// the master slide with the same command, without selecting it.
+static id IWSMasterForNewItems;
+
+// Keynote puts what is inserted without a place of its own around the middle
+// of what the window shows of the slide, or of the slide when the window
+// shows all of it; the middle of a window scrolled or zoomed in can be off
+// the slide. An item a script makes goes in the middle of the slide, as the
+// Insert menu puts it in a window that shows the whole slide.
+@interface IWSKeynoteCanvasEditor : NSObject
+@end
+
+@implementation IWSKeynoteCanvasEditor
+
+- (CGPoint)p_centerOfSlide
+{
+    if (![NSScriptCommand currentCommand]) return ZKOrig(CGPoint);
+    CGSize size = [[[[self interactiveCanvasController] documentRoot] show] size];
+    return CGPointMake(size.width / 2, size.height / 2);
+}
+
+- (void)prepareGeometryForInsertingDrawables:(NSArray *)drawables withInsertionContext:(id)context
+{
+    if (!IWSMasterForNewItems) {
+        ZKOrig(void, drawables, context);
+        return;
+    }
+    // In the middle of the slide, a picture or a movie scaled down to fit
+    // on it as Keynote scales them.
+    CGSize size = [[IWSDocumentRoot(IWSMasterForNewItems) show] size];
+    for (id info in drawables) {
+        id geometry = [[info geometry] mutableCopy];
+        CGSize itemSize = [(NSObject *)geometry size];
+        if ([info isKindOfClass:NSClassFromString(@"TSDMediaInfo")]) {
+            itemSize = [self sizeForInsertingMediaOfSize:itemSize];
+            [geometry setSize:itemSize];
+        }
+        [(id <TSDInfoGeometry>)geometry setPosition:CGPointMake(round((size.width - itemSize.width) / 2), round((size.height - itemSize.height) / 2))];
+        [info setGeometry:geometry];
+    }
+}
+
+- (void)insertDrawables:(NSArray *)drawables withInsertionContext:(id)context
+{
+    if (!IWSMasterForNewItems) {
+        ZKOrig(void, drawables, context);
+        return;
+    }
+    // A table gets a name no other table of the master slide has, as it
+    // does on a slide.
+    for (id info in drawables) {
+        if ([info isKindOfClass:NSClassFromString(@"TSTTableInfo")]) [[info tableModel] chooseUniqueNameInContainer:IWSMasterForNewItems forPaste:NO];
+    }
+    // -1: after the items the master slide has.
+    IWSEnqueue(IWSDocumentRoot(IWSMasterForNewItems), [[NSClassFromString(@"KNCommandSlideInsertDrawables") alloc] initWithSlideNode:IWSMasterForNewItems drawables:drawables atIndex:-1 forDrag:NO]);
+}
+
+- (void)setSelection:(id)selection withFlags:(NSUInteger)flags
+{
+    if (!IWSMasterForNewItems) ZKOrig(void, selection, flags);
+}
+
+@end
+
+// Nor does the window go to the master slide, or to the item, to select it.
+@interface IWSKeynoteMasterTarget : NSObject
+@end
+
+@implementation IWSKeynoteMasterTarget
+
+- (void)becomeSelected
+{
+    if (!IWSMasterForNewItems) ZKOrig(void);
+}
+
+@end
+
 // The importer of a movie or sound file loads it on a queue of its own.
 static id IWSImportMedia(NSURL *url, id root, NSError **error)
 {
@@ -1124,17 +1888,17 @@ static id IWSImportMedia(NSURL *url, id root, NSError **error)
     return [importer info];
 }
 
-// make new movie at slide 1 with properties {file name:POSIX file "…"}
+// make new movie at slide 1 with properties {file:POSIX file "…"}
 // iWork's "make" has movies and audio clips in its dictionary and no code to
-// make them. They are made from a file, like an image: an image is given as
-// "file" and these, which have no such property, as their "file name".
+// make them. They are made from a file, like an image: given as their "file",
+// or as their "file name" as iWork's dictionary has it.
 static id IWSMakeMedia(id container, NSCreateCommand *command, BOOL isAudio)
 {
     NSMutableDictionary *properties = [[command resolvedKeyDictionary] mutableCopy];
-    NSURL *url = IWSFileURL(properties[@"scriptFileName"]);
+    NSURL *url = IWSFileURL(properties[@"sourceURL"] ?: properties[@"scriptFileName"]);
     NSString *kind = isAudio ? @"An audio clip" : @"A movie";
-    if (!url) return IWSFail(errAEParamMissed, @"%@ is made from a file: with properties {file name:…}.", kind);
-    [properties removeObjectForKey:@"scriptFileName"];
+    if (!url) return IWSFail(errAEParamMissed, @"%@ is made from a file: with properties {file:…}.", kind);
+    [properties removeObjectsForKeys:@[@"sourceURL", @"scriptFileName"]];
     id root = IWSDocumentRoot([container info]);
     NSError *error = nil;
     id movie = IWSImportMedia(url, root, &error);
@@ -1166,19 +1930,69 @@ static id IWSMakeMedia(id container, NSCreateCommand *command, BOOL isAudio)
     return [proxy objectSpecifier];
 }
 
+// The file of a movie or a sound, as an image has it: a copy of its data.
+@interface IWSKeynoteMediaItem : NSObject
+@end
+
+@implementation IWSKeynoteMediaItem
+
+- (id)sourceURL
+{
+    id info = [self info];
+    return [info respondsToSelector:@selector(movieData)] ? IWSFileForData([info movieData]) : nil;
+}
+
+@end
+
 // The window edits master slides for as long as a block takes, if it isn't
-// editing them already.
+// editing them already, without drawing on the screen meanwhile. Leaving
+// master slides frees the canvas the window had for them, and what refers to
+// it without keeping it (the editors of what the block selects there, and
+// the inspector's views of them) must go first: the block has a pool of its
+// own, and what it selected is let go of before the canvas goes.
 static void IWSWhileEditingMasters(id root, void (^block)(void))
 {
     id controller = IWSWindowController(root);
     BOOL showsMasters = controller && ![[controller uiLayout] isShowingMasterSlides];
-    if (showsMasters) [controller p_setMasterSlidesVisible:YES];
+    if (showsMasters) {
+        NSDisableScreenUpdates();
+        [controller p_setMasterSlidesVisible:YES];
+    }
     @try {
-        block();
+        @autoreleasepool {
+            block();
+            if (showsMasters) {
+                id canvas = [controller interactiveCanvasControllerForModel:nil];
+                id editor = [canvas canvasEditor];
+                [canvas endEditing];
+                if ([[[editor selection] infos] count]) [editor setSelection:[editor canvasSelectionWithInfos:[NSSet set]] withFlags:0];
+            }
+        }
     }
     @finally {
-        if (showsMasters) [controller p_setMasterSlidesVisible:NO];
+        if (showsMasters) {
+            [controller p_setMasterSlidesVisible:NO];
+            NSEnableScreenUpdates();
+        }
     }
+}
+
+static BOOL IWSSelectSlides(id root, NSArray *slides);
+
+// iWork's "make" has the window show the slide it makes an item on, and
+// puts the item on the slide the window shows. Just after notes have been
+// changed the window may stay where it is, and the item would land on the
+// slide shown; the slide is shown here first, by the navigator if need be.
+static void IWSShowSlideForMaking(id container)
+{
+    id slide = IWSIsSlideProxy(container) ? IWSSlide(container) : [container info];
+    while ([slide isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]) slide = [slide parentInfo];
+    if (![slide isKindOfClass:NSClassFromString(@"KNSlide")]) return;
+    id node = [slide slideNode], root = IWSDocumentRoot(node);
+    id editor = [IWSWindowController(root) slideTreeEditor];
+    if (!editor || [editor slideNodeToEdit] == node) return;
+    [IWSSlideProxy(node) becomeSelected];
+    if ([editor slideNodeToEdit] != node) IWSSelectSlides(root, @[IWSSlideProxy(node)]);
 }
 
 static BOOL IWSIsOnMaster(id info)
@@ -1200,17 +2014,43 @@ static BOOL IWSIsOnMaster(id info)
     NSString *className = [[(NSCreateCommand *)command createClassDescription] implementationClassName];
     BOOL isAudio = [className isEqualToString:@"TMAScriptAudioInfoProxy"];
     BOOL isMedia = isAudio || [className isEqualToString:@"TMAScriptMovieInfoProxy"];
+    NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
+    BOOL placesLine = [className isEqualToString:@"TMAScriptLineInfoProxy"] && !properties[@"scriptStartPoint"] && !properties[@"scriptEndPoint"];
+    id root = IWSDocumentRoot([self info]);
     __block id result = nil;
     void (^make)(void) = ^{
         result = isMedia ? IWSMakeMedia(self, (NSCreateCommand *)command, isAudio) : ZKOrig(id, command);
     };
-    if (!IWSIsOnMaster([self info]) && !IWSIsMasterProxy(self)) {
-        make();
-    } else {
-        IWSWhileEditingMasters(IWSDocumentRoot([self info]), ^{
+    if (placesLine) IWSOpenGroup(root);
+    if (IWSIsMasterProxy(self)) {
+        IWSMasterForNewItems = [self slideNode];
+        @try {
+            make();
+        }
+        @finally {
+            IWSMasterForNewItems = nil;
+        }
+    } else if (IWSIsOnMaster([self info])) {
+        // A group of a master slide is filled on the canvas.
+        IWSWhileEditingMasters(root, ^{
             [self becomeSelected];
             make();
         });
+    } else {
+        IWSShowSlideForMaking(self);
+        make();
+    }
+    if (placesLine) {
+        // A line given no ends goes in the middle of the slide, where
+        // Insert ▸ Line puts one.
+        id line = [[result objectsByEvaluatingSpecifier] info];
+        id geometry = [[line geometry] mutableCopy];
+        if (geometry) {
+            CGSize size = [[root show] size], lineSize = [(NSObject *)geometry size];
+            [(id <TSDInfoGeometry>)geometry setPosition:CGPointMake(round((size.width - lineSize.width) / 2), round((size.height - lineSize.height) / 2))];
+            IWSEnqueue(root, [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:line newGeometry:geometry context:[line context]]);
+        }
+        IWSCloseGroup(root);
     }
     return result;
 }
@@ -1218,7 +2058,35 @@ static BOOL IWSIsOnMaster(id info)
 @end
 
 // iWork's setters of the size and the lock of an item select it and work on
-// the canvas, as "make" does.
+// the canvas, as "make" does. The items of a master slide are changed in the
+// model instead, by the commands the canvas would make, where the model has
+// all there is to change: the box of a shape, a text item, a line, an image
+// or a movie (a text item that grows with its text keeps the height its text
+// gives it, as it does in the Arrange inspector). Charts, tables, groups and
+// masked images are resized on the canvas of the master slide.
+static BOOL IWSResizeInModel(id info, long long value, BOOL isWidth)
+{
+    BOOL isShape = [info isKindOfClass:NSClassFromString(@"TSDShapeInfo")] && ![info isKindOfClass:NSClassFromString(@"TSDConnectionLineInfo")];
+    BOOL isMedia = ([info isKindOfClass:NSClassFromString(@"TSDImageInfo")] && ![info isMasked]) || [info isKindOfClass:NSClassFromString(@"TSDMovieInfo")];
+    if ((!isShape && !isMedia) || ![[info parentInfo] isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) return NO;
+    if (value < 1) {
+        IWSFail(errAECoercionFail, @"The width and height of an item are at least 1 point.");
+        return YES;
+    }
+    id geometry = [[info geometry] mutableCopy];
+    if (!isWidth && ![geometry heightValid]) return YES;
+    CGSize size = [(NSObject *)geometry size], resized = size;
+    if (isWidth) resized.width = value; else resized.height = value;
+    if ([info aspectRatioLocked] && size.width > 0 && size.height > 0) {
+        if (isWidth) resized.height = size.height * value / size.width;
+        else resized.width = size.width * value / size.height;
+    }
+    if (CGSizeEqualToSize(resized, size)) return YES;
+    [geometry setSize:resized];
+    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:info newGeometry:geometry context:[info context]]);
+    return YES;
+}
+
 @interface IWSKeynoteMasterItem : NSObject
 @end
 
@@ -1227,19 +2095,23 @@ static BOOL IWSIsOnMaster(id info)
 - (void)setScriptWidth:(long long)width
 {
     if (!IWSIsOnMaster([self info])) { ZKOrig(void, width); return; }
+    if (IWSResizeInModel([self info], width, YES)) return;
     IWSWhileEditingMasters(IWSDocumentRoot([self info]), ^{ ZKOrig(void, width); });
 }
 
 - (void)setScriptHeight:(long long)height
 {
     if (!IWSIsOnMaster([self info])) { ZKOrig(void, height); return; }
+    if (IWSResizeInModel([self info], height, NO)) return;
     IWSWhileEditingMasters(IWSDocumentRoot([self info]), ^{ ZKOrig(void, height); });
 }
 
+// An item of a group isn't locked by itself; iWork says so.
 - (void)setScriptLocked:(BOOL)flag
 {
-    if (!IWSIsOnMaster([self info])) { ZKOrig(void, flag); return; }
-    IWSWhileEditingMasters(IWSDocumentRoot([self info]), ^{ ZKOrig(void, flag); });
+    id info = [self info];
+    if (!IWSIsOnMaster(info) || ![[info parentInfo] isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) { ZKOrig(void, flag); return; }
+    if (flag != [info isLocked]) IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDDrawableLockCommand") alloc] initWithDrawableInfo:info lock:flag]);
 }
 
 @end
@@ -1269,13 +2141,40 @@ static BOOL IWSDeleteMasterItems(NSDeleteCommand *command)
 
 // "delete default body item of slide 2": Cocoa would set the property to
 // nothing, which it can't, and say just that.
+// The title, body and slide number of a slide are hidden, not deleted.
+// iWork hid them when they were deleted as items of the slide, and refused
+// them as its default title item and default body item: they are refused
+// either way, with what does hide them.
+static NSString *IWSPlaceholderDeletion(id info)
+{
+    id slide = [info parentInfo];
+    if (![slide isKindOfClass:NSClassFromString(@"KNSlide")]) return nil;
+    if (info == [slide titlePlaceholder]) return @"The default title item of a slide can’t be deleted; set the slide’s title showing to false to hide it.";
+    if (info == [slide bodyPlaceholder]) return @"The default body item of a slide can’t be deleted; set the slide’s body showing to false to hide it.";
+    if (info == [slide slideNumberPlaceholder]) return @"The slide number of a slide can’t be deleted; set the slide’s slide number showing to false to hide it.";
+    return nil;
+}
+
 static BOOL IWSDeletePlaceholder(NSDeleteCommand *command)
 {
     NSString *key = [[command keySpecifier] key];
     BOOL isTitle = [key isEqualToString:@"scriptingTitlePlaceholder"];
-    if (!isTitle && ![key isEqualToString:@"scriptingBodyPlaceholder"]) return NO;
-    IWSFail(errAEEventFailed, isTitle ? @"The default title item of a slide can’t be deleted; set the slide’s title showing to false to hide it." : @"The default body item of a slide can’t be deleted; set the slide’s body showing to false to hide it.");
-    return YES;
+    if (isTitle || [key isEqualToString:@"scriptingBodyPlaceholder"]) {
+        IWSFail(errAEEventFailed, isTitle ? @"The default title item of a slide can’t be deleted; set the slide’s title showing to false to hide it." : @"The default body item of a slide can’t be deleted; set the slide’s body showing to false to hide it.");
+        return YES;
+    }
+    if (![key hasPrefix:@"scriptAll"]) return NO;
+    id slide = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    if (!IWSIsSlideProxy(slide)) return NO;
+    NSMutableArray *items = [NSMutableArray array];
+    IWSCollectObjects([[command keySpecifier] objectsByEvaluatingWithContainers:slide], items);
+    for (id item in items) {
+        NSString *message = [item respondsToSelector:@selector(info)] ? IWSPlaceholderDeletion([item info]) : nil;
+        if (!message) continue;
+        IWSFail(errAEEventFailed, @"%@", message);
+        return YES;
+    }
+    return NO;
 }
 
 // The title or body placeholder of a slide that doesn't show it, which an
@@ -1341,6 +2240,13 @@ static BOOL IWSIsSlideDimension(id value)
     return [[NSClassFromString(@"KNMacThemeDescription") alloc] initWithIdentifier:[info identifier] name:[info displayName]];
 }
 
+// export … with properties {export style:Outline}: Outline is also the name
+// of a text property, and AppleScript asks for it; the answer is the style.
+- (id)scriptOutlineExportStyle
+{
+    return @(IWSExportOutline);
+}
+
 @end
 
 @interface IWSKeynoteDocumentController : NSObject
@@ -1358,6 +2264,278 @@ static BOOL IWSIsSlideDimension(id value)
         if (IWSIsSlideDimension(width) && IWSIsSlideDimension(height)) info = IWSThemeVariant(info, CGSizeMake([width doubleValue], [height doubleValue]));
     }
     return ZKOrig(id, info, error);
+}
+
+@end
+
+#pragma mark - Export
+
+#define IWSExportPDF    @"com.apple.iWork.Keynote.exportPDF"
+#define IWSExportImages @"com.apple.iWork.Keynote.exportIMG"
+#define IWSExportMovie  @"com.apple.iWork.Keynote.exportQT"
+
+// The options of export that this plugin's dictionary adds, by their keys.
+#define IWSExportNotesKey           @"IWSExportPresenterNotes"
+#define IWSExportSlidesPerPageKey   @"IWSExportSlidesPerPage"
+#define IWSExportBackgroundsKey     @"IWSExportBackgrounds"
+#define IWSExportSlideRangeKey      @"IWSExportSlideRange"
+#define IWSExportMovieWidthKey      @"IWSExportMovieWidth"
+#define IWSExportMovieHeightKey     @"IWSExportMovieHeight"
+#define IWSExportMovieCodecKey      @"IWSExportMovieCodec"
+#define IWSExportPlaybackKey        @"IWSExportPlayback"
+#define IWSExportTransitionDelayKey @"IWSExportTransitionDelay"
+#define IWSExportBuildDelayKey      @"IWSExportBuildDelay"
+// The slides of a slide range, handed to the exporter with its options.
+#define IWSExportSlideNodesKey      @"IWSExportSlideNodes"
+
+// The layouts of the Print panel, its KNPrintWhatTag.
+enum { IWSPrintSlides = 0, IWSPrintGrid = 1, IWSPrintHandouts = 2, IWSPrintOutline = 3 };
+// The movie format native size; the others are KNMovieExportPreset's
+// identifiers.
+enum { IWSMovieNativeSize = -1 };
+// KNQTExporter's playback types.
+enum { IWSPlaybackSelfPlaying = 0, IWSPlaybackRecording = 1 };
+#define IWSCodecH264 @"avc1"
+
+static NSInteger IWSExportStyle(NSDictionary *options)
+{
+    return options[@"KNPrintWhatTag"] ? [options[@"KNPrintWhatTag"] integerValue] : IWSExportIndividualSlides;
+}
+
+static BOOL IWSExportHasNotes(NSDictionary *options)
+{
+    return IWSExportStyle(options) == IWSExportSlideWithNotes || [options[IWSExportNotesKey] boolValue];
+}
+
+// A PDF laid out other than as slides, or with what only printing draws
+// (slide numbers, the name and date, page margins, no backgrounds), is
+// printed to the file, as File ▸ Print does: the exporters of PDF have none
+// of those.
+static BOOL IWSExportIsPrinted(NSDictionary *options)
+{
+    NSInteger style = IWSExportStyle(options);
+    if (style == IWSExportGrid || style == IWSExportHandouts || style == IWSExportOutline) return YES;
+    if ([options[@"KNPrintSlideBorders"] boolValue] || [options[@"KNPrintSlideNumbers"] boolValue] || [options[@"KNPrintDate"] boolValue]) return YES;
+    return options[IWSExportBackgroundsKey] && ![options[IWSExportBackgroundsKey] boolValue];
+}
+
+// The slides from the first to the last of the slide range, or nil for all
+// of them, or if the range isn't two slide numbers in order.
+static NSSet *IWSExportSlideNodes(id root, NSDictionary *options)
+{
+    NSArray *range = options[IWSExportSlideRangeKey];
+    if (![range isKindOfClass:[NSArray class]] || [range count] != 2) return nil;
+    NSArray *nodes = IWSSlideNodes(root);
+    NSInteger first = [range[0] integerValue], last = [range[1] integerValue];
+    if (first < 1 || last < first || last > (NSInteger)[nodes count]) return nil;
+    return [NSSet setWithArray:[nodes subarrayWithRange:NSMakeRange(first - 1, last - first + 1)]];
+}
+
+// The size of the slides in pixels, made smaller if need be to fit in 3840
+// by 2160 (or 2160 by 3840), the largest movie the Export panel makes.
+static CGSize IWSFitMovieSize(CGSize size)
+{
+    CGFloat scale = MIN(1, MIN(3840 / MAX(size.width, size.height), 2160 / MIN(size.width, size.height)));
+    return CGSizeMake(round(size.width * scale), round(size.height * scale));
+}
+
+// The format of a movie, as the Export panel's Format menu makes it; nil for
+// the exporter's own choice, or if the size given is out of the bounds of
+// the panel's Custom format.
+static id IWSMoviePreset(id root, NSDictionary *options)
+{
+    Class preset = NSClassFromString(@"KNMovieExportPreset");
+    CGSize slides = [[root show] size];
+    id width = options[IWSExportMovieWidthKey], height = options[IWSExportMovieHeightKey], codec = options[IWSExportMovieCodecKey];
+    if (width || height || codec) {
+        CGSize size = IWSFitMovieSize(slides);
+        if (width && height) size = CGSizeMake([width doubleValue], [height doubleValue]);
+        else if (width) size = CGSizeMake([width doubleValue], round([width doubleValue] * slides.height / slides.width));
+        else if (height) size = CGSizeMake(round([height doubleValue] * slides.width / slides.height), [height doubleValue]);
+        if (MIN(size.width, size.height) < 100 || MAX(size.width, size.height) > 3840 || MIN(size.width, size.height) > 2160) return nil;
+        return [[preset alloc] initWithVideoCodec:codec ?: IWSCodecH264 maxVideoSize:size];
+    }
+    id format = options[@"ExportMoviePreset"];
+    if (!format) return nil;
+    if ([format integerValue] == IWSMovieNativeSize) return [[preset alloc] initWithVideoCodec:IWSCodecH264 maxVideoSize:IWSFitMovieSize(slides)];
+    return [[preset alloc] initWithPresetIdentifier:[format intValue]];
+}
+
+// What is wrong with the options of an export, or nil. Each format leaves
+// aside the options that aren't its own, as iWork did.
+static NSString *IWSExportProblem(id root, NSString *format, NSDictionary *options)
+{
+    if ([format isEqualToString:IWSExportPDF]) {
+        NSInteger style = IWSExportStyle(options);
+        id perPage = options[IWSExportSlidesPerPageKey];
+        if (perPage && style == IWSExportGrid && ![@[@2, @4, @6, @9, @16] containsObject:@([perPage integerValue])]) return @"A grid has 2, 4, 6, 9 or 16 slides per page.";
+        if (perPage && style == IWSExportHandouts && ([perPage integerValue] < 1 || [perPage integerValue] > 4)) return @"Handouts have 1 to 4 slides per page.";
+        if (perPage && style != IWSExportGrid && style != IWSExportHandouts) return @"Slides per page is for export style grid or Handouts.";
+        if ([options[IWSExportNotesKey] boolValue] && (style == IWSExportGrid || style == IWSExportOutline)) return @"A grid or an outline has no presenter notes; slides and handouts can have them.";
+        if (options[IWSExportNotesKey] && ![options[IWSExportNotesKey] boolValue] && style == IWSExportSlideWithNotes) return @"Export style SlideWithNotes has the presenter notes.";
+        if (options[@"TSKExportOptionsImageQuality"] && IWSExportIsPrinted(options)) return @"The PDF image quality is for a PDF of slides, without slide numbers, date, borders or hidden backgrounds. The other PDFs are printed, with the images as they are or at draft quality.";
+    }
+    // A range of slides is what the Print panel and the Images tab of the
+    // Export panel offer; the other formats have all the slides.
+    BOOL ranged = [format isEqualToString:IWSExportPDF] || [format isEqualToString:IWSExportImages];
+    if (options[IWSExportSlideRangeKey] && !ranged) return @"A slide range is for a PDF or for slide images; the other formats have all the slides.";
+    if (ranged && options[IWSExportSlideRangeKey] && !IWSExportSlideNodes(root, options)) {
+        return [NSString stringWithFormat:@"The slide range is the numbers of the first and the last slide to export, from 1 to %lu: {2, 5} for slides 2 to 5.", (unsigned long)[IWSSlideNodes(root) count]];
+    }
+    if ([format isEqualToString:IWSExportMovie]) {
+        BOOL custom = options[IWSExportMovieWidthKey] || options[IWSExportMovieHeightKey] || options[IWSExportMovieCodecKey];
+        if (custom && options[@"ExportMoviePreset"]) return @"A movie has a movie format, or a size and compression type of its own, not both.";
+        if (custom && !IWSMoviePreset(root, options)) return @"A movie is from 100 to 3840 pixels wide and high, and at most 2160 pixels in its smaller dimension.";
+        if ([options[IWSExportPlaybackKey] integerValue] == IWSPlaybackRecording && ![[root show] recording]) return @"The slideshow hasn’t been recorded (Play ▸ Record Slideshow).";
+        for (NSString *key in @[IWSExportTransitionDelayKey, IWSExportBuildDelayKey]) {
+            if (options[key] && [options[key] doubleValue] < 0) return @"A delay is 0 seconds or more.";
+        }
+    }
+    return nil;
+}
+
+// Puts the printed PDF where it was asked for. Printing has no password: with
+// one, the pages are written anew to an encrypted PDF.
+static BOOL IWSSavePrintedPDF(NSURL *printed, NSURL *url, NSString *password, NSError **error)
+{
+    NSFileManager *files = [NSFileManager defaultManager];
+    if (![password length]) {
+        [files removeItemAtURL:url error:NULL];
+        return [files copyItemAtURL:printed toURL:url error:error];
+    }
+    CGPDFDocumentRef pdf = CGPDFDocumentCreateWithURL((__bridge CFURLRef)printed);
+    NSDictionary *info = @{(__bridge id)kCGPDFContextUserPassword: password, (__bridge id)kCGPDFContextOwnerPassword: password};
+    CGContextRef context = pdf ? CGPDFContextCreateWithURL((__bridge CFURLRef)url, NULL, (__bridge CFDictionaryRef)info) : NULL;
+    if (!context) {
+        CGPDFDocumentRelease(pdf);
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:@{NSURLErrorKey: url}];
+        return NO;
+    }
+    for (size_t index = 1; index <= CGPDFDocumentGetNumberOfPages(pdf); index++) {
+        CGPDFPageRef page = CGPDFDocumentGetPage(pdf, index);
+        CGRect box = CGPDFPageGetBoxRect(page, kCGPDFMediaBox);
+        CGContextBeginPage(context, &box);
+        CGContextDrawPDFPage(context, page);
+        CGContextEndPage(context);
+    }
+    CGPDFContextClose(context);
+    CGContextRelease(context);
+    CGPDFDocumentRelease(pdf);
+    return YES;
+}
+
+// A PDF made as File ▸ Print makes one with the Keynote settings of the
+// Print panel (KNMacPrintView and the exporters of grids, handouts and
+// outlines), printed to a file.
+static id IWSPrintPDF(NSDocument *document, NSURL *url, NSDictionary *options)
+{
+    NSInteger style = IWSExportStyle(options), perPage = [options[IWSExportSlidesPerPageKey] integerValue];
+    NSInteger layout = style == IWSExportGrid ? IWSPrintGrid : style == IWSExportHandouts ? IWSPrintHandouts : style == IWSExportOutline ? IWSPrintOutline : IWSPrintSlides;
+    BOOL notes = IWSExportHasNotes(options);
+    NSString *name = [[[NSProcessInfo processInfo] globallyUniqueString] stringByAppendingPathExtension:@"pdf"];
+    NSURL *printed = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
+    NSMutableDictionary *settings = [NSMutableDictionary dictionary];
+    settings[@"KNPrintInittedV2"] = @YES;
+    settings[@"KNPrintWhatTag"] = @(layout);
+    settings[@"KNPrintSlidesWithNotes"] = @(layout == IWSPrintSlides && notes);
+    settings[@"KNPrintAddNotesToHandout"] = @(layout == IWSPrintHandouts && notes);
+    settings[@"KNPrintHandoutDivider"] = @YES;
+    // The Print panel counts the slides of handouts from 0.
+    settings[@"KNPrintSlidesPerHandoutPage"] = @(layout == IWSPrintHandouts && perPage ? perPage - 1 : 2);
+    settings[@"KNPrintSlidesPerGridPage"] = @(layout == IWSPrintGrid && perPage ? perPage : 4);
+    settings[@"KNPrintUsePageMargins"] = @([options[@"KNPrintSlideBorders"] boolValue]);
+    settings[@"KNPrintSlideNumbers"] = @([options[@"KNPrintSlideNumbers"] boolValue]);
+    settings[@"KNPrintDate"] = @([options[@"KNPrintDate"] boolValue]);
+    settings[@"KNPrintBackgrounds"] = @(options[IWSExportBackgroundsKey] ? [options[IWSExportBackgroundsKey] boolValue] : YES);
+    settings[@"KNPrintEachBuild"] = @([options[@"KNPrintEachBuild"] boolValue]);
+    settings[@"KNPrintHiddenSlides"] = @([options[@"KNPrintHiddenSlides"] boolValue]);
+    settings[@"KNPrintDraftQuality"] = @([options[@"KNPrintDraftQuality"] boolValue]);
+    NSSet *nodes = IWSExportSlideNodes([document documentRoot], options);
+    settings[NSPrintSelectionOnly] = @(nodes != nil);
+    if (nodes) settings[IWSExportSlideNodesKey] = nodes;
+    settings[NSPrintJobDisposition] = NSPrintSaveJob;
+    settings[NSPrintJobSavingURL] = printed;
+    // The settings go into the document's print info, where the Print panel
+    // would find them next time; what was there is put back.
+    NSMutableDictionary *printInfo = [[document printInfo] dictionary];
+    NSMutableDictionary *before = [NSMutableDictionary dictionary];
+    for (id key in settings) {
+        if (printInfo[key]) before[key] = printInfo[key];
+    }
+    NSError *error = nil;
+    NSPrintOperation *operation = [document printOperationWithSettings:settings error:&error];
+    [operation setShowsPrintPanel:NO];
+    [operation setShowsProgressPanel:NO];
+    BOOL done = [operation runOperation];
+    for (id key in settings) {
+        if (before[key]) printInfo[key] = before[key];
+        else [printInfo removeObjectForKey:key];
+    }
+    if (done) done = IWSSavePrintedPDF(printed, url, options[@"TSKExportOptionsPassphrase"], &error);
+    [[NSFileManager defaultManager] removeItemAtURL:printed error:NULL];
+    if (!done) return IWSFail(errAEEventFailed, @"The PDF couldn’t be made%@", error ? [@": " stringByAppendingString:[error localizedDescription]] : @".");
+    return nil;
+}
+
+// The options of export are a record type of Keynote's dictionary, which
+// Cocoa reads a record with because the command names it. This plugin's
+// dictionary has the record type again, with more options and enumerations
+// with more values (grid, extra large and so on): the app's takes its fields
+// from it.
+@interface IWSKeynoteExportOptions : NSObject
+@end
+
+@implementation IWSKeynoteExportOptions
+
+- (id)fieldDescriptionForAppleEventCode:(FourCharCode)code
+{
+    static id additions;
+    if (!additions) {
+        BOOL valid = NO;
+        additions = [[NSScriptSuiteRegistry sharedScriptSuiteRegistry] _typeDescriptionForName:@"export options" suiteName:@"Keynote Additions" isValid:&valid];
+    }
+    if (additions && self != additions && [[(id)self name] isEqualToString:@"export options"]) {
+        // Two of the options compile as other terms: date as AppleScript's
+        // class date, borders as the plural of border (a record of tables).
+        if (code == 'ldt ') code = 'Kxpd';
+        if (code == 'TbBd') code = 'Kxpb';
+        id field = [additions fieldDescriptionForAppleEventCode:code];
+        if (field) return field;
+    }
+    return ZKOrig(id, code);
+}
+
+@end
+
+// The slides of a slide range, for the exporters (export … with properties
+// {slide range:{2, 5}}) and for printing, as the Print panel's Selection
+// prints the slides selected.
+@interface IWSKeynoteExporter : NSObject
+@end
+
+@implementation IWSKeynoteExporter
+
+- (void)setOptions:(NSDictionary *)options
+{
+    ZKOrig(void, options);
+    NSSet *nodes = options[IWSExportSlideNodesKey];
+    if (!nodes) return;
+    [self setPrintingSelectedSlides:YES];
+    [self setSelectedSlideNodes:nodes];
+}
+
+@end
+
+@interface IWSKeynotePrintView : NSObject
+@end
+
+@implementation IWSKeynotePrintView
+
+- (void)p_setupExporter:(id)exporter
+{
+    ZKOrig(void, exporter);
+    NSSet *nodes = [[(id)self printInfo] dictionary][IWSExportSlideNodesKey];
+    if (nodes) [exporter setSelectedSlideNodes:nodes];
 }
 
 @end
@@ -1405,48 +2583,210 @@ static BOOL IWSIsSlideDimension(id value)
     if ([[NSScriptCommand currentCommand] scriptErrorNumber] == noErr && !CGSizeEqualToSize([[root show] size], size)) [root changeShowSizeTo:size];
 }
 
+#pragma mark Presentation type
+
+// The Presentation Type of the Document inspector, and the delays of a
+// self-playing slideshow, changed by the commands the inspector makes.
+enum { IWSPresentationNormal = 0, IWSPresentationSelfPlaying = 1, IWSPresentationLinksOnly = 2 };
+enum { IWSSoundtrackPlayOnce = 0, IWSSoundtrackLoop = 1, IWSSoundtrackOff = 2 };
+
+static id IWSShowCommands(id root)
+{
+    return [[NSClassFromString(@"KNShowCommandProvider") alloc] initWithShow:[root show]];
+}
+
+- (NSInteger)scriptPresentationType
+{
+    return [(id <KNShow>)[[self documentRoot] show] mode];
+}
+
+- (void)setScriptPresentationType:(NSInteger)type
+{
+    if (type != IWSPresentationNormal && type != IWSPresentationSelfPlaying && type != IWSPresentationLinksOnly) {
+        IWSFail(errAECoercionFail, @"The presentation type is normal, links only or self playing.");
+        return;
+    }
+    id root = [self documentRoot];
+    if (type != [(id <KNShow>)[root show] mode]) IWSEnqueue(root, [IWSShowCommands(root) commandToSetShowMode:@(type)]);
+}
+
+- (double)scriptTransitionDelay
+{
+    return [[[self documentRoot] show] autoplayTransitionDelay];
+}
+
+- (void)setScriptTransitionDelay:(double)delay
+{
+    if (delay < 0) {
+        IWSFail(errAECoercionFail, @"A delay is 0 seconds or more.");
+        return;
+    }
+    id root = [self documentRoot];
+    if (delay != [[root show] autoplayTransitionDelay]) IWSEnqueue(root, [IWSShowCommands(root) commandToSetShowTransitionDelay:@(delay)]);
+}
+
+- (double)scriptBuildDelay
+{
+    return [[[self documentRoot] show] autoplayBuildDelay];
+}
+
+- (void)setScriptBuildDelay:(double)delay
+{
+    if (delay < 0) {
+        IWSFail(errAECoercionFail, @"A delay is 0 seconds or more.");
+        return;
+    }
+    id root = [self documentRoot];
+    if (delay != [[root show] autoplayBuildDelay]) IWSEnqueue(root, [IWSShowCommands(root) commandToSetShowBuildDelay:@(delay)]);
+}
+
+#pragma mark Soundtrack
+
+// The Soundtrack of the Document inspector's Audio pane: sound files played
+// one after the other through the slideshow. Each change gives the show a
+// changed copy of its soundtrack, as the pane does when files are added.
+static void IWSChangeSoundtrack(id root, void (^change)(id soundtrack))
+{
+    id show = [root show];
+    id soundtrack = [[show soundtrack] copy] ?: [[NSClassFromString(@"KNSoundtrack") alloc] initWithContext:[root context]];
+    change(soundtrack);
+    IWSEnqueue(root, [IWSShowCommands(root) commandToSetSoundtrack:soundtrack]);
+}
+
+- (NSArray *)scriptSoundtrackFiles
+{
+    NSMutableArray *files = [NSMutableArray array];
+    for (id data in [[[[self documentRoot] show] soundtrack] media]) {
+        NSURL *file = IWSFileForData(data);
+        if (file) [files addObject:file];
+    }
+    return files;
+}
+
+- (void)setScriptSoundtrackFiles:(id)files
+{
+    if (![files isKindOfClass:[NSArray class]]) files = files ? @[files] : @[];
+    id root = [self documentRoot];
+    NSMutableArray *media = [NSMutableArray array];
+    for (id file in files) {
+        NSURL *url = IWSFileURL(file);
+        if (!url) {
+            IWSFail(errAECoercionFail, @"A soundtrack is a list of sound files.");
+            return;
+        }
+        NSError *error = nil;
+        id sound = IWSImportMedia(url, root, &error);
+        if (![sound isKindOfClass:NSClassFromString(@"TSDMovieInfo")] || ![sound isAudioOnly]) {
+            if (error && !sound) IWSFail(errAEEventFailed, @"%@", [error localizedDescription]);
+            else IWSFail(errAEEventFailed, @"The file “%@” isn’t sound.", [url lastPathComponent]);
+            return;
+        }
+        [media addObject:[sound movieData]];
+    }
+    IWSChangeSoundtrack(root, ^(id soundtrack) { [soundtrack setMedia:media]; });
+}
+
+- (NSInteger)scriptSoundtrackPlayback
+{
+    id soundtrack = [[[self documentRoot] show] soundtrack];
+    return soundtrack ? [(id <KNShow>)soundtrack mode] : IWSSoundtrackOff;
+}
+
+- (void)setScriptSoundtrackPlayback:(NSInteger)playback
+{
+    if (playback != IWSSoundtrackPlayOnce && playback != IWSSoundtrackLoop && playback != IWSSoundtrackOff) {
+        IWSFail(errAECoercionFail, @"The soundtrack playback is play once, loop or off.");
+        return;
+    }
+    if (playback == [self scriptSoundtrackPlayback]) return;
+    IWSChangeSoundtrack([self documentRoot], ^(id soundtrack) { [(id <KNShow>)soundtrack setMode:(int)playback]; });
+}
+
+// In percent, as the pane's slider goes from none to full.
+- (NSInteger)scriptSoundtrackVolume
+{
+    id soundtrack = [[[self documentRoot] show] soundtrack];
+    return soundtrack ? lround([soundtrack volume] * 100) : 100;
+}
+
+- (void)setScriptSoundtrackVolume:(NSInteger)volume
+{
+    if (volume < 0 || volume > 100) {
+        IWSFail(errAECoercionFail, @"The volume of the soundtrack is from 0 to 100 percent.");
+        return;
+    }
+    if (volume == [self scriptSoundtrackVolume]) return;
+    IWSChangeSoundtrack([self documentRoot], ^(id soundtrack) { [soundtrack setVolume:volume / 100.0f]; });
+}
+
 #pragma mark Export
-
-// The options of "export" are those of the Export panel, where a PDF has the
-// slides, with or without their presenter notes. iWork took the export style
-// for the layouts of printing, which the PDF exporter doesn't have: every
-// style gave the slides alone.
-enum { IWSExportIndividualSlides = 0, IWSExportSlideWithNotes = 1, IWSExportOutline = 2, IWSExportHandouts = 3 };
-
-#define IWSExportPDF    @"com.apple.iWork.Keynote.exportPDF"
-#define IWSExportImages @"com.apple.iWork.Keynote.exportIMG"
 
 - (id)handleExportScriptCommand:(NSScriptCommand *)command
 {
     NSDictionary *arguments = [command evaluatedArguments];
-    NSDictionary *options = arguments[@"ExportProperties"];
-    NSInteger style = [options isKindOfClass:[NSDictionary class]] ? [options[@"KNPrintWhatTag"] integerValue] : IWSExportIndividualSlides;
-    if ([arguments[@"ExportFormat"] isEqual:IWSExportPDF] && (style == IWSExportOutline || style == IWSExportHandouts)) {
-        return IWSFail(errAEEventFailed, @"A PDF has the slides, with or without their presenter notes: export style IndividualSlides or SlideWithNotes. Keynote prints outlines and handouts, but doesn’t export them.");
+    NSString *format = arguments[@"ExportFormat"];
+    NSMutableDictionary *options = [arguments[@"ExportProperties"] isKindOfClass:[NSDictionary class]] ? [arguments[@"ExportProperties"] mutableCopy] : [NSMutableDictionary dictionary];
+    // Written out in the command, {export style:Outline} holds the property
+    // that Outline is also the name of, unasked; asked, it is the style.
+    BOOL asked = NO;
+    for (id key in [options allKeys]) {
+        if (![options[key] isKindOfClass:[NSScriptObjectSpecifier class]]) continue;
+        id value = [options[key] objectsByEvaluatingSpecifier];
+        if (!value) return IWSFail(errAECoercionFail, @"An export option is a value, not a reference.");
+        options[key] = value;
+        asked = YES;
     }
-    // Notes changed a paragraph or a word at a time are seen to here.
-    for (id node in IWSSlideNodes([self documentRoot])) IWSUpdateHasNote(node, NO);
+    if (asked) {
+        NSMutableDictionary *given = [[command arguments] mutableCopy];
+        given[@"ExportProperties"] = options;
+        [command setArguments:given];
+    }
+    id root = [self documentRoot];
+    NSString *problem = IWSExportProblem(root, format, options);
+    if (problem) return IWSFail(errAEEventFailed, @"%@", problem);
+    // The notes of a document that was edited without this plugin may
+    // have been left unmarked.
+    for (id node in IWSSlideNodes(root)) IWSUpdateHasNote(node);
+    if ([format isEqual:IWSExportPDF] && IWSExportIsPrinted(options)) {
+        id destination = arguments[@"Destination"];
+        NSURL *url = [destination isKindOfClass:[NSURL class]] ? destination : [NSURL fileURLWithPath:[destination description]];
+        return IWSPrintPDF((NSDocument *)self, url, options);
+    }
     return ZKOrig(id, command);
 }
 
-// The export style in the terms of the exporters; and slide images, for
-// which iWork passed on the options of images alone, include the skipped
-// slides if the script asks for them, as a PDF does.
+// The options in the terms of the exporters. iWork passed on to slide images
+// the options of images alone, and gave movies the size of the format before
+// the one asked for (small was 128 by 96 pixels). A movie could only be
+// exported to a file named .m4v, though the Export panel saves an Apple ProRes
+// movie as a QuickTime movie, named .mov; the exporter writes the file at the
+// destination of the command whatever name iWork was shown here.
 - (id)exportInfoForURL:(NSURL *)url scriptExportFormat:(NSString *)format options:(NSDictionary *)options
 {
-    if ([format isEqualToString:IWSExportPDF] && [options[@"KNPrintWhatTag"] integerValue] == IWSExportSlideWithNotes) {
-        NSMutableDictionary *withNotes = [options mutableCopy];
-        withNotes[@"KNPrintWhatTag"] = @(IWSExportIndividualSlides);
-        withNotes[@"KNPrintSlidesWithNotes"] = @YES;
-        options = withNotes;
+    NSMutableDictionary *given = [options mutableCopy] ?: [NSMutableDictionary dictionary];
+    if ([format isEqualToString:IWSExportPDF]) {
+        given[@"KNPrintSlidesWithNotes"] = @(IWSExportHasNotes(options));
+        given[@"KNPrintWhatTag"] = @0;
     }
-    id <TSUPair> info = ZKOrig(id, url, format, options);
-    if ([format isEqualToString:IWSExportImages] && options[@"KNPrintHiddenSlides"] && [[info second] isKindOfClass:[NSDictionary class]]) {
-        NSMutableDictionary *imageOptions = [[info second] mutableCopy];
-        imageOptions[@"KNPrintHiddenSlides"] = options[@"KNPrintHiddenSlides"];
-        info = [NSClassFromString(@"TSUPair") pairWithFirst:[info first] second:imageOptions];
+    [given removeObjectForKey:@"ExportMoviePreset"];
+    if ([format isEqualToString:IWSExportMovie] && [[url pathExtension] caseInsensitiveCompare:@"mov"] == NSOrderedSame) {
+        url = [[url URLByDeletingPathExtension] URLByAppendingPathExtension:@"m4v"];
     }
-    return info;
+    id <TSUPair> info = ZKOrig(id, url, format, given);
+    if (![[info second] isKindOfClass:[NSDictionary class]]) return info;
+    NSMutableDictionary *exporterOptions = [[info second] mutableCopy];
+    id root = [self documentRoot];
+    if ([format isEqualToString:IWSExportImages] && options[@"KNPrintHiddenSlides"]) exporterOptions[@"KNPrintHiddenSlides"] = options[@"KNPrintHiddenSlides"];
+    if ([format isEqualToString:IWSExportMovie]) {
+        id preset = IWSMoviePreset(root, options);
+        if (preset) exporterOptions[@"KNQTExporterExportPresetKey"] = preset;
+        if (options[IWSExportPlaybackKey]) exporterOptions[@"KNQTExporterExportPlaybackTypeKey"] = options[IWSExportPlaybackKey];
+        if (options[IWSExportTransitionDelayKey]) exporterOptions[@"KNQTExporterExportAutoplayTransitionDelayKey"] = options[IWSExportTransitionDelayKey];
+        if (options[IWSExportBuildDelayKey]) exporterOptions[@"KNQTExporterExportAutoplayBuildDelayKey"] = options[IWSExportBuildDelayKey];
+    }
+    NSSet *nodes = IWSExportSlideNodes(root, options);
+    if (nodes) exporterOptions[IWSExportSlideNodesKey] = nodes;
+    return [NSClassFromString(@"TSUPair") pairWithFirst:[info first] second:exporterOptions];
 }
 
 #pragma mark Slides
@@ -1478,16 +2818,34 @@ static void IWSSelect(id root, id selection, id model)
     [IWSWindowController(root) setSelection:selection onModel:model withFlags:0];
 }
 
+// Master slides, and what is on them, are selected as the window has them
+// when it edits master slides (View ▸ Edit Master Slides); slides and their
+// items, as it has them otherwise.
+static void IWSShowMasterSlides(id root, BOOL masters)
+{
+    id controller = IWSWindowController(root);
+    if ([[controller uiLayout] isShowingMasterSlides] != masters) [controller p_setMasterSlidesVisible:masters];
+}
+
+// The canvas the window shows: of the slide, or of the master slide, it edits.
+static id IWSShownCanvasController(id root)
+{
+    return [IWSWindowController(root) interactiveCanvasControllerForModel:nil];
+}
+
 static BOOL IWSSelectSlides(id root, NSArray *slides)
 {
     NSMutableSet *nodes = [NSMutableSet set];
+    BOOL masters = IWSIsMasterProxy([slides firstObject]);
     for (id slide in slides) {
-        if (!IWSIsSlideProxy(slide) || IWSDocumentRoot([slide slideNode]) != root) return NO;
+        if ((masters ? !IWSIsMasterProxy(slide) : !IWSIsSlideProxy(slide)) || IWSDocumentRoot([slide slideNode]) != root) return NO;
         [nodes addObject:[slide slideNode]];
     }
     id node = [[slides lastObject] slideNode];
     id selection = [[NSClassFromString(@"KNSlideCollectionSelection") alloc] initWithSlideNodes:nodes slideNodeToEdit:node];
+    IWSShowMasterSlides(root, masters);
     IWSSelect(root, selection, node);
+    if (masters) return YES;
     // The window, when it is already showing the slide and has just had
     // text of its notes changed, selects that slide alone. The navigator's
     // own editor takes the selection as it is.
@@ -1502,6 +2860,15 @@ static BOOL IWSSelectSlides(id root, NSArray *slides)
 static BOOL IWSSelectItems(id root, id item, NSSet *infos, id node)
 {
     id controller = IWSWindowController(root);
+    if ([[node slide] isKindOfClass:NSClassFromString(@"KNMasterSlide")]) {
+        IWSSelectSlides(root, @[IWSSlideProxy(node)]);
+        id canvas = IWSShownCanvasController(root);
+        [canvas layoutIfNeeded];
+        id editor = [canvas canvasEditor];
+        [editor setSelection:[editor canvasSelectionWithInfos:infos]];
+        return [[[editor selection] infos] isEqualToSet:infos];
+    }
+    IWSShowMasterSlides(root, NO);
     id canvas = [[item container] interactiveCanvasControllerForInfoProxy:item];
     IWSSelect(root, [[canvas canvasEditor] canvasSelectionWithInfos:infos], node);
     canvas = [[item container] interactiveCanvasControllerForInfoProxy:item];
@@ -1520,7 +2887,7 @@ static BOOL IWSSelectItems(id root, id item, NSSet *infos, id node)
 {
     NSMutableArray *slides = [NSMutableArray array];
     IWSCollectObjects(slide, slides);
-    if ([slides count] != 1 || !IWSSelectSlides([self documentRoot], slides)) {
+    if ([slides count] != 1 || !IWSIsSlideProxy(slides[0]) || !IWSSelectSlides([self documentRoot], slides)) {
         IWSFail(errAECoercionFail, @"The current slide is one of the slides of the document.");
     }
 }
@@ -1546,7 +2913,12 @@ static id IWSSelectedText(id editor)
     if (!IWSIsText(text) || [text storage] != storage) return nil;
     NSRange whole = [text storageRange];
     if (range.length == 0 || range.location < whole.location || NSMaxRange(range) > NSMaxRange(whole)) return item;
-    return NSEqualRanges(range, whole) ? text : IWSTextRange(text, range);
+    // Text doesn't keep its container either, and these are new.
+    objc_setAssociatedObject(text, &IWSItemProxyContainerKey, item, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (NSEqualRanges(range, whole)) return text;
+    id stretch = IWSTextRange(text, range);
+    objc_setAssociatedObject(stretch, &IWSItemProxyContainerKey, text, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return stretch;
 }
 
 static NSArray *IWSSelectedSlides(id root, id selection)
@@ -1575,9 +2947,26 @@ static NSAppleEventDescriptor *IWSDescriptorForObjects(NSArray *objects)
     return list;
 }
 
+// The notes of the slide the window shows are edited on a canvas of their
+// own, with editors of their own; text selected in them is the selection
+// while they have the keyboard.
+static id IWSNotesCanvasController(id root)
+{
+    id controller = IWSWindowController(root), storage = [[[[[controller slideTreeEditor] slideNodeToEdit] slide] note] containedStorage];
+    id canvas = storage ? [controller interactiveCanvasControllerForModel:storage] : nil;
+    return [canvas isKindOfClass:NSClassFromString(@"KNNoteInteractiveCanvasController")] ? canvas : nil;
+}
+
 static id IWSSelection(id root)
 {
-    NSArray *editors = [[IWSWindowController(root) editorController] currentEditors];
+    id controller = IWSWindowController(root);
+    BOOL notesHaveKeyboard = [[[controller window] firstResponder] isKindOfClass:NSClassFromString(@"KNNoteCanvasView")];
+    if (notesHaveKeyboard) {
+        controller = IWSNotesCanvasController(root);
+    } else if ([[controller uiLayout] isShowingMasterSlides]) {
+        controller = IWSShownCanvasController(root);
+    }
+    NSArray *editors = [[controller editorController] currentEditors];
     BOOL hasCells = NO;
     for (id editor in [editors reverseObjectEnumerator]) {
         id selection = [editor respondsToSelector:@selector(selection)] ? [editor selection] : nil;
@@ -1626,10 +3015,10 @@ static id IWSSelection(id root)
     Class itemClass = NSClassFromString(@"TMAScriptInfoProxy");
 
     if ([objects count] == 0) {
-        id node = [[IWSWindowController(root) slideTreeEditor] slideNodeToEdit];
+        id node = [IWSShownCanvasController(root) slideNode];
         if (node) IWSSelect(root, [NSClassFromString(@"TSDCanvasSelection") emptySelection], node);
-    } else if (IWSIsSlideProxy(first)) {
-        if (!IWSSelectSlides(root, objects)) IWSFail(errAEEventFailed, @"The selection can be slides of the document, or items of one slide.");
+    } else if (IWSIsSlideProxy(first) || IWSIsMasterProxy(first)) {
+        if (!IWSSelectSlides(root, objects)) IWSFail(errAEEventFailed, @"The selection can be slides of the document, master slides, or items of one of them.");
     } else if (IWSIsText(first) && IWSDocumentRoot([first storage]) == root) {
         // "words 2 thru 4 of …" is several objects, and one stretch of text.
         NSRange range = [first storageRange];
@@ -1640,31 +3029,42 @@ static id IWSSelection(id root)
             }
             range = NSUnionRange(range, [object storageRange]);
         }
+        // Notes are selected in the notes pane, which is shown for them first
+        // as View ▸ Show Presenter Notes shows it.
+        id controller = IWSWindowController(root), slide = [[first storage] parentInfo];
+        BOOL isNote = [slide isKindOfClass:NSClassFromString(@"KNNoteInfo")];
+        while ([slide isKindOfClass:NSClassFromString(@"TSDDrawableInfo")] || [slide isKindOfClass:NSClassFromString(@"KNNoteInfo")]) slide = [slide parentInfo];
+        BOOL onMaster = [slide isKindOfClass:NSClassFromString(@"KNMasterSlide")];
+        if (onMaster) {
+            IWSSelectSlides(root, @[IWSSlideProxy([slide slideNode])]);
+        } else {
+            IWSShowMasterSlides(root, NO);
+        }
+        if (isNote && ![[controller uiLayout] isShowingPresenterNotes]) [controller showOrHidePresenterNotes:nil];
         IWSSelect(root, [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:range], [first storage]);
         // Text is selected in an editor, which the window makes if it can.
-        for (id editor in [[IWSWindowController(root) editorController] currentEditors]) {
+        id canvas = isNote ? [controller interactiveCanvasControllerForModel:[first storage]] : onMaster ? IWSShownCanvasController(root) : controller;
+        for (id editor in [[canvas editorController] currentEditors]) {
             if ([editor isKindOfClass:NSClassFromString(@"TSWPEditingController")] && [editor storage] == [first storage]) return;
         }
         IWSFail(errAEEventFailed, @"That text can’t be selected in the window as it is.");
     } else if ([first isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")] && [objects count] == 1) {
         [[first tableInfoProxy] setScriptSelection:first];
-    } else if ([first isKindOfClass:itemClass] && !IWSIsMasterProxy(first)) {
+    } else if ([first isKindOfClass:itemClass]) {
         id parent = [[first info] parentInfo];
         NSMutableSet *infos = [NSMutableSet set];
         for (id object in objects) {
-            if (![object isKindOfClass:itemClass] || [[object info] parentInfo] != parent || IWSDocumentRoot(parent) != root) {
-                IWSFail(errAEEventFailed, @"The selection can be slides of the document, or items of one slide.");
+            if (![object isKindOfClass:itemClass] || IWSIsSlideProxy(object) || IWSIsMasterProxy(object) || [[object info] parentInfo] != parent || IWSDocumentRoot(parent) != root) {
+                IWSFail(errAEEventFailed, @"The selection can be slides of the document, master slides, or items of one of them.");
                 return;
             }
             [infos addObject:[object info]];
         }
         id slide = parent;
         while ([slide isKindOfClass:NSClassFromString(@"TSDGroupInfo")]) slide = [slide parentInfo];
-        if (![slide isKindOfClass:NSClassFromString(@"KNSlide")]) {
-            IWSFail(errAEEventFailed, @"The items of a master slide can’t be selected.");
-            return;
+        if (![slide isKindOfClass:NSClassFromString(@"KNAbstractSlide")] || !IWSSelectItems(root, first, infos, [slide slideNode])) {
+            IWSFail(errAEEventFailed, @"The items couldn’t be selected.");
         }
-        if (!IWSSelectItems(root, first, infos, [slide slideNode])) IWSFail(errAEEventFailed, @"The items couldn’t be selected.");
     } else {
         IWSFail(errAECoercionFail, @"The selection can be slides of the document, items of one slide, text, or cells of a table.");
     }
@@ -1770,21 +3170,29 @@ static id IWSSelection(id root)
     IWSCopyMethods("IWSKeynoteSlideBuilds", "KNMacAbstractScriptingSlide");
     IWSCopyMethods("IWSKeynoteSlideComments", "KNMacAbstractScriptingSlide");
     IWSAddMethods("IWSKeynoteScriptingSlide", "KNMacScriptingSlide");
+    IWSAddMethods("IWSKeynoteNoteStorage", "TSWPStorage");
+    IWSCopyMethods("IWSKeynoteSlideTransition", "KNMacScriptingSlide");
     IWSCopyMethods("IWSKeynoteMasterSlide", "KNMacScriptingMasterSlide");
     IWSCopyMethods("IWSTextCommentGeometry", "IWSComment");
     IWSCopyMethods("IWSKeynoteItemLink", "TMAScriptInfoProxy");
     IWSAddMethods("IWSKeynoteItemContainer", "TMAScriptDrawableContainerInfoProxy");
+    IWSAddMethods("IWSKeynoteCanvasEditor", "KNCanvasEditor");
+    IWSAddMethods("IWSKeynoteMasterTarget", "TMAScriptInfoProxy");
     IWSAddMethods("IWSKeynoteDocument", "KNMacDocument");
     IWSAddMethods("IWSKeynoteApplication", "KNMacApplication");
     IWSAddMethods("IWSKeynoteDocumentController", "TMADocumentController");
     IWSAddMethods("IWSKeynoteMoveCommand", "NSMoveCommand");
     IWSAddMethods("IWSKeynoteCloneCommand", "KNMacCloneCommand");
+    IWSAddMethods("IWSKeynoteExportOptions", "NSScriptDeclaredRecordTypeDescription");
+    IWSAddMethods("IWSKeynoteExporter", "KNRenderingExporter");
+    IWSAddMethods("IWSKeynotePrintView", "KNMacPrintView");
     IWSRegisterCreator('KnBd', ^id(NSCreateCommand *command, id container) { return IWSMakeBuild(command, container); });
     // Comments are made in text too (Annotations.m).
     IWSRegisterCreator('comt', ^id(NSCreateCommand *command, id container) {
         return IWSIsSlideProxy(container) || IWSIsMasterProxy(container) ? IWSMakeSlideComment(command, container) : nil;
     });
     IWSAddMethods("IWSKeynoteMasterItem", "TMAScriptInfoProxy");
+    IWSCopyMethods("IWSKeynoteMediaItem", "TMAScriptMovieInfoProxy");
     IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteBuilds(command) || IWSDeleteSlideComments(command) || IWSDeleteMasterItems(command) || IWSDeletePlaceholder(command); });
     IWSRegisterCommandHandler([NSSetCommand class], ^BOOL(id command) { return IWSSetHiddenPlaceholder(command); });
     // After Text.m has put its "link" on text, whichever of the two files

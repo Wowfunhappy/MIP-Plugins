@@ -16,6 +16,73 @@
             <enumerator name="pen" code="IWsP" description="A line drawn as with a pen."/>
             <enumerator name="picture frame" code="IWsI" description="A picture frame. It can be read but not set."/>
         </enumeration>
+        <enumeration name="shadow kind" code="tShK" description="The kinds of shadow of the Shadow popup.">
+            <enumerator name="drop shadow" code="IWhd" description="A shadow cast at an angle, as by a light in front."/>
+            <enumerator name="contact shadow" code="IWhc" description="A shadow on the ground below the item, seen in perspective."/>
+            <enumerator name="curved shadow" code="IWhv" description="A shadow below the item curving inward or outward, as of a page lifting at its corners."/>
+        </enumeration>
+        <enumeration name="connection kind" code="tCLK" description="The kinds of connection line, as in the Connection section of the Format inspector.">
+            <enumerator name="straight connection" code="ICl1" description="A straight line between the items (Straight)."/>
+            <enumerator name="curved connection" code="ICl2" description="A curve between the items (Curve)."/>
+            <enumerator name="corner connection" code="IWcq" description="A line with right angles between the items (Corner)."/>
+        </enumeration>
+        <command name="unite shapes" code="IWdrUnit" description="Combine shapes into one shape with the outline around all of them, as Format &gt; Shapes and Lines &gt; Unite Shapes does. The rearmost of them takes the new outline, keeping its style and text; the others are deleted. If nothing is left, no shape is.">
+            <cocoa class="IWSShapeOperationCommand"/>
+            <direct-parameter description="Two or more shapes or text items of one page, slide or sheet, or of one group, as a list: {shape 1, shape 2}.">
+                <type type="specifier" list="yes"/>
+            </direct-parameter>
+            <result description="The shape that is left, or missing value.">
+                <type type="iWork item"/>
+                <type type="missing value"/>
+            </result>
+        </command>
+        <command name="intersect shapes" code="IWdrInte" description="Combine shapes into one shape with the part that all of them cover, as Format &gt; Shapes and Lines &gt; Intersect Shapes does. The rearmost of them takes the new outline, keeping its style and text; the others are deleted. If nothing is left, no shape is.">
+            <cocoa class="IWSShapeOperationCommand"/>
+            <direct-parameter description="Two or more shapes or text items of one page, slide or sheet, or of one group, as a list: {shape 1, shape 2}.">
+                <type type="specifier" list="yes"/>
+            </direct-parameter>
+            <result description="The shape that is left, or missing value.">
+                <type type="iWork item"/>
+                <type type="missing value"/>
+            </result>
+        </command>
+        <command name="subtract shapes" code="IWdrSubt" description="Combine shapes into one shape: the rearmost, with the shapes in front of it cut out of it, as Format &gt; Shapes and Lines &gt; Subtract Shapes does. The rearmost of them takes the new outline, keeping its style and text; the others are deleted. If nothing is left, no shape is.">
+            <cocoa class="IWSShapeOperationCommand"/>
+            <direct-parameter description="Two or more shapes or text items of one page, slide or sheet, or of one group, as a list: {shape 1, shape 2}.">
+                <type type="specifier" list="yes"/>
+            </direct-parameter>
+            <result description="The shape that is left, or missing value.">
+                <type type="iWork item"/>
+                <type type="missing value"/>
+            </result>
+        </command>
+        <command name="exclude shapes" code="IWdrExcl" description="Combine shapes into one shape with the parts that an odd number of them cover, leaving out where they overlap, as Format &gt; Shapes and Lines &gt; Exclude Shapes does. The rearmost of them takes the new outline, keeping its style and text; the others are deleted. If nothing is left, no shape is.">
+            <cocoa class="IWSShapeOperationCommand"/>
+            <direct-parameter description="Two or more shapes or text items of one page, slide or sheet, or of one group, as a list: {shape 1, shape 2}.">
+                <type type="specifier" list="yes"/>
+            </direct-parameter>
+            <result description="The shape that is left, or missing value.">
+                <type type="iWork item"/>
+                <type type="missing value"/>
+            </result>
+        </command>
+        <command name="create item style" code="IWdrCSty" description="Make a style from the look of an item and add it after the other styles of its kind (shape, line, image or movie) at the top of the Style tab, as Format &gt; Advanced &gt; Create Style does. The item takes the new style.">
+            <direct-parameter type="iWork item" description="A shape, text item, line, image or movie."/>
+            <result type="integer" description="The number of the new style: the item style the item now has."/>
+        </command>
+        <command name="redefine item style" code="IWdrRSty" description="Give the style an item has (its item style) the look of the item, as Redefine Style from Selection in the shortcut menu of the style does.">
+            <direct-parameter type="iWork item" description="A shape, text item, line, image or movie with one of the styles of its kind."/>
+            <parameter name="updating other items" code="IWuO" type="boolean" optional="yes" description="Do the other items with the style take its new look? (At first they do.) If not, they keep the look they have and no longer have the style.">
+                <cocoa key="Updating"/>
+            </parameter>
+            <result type="integer" description="The number of the style."/>
+        </command>
+        <command name="delete item style" code="IWdrDSty" description="Delete the style an item has (its item style) from the styles at the top of the Style tab, as Delete Style in the shortcut menu of the style does. The items with that style keep their look, and have the first style from then on. To delete a style that no item has, set the item style of an item to it first.">
+            <direct-parameter type="iWork item" description="A shape, text item, line, image or movie with one of the styles of its kind."/>
+        </command>
+        <command name="define default text box" code="IWdrDTxB" description="Make new text boxes look like a text item or shape from then on, as Format &gt; Advanced &gt; Set as Default Text Box Appearance does. The text boxes already there keep their look.">
+            <direct-parameter type="iWork item" description="A text item, or a shape with text in it."/>
+        </command>
         <enumeration name="shape kind" code="tDST" description="The kinds of shape.">
             <enumerator name="plain rectangle" code="rect" description="A rectangle with square corners. (AppleScript keeps the word rectangle for a type of its own.)"/>
             <enumerator name="rounded rectangle" code="rrct" description="A rectangle with rounded corners."/>
@@ -29,7 +96,7 @@
             <enumerator name="callout" code="IWco" description="A callout."/>
             <enumerator name="polygon" code="poly" description="A regular polygon."/>
             <enumerator name="star" code="star" description="A star."/>
-            <enumerator name="custom" code="IWcu" description="A shape drawn with the pen tool, edited point by point, or of a kind that iWork has no name for. It can be read but not set."/>
+            <enumerator name="custom" code="IWcu" description="A shape drawn with the pen tool, edited point by point, or of a kind that iWork has no name for. Setting a shape's type to custom is Make Editable: its outline becomes points, and it is no longer a star, arrow and so on."/>
         </enumeration>
         <enumeration name="endpoint kind" code="tLEp" description="The kinds of end of a line.">
             <enumerator name="no endpoint" code="noLE" description="A plain end."/>
@@ -55,6 +122,18 @@
             <property name="constrain proportions" code="IWcp" type="boolean" description="Does the item keep its proportions when it is resized by hand? (Charts decide this for themselves.)">
                 <cocoa key="scriptAspectRatioLocked"/>
             </property>
+            <responds-to command="unite shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="intersect shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="subtract shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="exclude shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
         </class-extension>
         <class-extension extends="group">
             <property name="properties" code="pALL" type="record" access="r" description="All of the group's properties.">
@@ -118,20 +197,38 @@
             <property name="shadow" code="pSdw" type="boolean" description="Does the item have a shadow?">
                 <cocoa key="scriptShadow"/>
             </property>
-            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360.">
+            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360. A contact shadow has none (0).">
                 <cocoa key="scriptShadowAngle"/>
             </property>
-            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points.">
+            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points from 0 to 100 (10 to 100 for a contact shadow).">
                 <cocoa key="scriptShadowBlur"/>
             </property>
             <property name="shadow color" code="pSwc" type="color" description="The color of the shadow.">
                 <cocoa key="scriptShadowColor"/>
             </property>
-            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the item, in points.">
+            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the item, in points: from 0 to 50 for a drop shadow, -50 to 50 for a curved shadow and -75 to 75 for a contact shadow.">
                 <cocoa key="scriptShadowOffset"/>
             </property>
             <property name="shadow opacity" code="pSwp" type="real" description="The opacity of the shadow, from 0 (transparent) to 100 (opaque).">
                 <cocoa key="scriptShadowOpacity"/>
+            </property>
+            <property name="shadow kind" code="IWhk" type="shadow kind" description="The kind of shadow. Setting it gives the item the theme's first shadow of that kind and turns the shadow on, as the Shadow popup does.">
+                <cocoa key="scriptShadowKind"/>
+            </property>
+            <property name="shadow curve" code="IWhu" description="How much a curved shadow curves, from -100 (inward) to 100 (outward), or missing value for other kinds.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShadowCurve"/>
+            </property>
+            <property name="shadow perspective" code="IWhp" description="The perspective of a contact shadow, in degrees from 5 to 35, or missing value for other kinds.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShadowPerspective"/>
+            </property>
+            <property name="item style" code="IWyS" description="The number of the style the item has, or is a variation of, among the styles of its kind (shape, line, image or movie) at the top of the Style tab of the Format inspector, or missing value if it has none of them (as a text item has at first: its style is the default text box). Setting it gives the item that style, as clicking it does; a shape also takes the style's text.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptItemStyle"/>
             </property>
             <property name="vertical alignment" code="txVA" type="tAVT" description="The vertical alignment of the text in the item.">
                 <cocoa key="scriptTextVerticalAlignment"/>
@@ -145,6 +242,33 @@
             <property name="shrink text to fit" code="IWsf" type="boolean" description="Is the text made smaller when it doesn't fit in the item?">
                 <cocoa key="scriptShrinkTextToFit"/>
             </property>
+            <property name="text overflows" code="IWto" type="boolean" access="r" description="Is there more text than the item shows? The window marks such an item with the clipping indicator, a plus sign at its bottom edge.">
+                <cocoa key="scriptTextOverflows"/>
+            </property>
+            <responds-to command="unite shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="intersect shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="subtract shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="exclude shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="create item style">
+                <cocoa method="handleCreateItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="redefine item style">
+                <cocoa method="handleRedefineItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="delete item style">
+                <cocoa method="handleDeleteItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="define default text box">
+                <cocoa method="handleDefineDefaultTextBoxCommand:"/>
+            </responds-to>
         </class-extension>
         <class-extension extends="text item">
             <property name="fill color" code="pFlC" description="The color the item is filled with, or missing value if it has no fill or is filled with a gradient or an image. Set it to missing value to remove the fill.">
@@ -181,20 +305,38 @@
             <property name="shadow" code="pSdw" type="boolean" description="Does the item have a shadow?">
                 <cocoa key="scriptShadow"/>
             </property>
-            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360.">
+            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360. A contact shadow has none (0).">
                 <cocoa key="scriptShadowAngle"/>
             </property>
-            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points.">
+            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points from 0 to 100 (10 to 100 for a contact shadow).">
                 <cocoa key="scriptShadowBlur"/>
             </property>
             <property name="shadow color" code="pSwc" type="color" description="The color of the shadow.">
                 <cocoa key="scriptShadowColor"/>
             </property>
-            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the item, in points.">
+            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the item, in points: from 0 to 50 for a drop shadow, -50 to 50 for a curved shadow and -75 to 75 for a contact shadow.">
                 <cocoa key="scriptShadowOffset"/>
             </property>
             <property name="shadow opacity" code="pSwp" type="real" description="The opacity of the shadow, from 0 (transparent) to 100 (opaque).">
                 <cocoa key="scriptShadowOpacity"/>
+            </property>
+            <property name="shadow kind" code="IWhk" type="shadow kind" description="The kind of shadow. Setting it gives the item the theme's first shadow of that kind and turns the shadow on, as the Shadow popup does.">
+                <cocoa key="scriptShadowKind"/>
+            </property>
+            <property name="shadow curve" code="IWhu" description="How much a curved shadow curves, from -100 (inward) to 100 (outward), or missing value for other kinds.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShadowCurve"/>
+            </property>
+            <property name="shadow perspective" code="IWhp" description="The perspective of a contact shadow, in degrees from 5 to 35, or missing value for other kinds.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShadowPerspective"/>
+            </property>
+            <property name="item style" code="IWyS" description="The number of the style the item has, or is a variation of, among the styles of its kind (shape, line, image or movie) at the top of the Style tab of the Format inspector, or missing value if it has none of them (as a text item has at first: its style is the default text box). Setting it gives the item that style, as clicking it does; a shape also takes the style's text.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptItemStyle"/>
             </property>
             <property name="vertical alignment" code="txVA" type="tAVT" description="The vertical alignment of the text in the item.">
                 <cocoa key="scriptTextVerticalAlignment"/>
@@ -208,6 +350,33 @@
             <property name="shrink text to fit" code="IWsf" type="boolean" description="Is the text made smaller when it doesn't fit in the item?">
                 <cocoa key="scriptShrinkTextToFit"/>
             </property>
+            <property name="text overflows" code="IWto" type="boolean" access="r" description="Is there more text than the item shows? The window marks such an item with the clipping indicator, a plus sign at its bottom edge.">
+                <cocoa key="scriptTextOverflows"/>
+            </property>
+            <responds-to command="unite shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="intersect shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="subtract shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="exclude shapes">
+                <cocoa method="handleShapeOperationScriptCommand:"/>
+            </responds-to>
+            <responds-to command="create item style">
+                <cocoa method="handleCreateItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="redefine item style">
+                <cocoa method="handleRedefineItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="delete item style">
+                <cocoa method="handleDeleteItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="define default text box">
+                <cocoa method="handleDefineDefaultTextBoxCommand:"/>
+            </responds-to>
         </class-extension>
         <class-extension extends="line">
             <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
@@ -227,24 +396,76 @@
             <property name="tail endpoint type" code="pLTT" type="endpoint kind" description="The shape of the line's end at its start point.">
                 <cocoa key="scriptTailEndpointType"/>
             </property>
+            <property name="connected from" code="IWcF" description="The item the start of a connection line (Insert &gt; Line &gt; Straight, Curved or Right Angle Connection Line) is connected to, or missing value if it is free or the line is no connection line. Setting it connects the start to another item of the line's page, slide, sheet or group, as dragging the end onto it does, or with missing value leaves it free. A line can't be connected to a line, nor to an item in a line of text or that moves with the text. To make a connection line: make new line with properties {connected from:shape 1, connected to:shape 2}.">
+                <type type="iWork item"/>
+                <type type="missing value"/>
+                <cocoa key="scriptConnectedFrom"/>
+            </property>
+            <property name="connected to" code="IWcT" description="The item the end of a connection line is connected to (where its arrowhead is at first), or missing value. Set it as connected from.">
+                <type type="iWork item"/>
+                <type type="missing value"/>
+                <cocoa key="scriptConnectedTo"/>
+            </property>
+            <property name="connection kind" code="IWcK" description="The kind of a connection line, or missing value for a line that is no connection line.">
+                <type type="connection kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptConnectionKind"/>
+            </property>
+            <property name="start offset" code="IWoS" description="How far the start of a connection line stops short of the item it is connected to, in points from 0 to 4000 (Offsets: Start), or missing value for a line that is no connection line.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptStartOffset"/>
+            </property>
+            <property name="end offset" code="IWoE" description="How far the end of a connection line stops short of the item it is connected to, in points from 0 to 4000 (Offsets: End), or missing value.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptEndOffset"/>
+            </property>
             <property name="shadow" code="pSdw" type="boolean" description="Does the item have a shadow?">
                 <cocoa key="scriptShadow"/>
             </property>
-            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360.">
+            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360. A contact shadow has none (0).">
                 <cocoa key="scriptShadowAngle"/>
             </property>
-            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points.">
+            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points from 0 to 100 (10 to 100 for a contact shadow).">
                 <cocoa key="scriptShadowBlur"/>
             </property>
             <property name="shadow color" code="pSwc" type="color" description="The color of the shadow.">
                 <cocoa key="scriptShadowColor"/>
             </property>
-            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the item, in points.">
+            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the item, in points: from 0 to 50 for a drop shadow, -50 to 50 for a curved shadow and -75 to 75 for a contact shadow.">
                 <cocoa key="scriptShadowOffset"/>
             </property>
             <property name="shadow opacity" code="pSwp" type="real" description="The opacity of the shadow, from 0 (transparent) to 100 (opaque).">
                 <cocoa key="scriptShadowOpacity"/>
             </property>
+            <property name="shadow kind" code="IWhk" type="shadow kind" description="The kind of shadow. Setting it gives the item the theme's first shadow of that kind and turns the shadow on, as the Shadow popup does.">
+                <cocoa key="scriptShadowKind"/>
+            </property>
+            <property name="shadow curve" code="IWhu" description="How much a curved shadow curves, from -100 (inward) to 100 (outward), or missing value for other kinds.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShadowCurve"/>
+            </property>
+            <property name="shadow perspective" code="IWhp" description="The perspective of a contact shadow, in degrees from 5 to 35, or missing value for other kinds.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShadowPerspective"/>
+            </property>
+            <property name="item style" code="IWyS" description="The number of the style the item has, or is a variation of, among the styles of its kind (shape, line, image or movie) at the top of the Style tab of the Format inspector, or missing value if it has none of them (as a text item has at first: its style is the default text box). Setting it gives the item that style, as clicking it does; a shape also takes the style's text.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptItemStyle"/>
+            </property>
+            <responds-to command="create item style">
+                <cocoa method="handleCreateItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="redefine item style">
+                <cocoa method="handleRedefineItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="delete item style">
+                <cocoa method="handleDeleteItemStyleCommand:"/>
+            </responds-to>
         </class-extension>
         <class-extension extends="image">
             <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
@@ -261,20 +482,38 @@
             <property name="shadow" code="pSdw" type="boolean" description="Does the item have a shadow?">
                 <cocoa key="scriptShadow"/>
             </property>
-            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360.">
+            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360. A contact shadow has none (0).">
                 <cocoa key="scriptShadowAngle"/>
             </property>
-            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points.">
+            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points from 0 to 100 (10 to 100 for a contact shadow).">
                 <cocoa key="scriptShadowBlur"/>
             </property>
             <property name="shadow color" code="pSwc" type="color" description="The color of the shadow.">
                 <cocoa key="scriptShadowColor"/>
             </property>
-            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the item, in points.">
+            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the item, in points: from 0 to 50 for a drop shadow, -50 to 50 for a curved shadow and -75 to 75 for a contact shadow.">
                 <cocoa key="scriptShadowOffset"/>
             </property>
             <property name="shadow opacity" code="pSwp" type="real" description="The opacity of the shadow, from 0 (transparent) to 100 (opaque).">
                 <cocoa key="scriptShadowOpacity"/>
+            </property>
+            <property name="shadow kind" code="IWhk" type="shadow kind" description="The kind of shadow. Setting it gives the item the theme's first shadow of that kind and turns the shadow on, as the Shadow popup does.">
+                <cocoa key="scriptShadowKind"/>
+            </property>
+            <property name="shadow curve" code="IWhu" description="How much a curved shadow curves, from -100 (inward) to 100 (outward), or missing value for other kinds.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShadowCurve"/>
+            </property>
+            <property name="shadow perspective" code="IWhp" description="The perspective of a contact shadow, in degrees from 5 to 35, or missing value for other kinds.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShadowPerspective"/>
+            </property>
+            <property name="item style" code="IWyS" description="The number of the style the item has, or is a variation of, among the styles of its kind (shape, line, image or movie) at the top of the Style tab of the Format inspector, or missing value if it has none of them (as a text item has at first: its style is the default text box). Setting it gives the item that style, as clicking it does; a shape also takes the style's text.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptItemStyle"/>
             </property>
             <property name="flipped horizontally" code="IWfh" type="boolean" description="Is the item mirrored left to right? (To flip an item top to bottom, as Flip Vertically does, flip it horizontally and add 180 to its rotation.)">
                 <cocoa key="scriptFlippedHorizontally"/>
@@ -283,6 +522,64 @@
                 <type type="real" list="yes"/>
                 <cocoa key="scriptNaturalSize"/>
             </property>
+            <property name="mask frame" code="IWmf" description="The part of the image that shows, if it is masked (cropped): {left, top, width, height}, in points from the top left corner of the whole image at the size it has on the page; missing value if it isn't masked. The image's position, width and height are then those of the part that shows. Setting it masks the image (Format ▸ Image ▸ Mask, then Edit Mask); missing value removes the mask (Unmask).">
+                <type type="real" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMaskFrame"/>
+            </property>
+            <property name="mask shape" code="IWms" description="The shape of the mask, or missing value if the image isn't masked. Setting it masks the image with that shape (Mask with Shape), in the mask frame if it has one and over the whole image if not; missing value removes the mask.">
+                <type type="shape kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMaskShape"/>
+            </property>
+            <property name="exposure" code="IWaE" type="real" description="How much lighter (above 0) or darker (below 0) the picture is made, in percent from -100 to 100 (Exposure).">
+                <cocoa key="scriptExposure"/>
+            </property>
+            <property name="saturation" code="IWaS" type="real" description="How much more (above 0) or less (below 0) colorful the picture is made, in percent from -100 to 100; -100 is black and white (Saturation).">
+                <cocoa key="scriptSaturation"/>
+            </property>
+            <property name="contrast" code="IWaC" type="real" description="How much the contrast of the picture is raised or lowered, in percent from -100 to 100 (Contrast, in the Adjust Image window).">
+                <cocoa key="scriptContrast"/>
+            </property>
+            <property name="highlights" code="IWaH" type="real" description="How much the light parts of the picture are made lighter or darker, in percent from -100 to 100 (Highlights).">
+                <cocoa key="scriptHighlights"/>
+            </property>
+            <property name="shadows" code="IWaD" type="real" description="How much the dark parts of the picture are made lighter or darker, in percent from -100 to 100 (Shadows).">
+                <cocoa key="scriptShadows"/>
+            </property>
+            <property name="sharpness" code="IWaP" type="real" description="How much the picture is sharpened or softened, in percent from -100 to 100 (Sharpness).">
+                <cocoa key="scriptSharpness"/>
+            </property>
+            <property name="noise reduction" code="IWaN" type="real" description="How much noise is taken out of the picture, in percent from 0 to 100 (De-noise).">
+                <cocoa key="scriptNoiseReduction"/>
+            </property>
+            <property name="temperature" code="IWaT" type="real" description="How much warmer (above 0) or cooler (below 0) the colors of the picture are made, in percent from -100 to 100 (Temperature).">
+                <cocoa key="scriptTemperature"/>
+            </property>
+            <property name="tint" code="IWaI" type="real" description="How much the colors of the picture are shifted towards magenta (above 0) or green (below 0), in percent from -100 to 100 (Tint).">
+                <cocoa key="scriptTint"/>
+            </property>
+            <property name="black level" code="IWaB" type="real" description="The level of the picture that becomes black, in percent from 0 to 100; 0 leaves it as it is (Levels).">
+                <cocoa key="scriptBlackLevel"/>
+            </property>
+            <property name="white level" code="IWaW" type="real" description="The level of the picture that becomes white, in percent from 0 to 100; 100 leaves it as it is (Levels).">
+                <cocoa key="scriptWhiteLevel"/>
+            </property>
+            <property name="enhanced" code="IWaX" type="boolean" description="Is the picture corrected by iWork, on top of its other adjustments (Enhance)? All of the adjustments are 0, the levels 0 and 100, and enhanced false for a picture as it came.">
+                <cocoa key="scriptEnhanced"/>
+            </property>
+            <property name="instant alpha" code="IWiA" type="boolean" description="Has Instant Alpha made parts of the picture transparent? It is applied by hand; set this to false to remove it, as Remove Instant Alpha does.">
+                <cocoa key="scriptInstantAlpha"/>
+            </property>
+            <responds-to command="create item style">
+                <cocoa method="handleCreateItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="redefine item style">
+                <cocoa method="handleRedefineItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="delete item style">
+                <cocoa method="handleDeleteItemStyleCommand:"/>
+            </responds-to>
         </class-extension>
         <class-extension extends="movie">
             <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
@@ -299,21 +596,48 @@
             <property name="shadow" code="pSdw" type="boolean" description="Does the item have a shadow?">
                 <cocoa key="scriptShadow"/>
             </property>
-            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360.">
+            <property name="shadow angle" code="pSwa" type="real" description="The direction in which the shadow is cast, in degrees from 0 to 360. A contact shadow has none (0).">
                 <cocoa key="scriptShadowAngle"/>
             </property>
-            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points.">
+            <property name="shadow blur" code="pSwb" type="real" description="The blur of the shadow, in points from 0 to 100 (10 to 100 for a contact shadow).">
                 <cocoa key="scriptShadowBlur"/>
             </property>
             <property name="shadow color" code="pSwc" type="color" description="The color of the shadow.">
                 <cocoa key="scriptShadowColor"/>
             </property>
-            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the item, in points.">
+            <property name="shadow offset" code="pSwo" type="real" description="The distance of the shadow from the item, in points: from 0 to 50 for a drop shadow, -50 to 50 for a curved shadow and -75 to 75 for a contact shadow.">
                 <cocoa key="scriptShadowOffset"/>
             </property>
             <property name="shadow opacity" code="pSwp" type="real" description="The opacity of the shadow, from 0 (transparent) to 100 (opaque).">
                 <cocoa key="scriptShadowOpacity"/>
             </property>
+            <property name="shadow kind" code="IWhk" type="shadow kind" description="The kind of shadow. Setting it gives the item the theme's first shadow of that kind and turns the shadow on, as the Shadow popup does.">
+                <cocoa key="scriptShadowKind"/>
+            </property>
+            <property name="shadow curve" code="IWhu" description="How much a curved shadow curves, from -100 (inward) to 100 (outward), or missing value for other kinds.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShadowCurve"/>
+            </property>
+            <property name="shadow perspective" code="IWhp" description="The perspective of a contact shadow, in degrees from 5 to 35, or missing value for other kinds.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShadowPerspective"/>
+            </property>
+            <property name="item style" code="IWyS" description="The number of the style the item has, or is a variation of, among the styles of its kind (shape, line, image or movie) at the top of the Style tab of the Format inspector, or missing value if it has none of them (as a text item has at first: its style is the default text box). Setting it gives the item that style, as clicking it does; a shape also takes the style's text.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptItemStyle"/>
+            </property>
+            <responds-to command="create item style">
+                <cocoa method="handleCreateItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="redefine item style">
+                <cocoa method="handleRedefineItemStyleCommand:"/>
+            </responds-to>
+            <responds-to command="delete item style">
+                <cocoa method="handleDeleteItemStyleCommand:"/>
+            </responds-to>
         </class-extension>
     </suite>
 </dictionary>

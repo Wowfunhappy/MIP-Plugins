@@ -37,6 +37,128 @@
             <enumerator name="long unit labels" code="DSlg" description="1 hour 30 minutes"/>
         </enumeration>
 
+        <enumeration name="condition kind" code="TbCK" description="The tests of rules of conditional highlighting and of filter rules, as the inspector's menus have them.">
+            <enumerator name="text equal to" code="CKte" description="Text is the value."/>
+            <enumerator name="text not equal to" code="CKtn" description="Text is not the value."/>
+            <enumerator name="text starting with" code="CKts" description="Text starts with the value."/>
+            <enumerator name="text ending with" code="CKtx" description="Text ends with the value."/>
+            <enumerator name="text containing" code="CKtc" description="Text contains the value."/>
+            <enumerator name="text not containing" code="CKtd" description="Text doesn't contain the value."/>
+            <enumerator name="number equal to" code="CKne" description="A number equal to the value."/>
+            <enumerator name="number not equal to" code="CKnn" description="A number not equal to the value."/>
+            <enumerator name="number greater than" code="CKng" description="A number greater than the value."/>
+            <enumerator name="number greater than or equal to" code="CKnG" description="A number greater than or equal to the value."/>
+            <enumerator name="number less than" code="CKnl" description="A number less than the value."/>
+            <enumerator name="number less than or equal to" code="CKnL" description="A number less than or equal to the value."/>
+            <enumerator name="number between" code="CKnb" description="A number between the value and the second value."/>
+            <enumerator name="number not between" code="CKnB" description="A number not between the value and the second value."/>
+            <enumerator name="number above average" code="CKna" description="A number above the average of the column."/>
+            <enumerator name="number below average" code="CKnu" description="A number below the average of the column."/>
+            <enumerator name="number in top" code="CKnt" description="A number among the greatest of the column: as many as the value, or that percent of them (the unit)."/>
+            <enumerator name="number in bottom" code="CKnm" description="A number among the least of the column: as many as the value, or that percent of them (the unit)."/>
+            <enumerator name="date today" code="CKdt" description="A date that is today."/>
+            <enumerator name="date yesterday" code="CKdy" description="A date that is yesterday."/>
+            <enumerator name="date tomorrow" code="CKdm" description="A date that is tomorrow."/>
+            <enumerator name="date in this" code="CKdh" description="A date in this day, week, month, quarter or year (the unit)."/>
+            <enumerator name="date in next" code="CKdn" description="A date in the next days, weeks, … (the value, in the unit)."/>
+            <enumerator name="date in last" code="CKdl" description="A date in the last days, weeks, … (the value, in the unit)."/>
+            <enumerator name="date equal to" code="CKde" description="The date that is the value; or, with a number for the value, the date that many days, weeks, … (the unit) from today, or ago."/>
+            <enumerator name="date before" code="CKdb" description="A date before the value, a date or a number of days, weeks, … from today, or ago."/>
+            <enumerator name="date after" code="CKda" description="A date after the value, a date or a number of days, weeks, … from today, or ago."/>
+            <enumerator name="date between" code="CKdB" description="A date in the range from the value to the second value, both dates or both numbers of days, weeks, … from today, or ago."/>
+            <enumerator name="duration equal to" code="CKue" description="A duration equal to the value."/>
+            <enumerator name="duration not equal to" code="CKun" description="A duration not equal to the value."/>
+            <enumerator name="duration greater than" code="CKug" description="A duration greater than the value."/>
+            <enumerator name="duration greater than or equal to" code="CKuG" description="A duration greater than or equal to the value."/>
+            <enumerator name="duration less than" code="CKul" description="A duration less than the value."/>
+            <enumerator name="duration less than or equal to" code="CKuL" description="A duration less than or equal to the value."/>
+            <enumerator name="duration between" code="CKub" description="A duration between the value and the second value."/>
+            <enumerator name="duration not between" code="CKuB" description="A duration not between the value and the second value."/>
+            <enumerator name="duration above average" code="CKua" description="A duration above the average of the column."/>
+            <enumerator name="duration below average" code="CKuu" description="A duration below the average of the column."/>
+            <enumerator name="duration in top" code="CKut" description="A duration among the longest of the column (as number in top)."/>
+            <enumerator name="duration in bottom" code="CKum" description="A duration among the shortest of the column (as number in bottom)."/>
+            <enumerator name="cell blank" code="CKbl" description="The cell is empty."/>
+            <enumerator name="cell not blank" code="CKbn" description="The cell isn't empty."/>
+        </enumeration>
+
+        <enumeration name="condition unit" code="TbCU" description="What the value of a condition counts.">
+            <enumerator name="calendar days" code="CUdy" description="Days."/>
+            <enumerator name="calendar weeks" code="CUwk" description="Weeks."/>
+            <enumerator name="calendar months" code="CUmo" description="Months."/>
+            <enumerator name="calendar quarters" code="CUqt" description="Quarters."/>
+            <enumerator name="calendar years" code="CUyr" description="Years."/>
+            <enumerator name="ranked values" code="CUrv" description="Values: “in top” 3 is the three greatest."/>
+            <enumerator name="percent" code="fper" description="Percent of the values: “in top” 10 is the greatest tenth."/>
+        </enumeration>
+
+        <enumeration name="highlight style kind" code="TbHK" description="The styles that the Conditional Highlighting inspector offers.">
+            <enumerator name="italic text" code="HSit" description="Italic."/>
+            <enumerator name="bold text" code="HSbo" description="Bold."/>
+            <enumerator name="red text" code="NSrd" description="Red Text."/>
+            <enumerator name="green text" code="HSgt" description="Green Text."/>
+            <enumerator name="blue text" code="HSbt" description="Blue Text."/>
+            <enumerator name="gray text" code="HSgy" description="Gray Text."/>
+            <enumerator name="red fill" code="HSrf" description="Red Fill."/>
+            <enumerator name="orange fill" code="HSof" description="Orange Fill."/>
+            <enumerator name="yellow fill" code="HSyf" description="Yellow Fill."/>
+            <enumerator name="green fill" code="HSgf" description="Green Fill."/>
+            <enumerator name="teal fill" code="HStf" description="Teal Fill."/>
+            <enumerator name="blue fill" code="HSbf" description="Blue Fill."/>
+            <enumerator name="custom" code="IWcu" description="A style of the rule's own: see its bold, italic, underline type, strikethrough type, text color and background color."/>
+        </enumeration>
+
+        <class name="highlight rule" code="TbHR" plural="highlight rules" description="A rule of conditional highlighting: cells that meet its condition take its style. The rules of a range are those of its cells (where the cells have different ones, all of them, as Combine Rules puts them together); making, changing or deleting one gives every cell of the range the rules that result, in one step. The first rule a cell meets gives it its style. Make one with its condition and the values it compares with: make new highlight rule at end of highlight rules of range &quot;B2:B9&quot; of table 1 with properties {condition: number greater than, value: 100, highlight style: green fill}. Without a style it gets the one the inspector gives a new rule of its kind; giving bold, a color and the like makes a custom style.">
+            <cocoa class="IWSHighlightRule"/>
+            <property name="properties" code="pALL" type="record" description="All of the rule's properties. Setting several at once changes the rule in one step, so that a condition and its values can change together.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="condition" code="TbCo" type="condition kind" description="The test that cells must meet. Changing it keeps the values if they suit the new test.">
+                <cocoa key="scriptCondition"/>
+            </property>
+            <property name="value" code="NMCv" description="What the condition compares with: a number, text, a date, a duration (a number of seconds), or a number of days, weeks, … from today, by the kind of condition; or a cell, whose value it compares with (from each cell of the range, the cell that far from it). missing value for a condition without a value.">
+                <type type="any"/>
+                <cocoa key="scriptValue"/>
+            </property>
+            <property name="second value" code="TbV2" description="The other end of a condition's range of values (between), or missing value.">
+                <type type="any"/>
+                <cocoa key="scriptSecondValue"/>
+            </property>
+            <property name="unit" code="TbUn" description="What the value counts: calendar days, weeks, months, quarters or years for a date from today (and for date in this, next and last), ranked values or percent for in top and in bottom; missing value for other conditions.">
+                <type type="condition unit"/>
+                <type type="missing value"/>
+                <cocoa key="scriptUnit"/>
+            </property>
+            <property name="ago" code="TbAg" type="boolean" description="Is a date that is a number of days, weeks, … from today counted back from today (“3 days ago”) rather than forward?">
+                <cocoa key="scriptAgo"/>
+            </property>
+            <property name="highlight style" code="TbHS" type="highlight style kind" description="The style that cells meeting the condition take: one of the inspector's, or custom.">
+                <cocoa key="scriptHighlightStyle"/>
+            </property>
+            <property name="bold" code="pBld" type="boolean" description="Is the text of cells meeting the condition bold?">
+                <cocoa key="scriptBold"/>
+            </property>
+            <property name="italic" code="pItl" type="boolean" description="Is the text of cells meeting the condition italic?">
+                <cocoa key="scriptItalic"/>
+            </property>
+            <property name="underline type" code="pUnd" type="underline kind" description="How the text of cells meeting the condition is underlined.">
+                <cocoa key="scriptUnderlineType"/>
+            </property>
+            <property name="strikethrough type" code="pStk" type="strikethrough kind" description="How the text of cells meeting the condition is struck through.">
+                <cocoa key="scriptStrikethroughType"/>
+            </property>
+            <property name="text color" code="texC" description="The color of the text of cells meeting the condition, or missing value to leave it as it is.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTextColor"/>
+            </property>
+            <property name="background color" code="ceBC" description="The fill of cells meeting the condition, or missing value to leave it as it is.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptBackgroundColor"/>
+            </property>
+        </class>
+
         <command name="sort" code="NmTbSORT" description="Sort the rows of the table. With a list of columns the rows are sorted by the first of them, rows that are alike in it by the second, and so on.">
             <direct-parameter type="table"/>
             <parameter name="by" code="NMsb" description="The column to sort by, or a list of columns.">
@@ -71,7 +193,44 @@
         <command name="fill left" code="IWtbFlLt" description="Copy the last column of a range into the columns to its left, as Autofill Left does.">
             <direct-parameter type="range" description="The range to fill. Its last column is what is copied."/>
         </command>
+        <command name="fit height" code="IWtbFtHt" description="Make rows as high as what is in their cells needs, as Table &gt; Resize Row to Fit Content and the Fit button of Row Height in the Table inspector do. A table that isn't showing is fitted where it is, and the selection stays as it was.">
+            <direct-parameter description="The rows: a row, a range (the rows it goes across), a table (all of its rows), or a list of them, fitted in one step.">
+                <type type="range"/>
+                <type type="table"/>
+            </direct-parameter>
+        </command>
+        <command name="fit width" code="IWtbFtWd" description="Make columns as wide as what is in their cells needs, as Table &gt; Resize Column to Fit Content and the Fit button of Column Width do. An empty column stays as it is.">
+            <direct-parameter description="The columns: a column, a range (the columns it goes across), a table (all of its columns), or a list of them, fitted in one step.">
+                <type type="range"/>
+                <type type="table"/>
+            </direct-parameter>
+        </command>
 
+        <enumeration name="gradient kind" code="IWgK" description="How the colors of a gradient spread, as the Advanced Gradient Fill pane offers them.">
+            <enumerator name="linear" code="IWgl" description="In bands across the fill, at the color angle."/>
+            <enumerator name="radial" code="IWgr" description="In rings out from the middle of the fill."/>
+        </enumeration>
+        <enumeration name="image fill type" code="tIFT" description="How an image fills, as the menu of the Image Fill pane offers it.">
+            <enumerator name="original" code="orsz" description="Original Size: the image at its own size times its image scale, in the middle, cut off at the edges if it is bigger."/>
+            <enumerator name="stretch" code="strc" description="Stretch: the image stretched to the shape of the fill."/>
+            <enumerator name="tile" code="tile" description="Tile: copies of the image, at its own size times its image scale, side by side from the top left."/>
+            <enumerator name="scale fill" code="sclt" description="Scale to Fill: the image scaled in proportion to cover all of the fill, cut off where it is over."/>
+            <enumerator name="scale fit" code="sclf" description="Scale to Fit: the image scaled in proportion to fit inside the fill."/>
+        </enumeration>
+        <record-type name="color stop" code="IWgP" description="A color of a gradient, as the stops of the Advanced Gradient Fill pane have them.">
+            <property name="color" code="colr" type="color" description="The color of the stop.">
+                <cocoa key="color"/>
+            </property>
+            <property name="location" code="IWgL" type="real" description="Where the stop is, as a percentage of the way along the gradient, from 0 to 100. Give every stop a location, or none of them to spread them evenly.">
+                <cocoa key="location"/>
+            </property>
+            <property name="midpoint" code="IWgM" type="real" description="Where the color is halfway to that of the next stop, as a percentage of the way to it, from 0 to 100; 50 if not given.">
+                <cocoa key="midpoint"/>
+            </property>
+            <property name="opacity" code="pSOp" type="integer" description="The opacity of the color, in percent; 100 if not given.">
+                <cocoa key="opacity"/>
+            </property>
+        </record-type>
         <record-type name="border" code="TbBd" description="A line at an edge of a cell.">
             <property name="stroke color" code="pSKC" type="color" description="The color of the line.">
                 <cocoa key="strokeColor"/>
@@ -84,20 +243,105 @@
             </property>
         </record-type>
 
-        <class-extension extends="table">
+        <class name="custom format" code="TbXf" plural="custom formats" description="One of the document's custom formats, as Create Custom Format in the Data Format menu makes them (or as a spreadsheet brings them in): a format for numbers, with rules for the numbers that meet a condition; for dates and times; or for text. Make one with its format code: make new custom format at document 1 with properties {name:&quot;Weight&quot;, format code:&quot;0.0 \&quot;kg\&quot;&quot;}. Give it to cells, or to the labels of a chart, by setting their custom format name. Changing its name or format code changes what is in it; deleting it gives what was in it the plain format of its kind.">
+            <cocoa class="IWSCustomFormat"/>
+            <property name="properties" code="pALL" type="record" access="r" description="All of its properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="name" code="pnam" type="text" description="Its name, as the Data Format menu shows it. A new one without a name gets the one the Custom Format sheet would suggest.">
+                <cocoa key="name"/>
+            </property>
+            <property name="format" code="NMCT" access="r" description="What it formats: number (numbers), date and time, or text.">
+                <type type="NMCT"/>
+                <type type="any" hidden="yes"/>
+                <cocoa key="scriptFormat"/>
+            </property>
+            <property name="format code" code="TbXc" type="text" description="What it shows, as a format code of spreadsheets. For numbers: 0 for a digit, # for a digit shown only when needed, ? for a digit or a space, a comma for thousands separators (and, after the digits, for each thousand to divide by), a point for the decimals, % for percent, E+00 for scientific notation, # ?/? for a fraction, [$€-407] or [$EUR] for a currency symbol, and text in quotes. Sections separated by semicolons are rules: each but the last begins with a condition such as [&gt;=1000] (=, &lt;, &lt;=, &gt;, &gt;=) and formats the numbers that meet it, the last formats the others; as in spreadsheets, sections without a condition stand for positive numbers and zero; negative numbers; zero. For dates and times: yyyy, yy, m, mm, mmm, mmmm, d, dd, ddd, dddd, h, hh, m, mm, s, ss and AM/PM, with text in quotes. For text: @ for the cell's text, with text in quotes around it, as &quot;Name: &quot;@. Setting it redefines the custom format; it keeps its kind.">
+                <cocoa key="scriptFormatCode"/>
+            </property>
+        </class>
+
+        <class-extension extends="document" description="The custom formats of the document.">
+            <element type="custom format">
+                <cocoa key="scriptCustomFormats"/>
+            </element>
+        </class-extension>
+
+        <class name="merged range" code="TbMR" plural="merged ranges" inherits="range" description="A range of merged cells: an element of a table, from the top row down and from left to right in a row. Merged ranges are ranges, and are given back as ranges. The merge command makes one, unmerge removes it.">
+            <cocoa class="IWSMergedRange"/>
+        </class>
+
+        <class-extension extends="table" description="The rest of the Table inspector: the outline, grid lines, alternating row color, font and font size of the whole table.">
+            <element type="merged range" access="r">
+                <cocoa key="scriptMergedRanges"/>
+            </element>
+            <responds-to command="fit height">
+                <cocoa method="handleFitHeightScriptCommand:"/>
+            </responds-to>
+            <responds-to command="fit width">
+                <cocoa method="handleFitWidthScriptCommand:"/>
+            </responds-to>
+            <property name="table style" code="TbSP" type="integer" description="Which of the Table Styles of the Table inspector the table was last given, from 1 (the first) to 6. Setting it gives the table that style, as clicking it does.">
+                <cocoa key="scriptTableStyle"/>
+            </property>
             <property name="name visible" code="TbNV" type="boolean" description="Is the table's name shown above it?">
                 <cocoa key="scriptNameVisible"/>
             </property>
             <property name="alternating rows" code="TbAR" type="boolean" description="Does every other row of the body have the table style's alternating row color?">
                 <cocoa key="scriptAlternatingRows"/>
             </property>
-            <property name="merged ranges" code="TbMs" access="r" description="The ranges of merged cells in the table.">
-                <type type="range" list="yes"/>
-                <cocoa key="scriptMergedRanges"/>
+            <property name="alternating row color" code="TbAC" description="The color of the alternating rows (missing value if the table style gives them a fill that isn't a color). Setting it doesn't turn alternating rows on.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptAlternatingRowColor"/>
+            </property>
+            <property name="outline" code="pOtl" description="The line around the table, or missing value if it has none. Setting it to missing value (or a border of no stroke) takes away the outline of the name too.">
+                <type type="border"/>
+                <type type="missing value"/>
+                <cocoa key="scriptOutline"/>
+            </property>
+            <property name="name outlined" code="TbNO" type="boolean" description="Does the outline go around the table's name too?">
+                <cocoa key="scriptNameOutlined"/>
+            </property>
+            <property name="horizontal gridlines" code="TbGH" type="boolean" description="Are there lines between the rows of the body?">
+                <cocoa key="scriptHorizontalGridlines"/>
+            </property>
+            <property name="vertical gridlines" code="TbGV" type="boolean" description="Are there lines between the columns of the body?">
+                <cocoa key="scriptVerticalGridlines"/>
+            </property>
+            <property name="header column gridlines" code="TbGC" type="boolean" description="Are there lines between the rows of the header columns?">
+                <cocoa key="scriptHeaderColumnGridlines"/>
+            </property>
+            <property name="header row gridlines" code="TbGR" type="boolean" description="Are there lines between the columns of the header rows?">
+                <cocoa key="scriptHeaderRowGridlines"/>
+            </property>
+            <property name="footer row gridlines" code="TbGF" type="boolean" description="Are there lines between the columns of the footer rows?">
+                <cocoa key="scriptFooterRowGridlines"/>
+            </property>
+            <property name="auto fit rows" code="TbAF" type="boolean" description="Do the rows grow and shrink to fit what is in their cells (Resize rows to fit cell contents)?">
+                <cocoa key="scriptAutoFitRows"/>
+            </property>
+            <property name="right to left" code="TbRL" type="boolean" description="Do the columns go from right to left, the first on the right (Table Direction)?">
+                <cocoa key="scriptRightToLeft"/>
+            </property>
+            <property name="font name" code="NMfn" type="text" description="The font of the whole table: of every cell and of the name. A family (“Georgia”) keeps the cells that are bold or italic so; a font (“Georgia-Bold”) gives all the text that one. The table gives back what it was set to.">
+                <cocoa key="scriptFontName"/>
+            </property>
+            <property name="font size" code="NMfs" type="real" description="The size of the text of the body, in points. Setting it makes all the text of the table, headers and name included, larger or smaller by the same proportion, as the Table Font Size buttons do.">
+                <cocoa key="scriptFontSize"/>
+            </property>
+            <property name="header rows repeated" code="TbRR" type="boolean" description="Are the header rows repeated at the top of each page the table is printed on?">
+                <cocoa key="scriptHeaderRowsRepeated"/>
+            </property>
+            <property name="header columns repeated" code="TbRC" type="boolean" description="Are the header columns repeated at the left of each page the table is printed on?">
+                <cocoa key="scriptHeaderColumnsRepeated"/>
             </property>
         </class-extension>
 
         <class-extension extends="range">
+            <element type="highlight rule">
+                <cocoa key="scriptHighlightRules"/>
+            </element>
             <responds-to command="paste style">
                 <cocoa method="handlePasteStyleScriptCommand:"/>
             </responds-to>
@@ -112,6 +356,12 @@
             </responds-to>
             <responds-to command="fill left">
                 <cocoa method="handleFillLeftScriptCommand:"/>
+            </responds-to>
+            <responds-to command="fit height">
+                <cocoa method="handleFitHeightScriptCommand:"/>
+            </responds-to>
+            <responds-to command="fit width">
+                <cocoa method="handleFitWidthScriptCommand:"/>
             </responds-to>
             <property name="table" code="NmTb" type="table" access="r" description="The table that the cells are in.">
                 <cocoa key="scriptTable"/>
@@ -182,10 +432,13 @@
                 <cocoa key="scriptInnerVerticalBorder"/>
             </property>
 
-            <property name="format" code="NMCT" description="The format of the cells: automatic if they have none of their own, as when it comes from what was typed in them (“$5”, “1h 30m”). The formats number and text are given as the classes of those names, which is what a script compiles the words to, so that “format of cell 1 is number” holds. Setting it keeps the values of the cells, but a duration given a format for numbers (number, currency, percent, a slider and so on) becomes that many days; a duration can’t have the date and time format.">
+            <property name="format" code="NMCT" description="The format the cells show their values in (that of the first cell). Cells with the automatic format take one from what was typed in them or from their formula: “$5” is shown as currency, “12%” as percent, “1h 30m” as a duration, a date as date and time, “1E3” as scientific and “1 1/2” as a fraction, and that is the format given; for plain numbers and text it is automatic. (automatic format tells whether the format is the cells' own.) It is missing value for a custom format (see custom format name). The formats number and text are given as the classes of those names, which is what a script compiles the words to, so that “format of cell 1 is number” holds. Setting it gives the cells that format as their own (automatic takes it away), and keeps their values, but a duration given a format for numbers (number, currency, percent, a slider and so on) becomes that many days; a duration can’t have the date and time format.">
                 <type type="NMCT"/>
                 <type type="any" hidden="yes"/>
                 <cocoa key="scriptFormat"/>
+            </property>
+            <property name="automatic format" code="TbAu" type="boolean" access="r" description="Do the cells have the automatic format, as the Data Format menu shows it (that of the first cell)? Their values are then shown in the format they were typed in. Set format to automatic to give cells the automatic format.">
+                <cocoa key="scriptAutomaticFormat"/>
             </property>
             <property name="decimal places" code="TbDP" description="The number of decimal places that numbers, currencies and percentages are shown with, or missing value for as many as needed.">
                 <type type="integer"/>
@@ -246,6 +499,79 @@
                 <type type="missing value"/>
                 <cocoa key="scriptDurationStyle"/>
             </property>
+            <property name="text inset" code="IWti" description="The space between the text of the cells and their edges, in points (that of the first cell).">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTextInset"/>
+            </property>
+            <property name="start color" code="pSSC" description="The first color of the gradient the cells are filled with (that of the first cell), or missing value if they have none. Setting it fills the cells with a gradient.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStartColor"/>
+            </property>
+            <property name="end color" code="pSEC" description="The last color of the gradient the cells are filled with, or missing value if they have none. Setting it fills the cells with a gradient.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientEndColor"/>
+            </property>
+            <property name="color angle" code="pSCA" description="The angle of the gradient the cells are filled with, in degrees from 0 to 360, or missing value if they have none. Setting it fills the cells with a gradient.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientAngle"/>
+            </property>
+            <property name="fill image" code="pFlI" description="The image the cells are filled with, as a file, or missing value if they have none. Set it to an image file, which is scaled to fill each cell (or, in place of an image, is shown as that one was), or to missing value to take the image away.">
+                <type type="file"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillImage"/>
+            </property>
+            <property name="background fill type" code="bkft" type="item fill options" description="The kind of fill the cells have (that of the first cell). Setting it changes the fill as the Fill menu of the Cell inspector does: what can be kept of the colors, the angle and the image is kept, the rest comes from the theme.">
+                <cocoa key="scriptBackgroundFillType"/>
+            </property>
+            <property name="gradient stops" code="IWgS" description="The colors of the gradient the cells are filled with, from the start, or missing value if they have none. Setting it to two or more records fills the cells with an advanced gradient: set gradient stops of range &quot;B2:D4&quot; of table 1 to {{color:{65535, 0, 0}, location:0}, {color:{65535, 65535, 0}, location:40, midpoint:30}, {color:{0, 0, 65535}, location:100, opacity:50}}.">
+                <type type="color stop" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStops"/>
+            </property>
+            <property name="gradient type" code="IWgT" description="Whether the gradient the cells are filled with is linear or radial, or missing value if they have none. Setting it fills the cells with an advanced gradient.">
+                <type type="gradient kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientType"/>
+            </property>
+            <property name="image fill type" code="pSIT" description="How the image the cells are filled with fills each cell, or missing value if they have none.">
+                <type type="image fill type"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageFillType"/>
+            </property>
+            <property name="image scale" code="IWiS" description="The size the image the cells are filled with is shown at, in percent of its own, from 10 to 200; missing value unless its image fill type is original or tile, the two that have one.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageScale"/>
+            </property>
+            <property name="image tint color" code="pITC" description="The color the image the cells are filled with is tinted with (an advanced image fill), or missing value if it has no tint. Set it to missing value to take the tint away.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintColor"/>
+            </property>
+            <property name="image tint opacity" code="IWiO" description="The opacity of the tint of the image the cells are filled with, in percent, or missing value if it has no tint.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintOpacity"/>
+            </property>
+            <property name="numeral base" code="TbNB" description="The base that cells with the numeral system format show numbers in, from 2 to 36, or missing value for other cells.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptNumeralBase"/>
+            </property>
+            <property name="base places" code="TbBP" description="The least number of digits that cells with the numeral system format show, with zeros in front (0 for no zeros), or missing value for other cells.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptBasePlaces"/>
+            </property>
+            <property name="twos complement" code="TbB2" description="Do cells with the numeral system format show negative numbers in two's complement, rather than with a minus sign? Only bases 2, 8 and 16 can; missing value for cells of other formats.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptTwosComplement"/>
+            </property>
             <property name="minimum value" code="TbMn" description="The least value of a slider or stepper, or missing value for other cells.">
                 <type type="real"/>
                 <type type="missing value"/>
@@ -261,11 +587,22 @@
                 <type type="missing value"/>
                 <cocoa key="scriptIncrement"/>
             </property>
+            <property name="control format" code="TbCD" description="How a slider or stepper shows its value: number, currency, percent, fraction or scientific; missing value for other cells.">
+                <type type="NMCT"/>
+                <type type="any" hidden="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptControlFormat"/>
+            </property>
+            <property name="pop up menu starts blank" code="TbPB" description="Does a pop-up menu cell start blank, rather than with the first item of its menu, as Start with Blank and Start with First Item choose? Missing value for other cells.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPopUpMenuStartsBlank"/>
+            </property>
             <property name="pop up menu items" code="TbPI" description="The items of a pop-up menu cell (a list of text, numbers, dates or booleans), or missing value for other cells. The value of the cell is one of them. Setting it to a list of text gives every cell of the range a menu of those items: a cell keeps its value if that is still an item, and gets the first item otherwise. (Set the format of the cells to pop up menu first.)">
                 <type type="any"/>
                 <cocoa key="scriptPopUpMenuItems"/>
             </property>
-            <property name="custom format name" code="TbCF" access="r" description="The name of the custom format of the cells, or missing value if they have none.">
+            <property name="custom format name" code="TbCF" description="The name of the custom format of the cells, or missing value if they have none. Setting it gives the cells one of the document's custom formats (see the custom format class), as choosing it in the Data Format menu does.">
                 <type type="text"/>
                 <type type="missing value"/>
                 <cocoa key="scriptCustomFormatName"/>
@@ -305,6 +642,9 @@
                 <type type="text"/>
                 <type type="missing value"/>
                 <cocoa key="scriptComment"/>
+            </property>
+            <property name="object text" code="pDTx" type="rich text" description="The text of the cell as rich text: its words, paragraphs and attribute runs, with formatting that can differ from one part to another, links, and line and paragraph breaks. Each change is made as if typed in the cell, and so is one step for Undo. Formatting all of the text formats the cell, which keeps its value (a number stays one); otherwise text that has no formatting of its own goes back into the cell as plain text, as typed. (The value of the cell is this text, without the formatting.) Setting it replaces the text, which takes the formatting of the start of the old.">
+                <cocoa key="scriptObjectText"/>
             </property>
         </class-extension>
 

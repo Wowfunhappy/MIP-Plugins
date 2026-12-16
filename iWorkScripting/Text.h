@@ -1,6 +1,6 @@
 //
 //  Text.h
-//  What the other files need of Text.m.
+//  What the other files need of Text.m, and of Styles.m.
 //
 
 #import <Cocoa/Cocoa.h>
@@ -50,6 +50,10 @@ int IWSValueForCode(const unsigned int *pairs, size_t count, FourCharCode code);
 // typing, so that tracked changes are tracked).
 void IWSReplaceText(id storage, NSRange range, NSString *string);
 
+// A subclass of the named TSWPTextBaseCommand that leaves the window's
+// selection alone, for commands that would move it (TextEditing.m).
+Class IWSQuietTextCommandClass(NSString *name);
+
 // The string a script gave as text: a string, a number or a text object. nil
 // if it gave something else.
 NSString *IWSStringFromScriptValue(id value);
@@ -61,3 +65,16 @@ BOOL IWSTextInsertion(NSCreateCommand *command, id subject, id *text, NSUInteger
 
 // The same for a place that any command names (`to after paragraph 3 of …`).
 BOOL IWSTextPlace(id place, id subject, id *text, NSUInteger *location);
+
+// Paragraph styles (Styles.m), for tables of contents: a document's named
+// paragraph styles in the order of the style menu; the script object for
+// one; the TSWPParagraphStyle a script names with a style object or a name
+// (nil, and the command fails, if there is none); and the entry style of a
+// table of contents (its tocInfo) for one of the styles it lists. Commands
+// that change a table's settings go through IWSEnqueueTOCChange, which keeps
+// the window from scrolling.
+NSArray *IWSNamedParagraphStyles(id root);
+id IWSParagraphStyleObject(id style);
+id IWSParagraphStyleFromScriptValue(id value, id root);
+id IWSTOCEntryStyleObject(id tocInfo, id paragraphStyle, NSScriptObjectSpecifier *table);
+void IWSEnqueueTOCChange(id root, id command);

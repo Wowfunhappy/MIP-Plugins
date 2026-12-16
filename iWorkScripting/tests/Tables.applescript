@@ -193,6 +193,83 @@ tell application "Numbers"
 				if n is 9999 then error message
 			end try
 
+			-- Gradient and image fills.
+			set background color of range "G9:H10" of T to {65535, 0, 0}
+			set end color of range "G9:H10" of T to {0, 0, 65535}
+			my check("gradient fill", {start color, end color, color angle, background color} of cell "H10" of T, {{65535, 0, 0}, {0, 0, 65535}, 90.0, missing value})
+			set color angle of range "G9:H10" of T to 45
+			my check("gradient angle", color angle of cell "G9" of T, 45.0)
+			set fill image of cell "G9" of T to POSIX file "/Library/Desktop Pictures/Galaxy.jpg"
+			my check("image fill", {fill image of cell "G9" of T is not missing value, start color of cell "G9" of T}, {true, missing value})
+			set fill image of cell "G9" of T to missing value
+			my check("image fill removed", fill image of cell "G9" of T, missing value)
+			try
+				set fill image of cell "G9" of T to POSIX file "/etc/hosts"
+				error "Tables test, a fill image that isn't an image: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			-- Advanced gradients: stops, linear or radial. A range gets the first cell's fill with the change.
+			my check("kind of a gradient fill", {background fill type of cell "H10" of T, gradient type of cell "H10" of T, count of (get gradient stops of cell "H10" of T)}, {gradient fill, linear, 2})
+			set gradient stops of range "H9:H10" of T to {{color:{65535, 0, 0}, location:0}, {color:{0, 0, 65535}, location:100, opacity:50}, {color:{65535, 65535, 0}, location:40, midpoint:30}}
+			my check("gradient stops", gradient stops of cell "H10" of T, {{color:{65535, 0, 0}, location:0.0, midpoint:50.0, opacity:100}, {color:{65535, 65535, 0}, location:40.0, midpoint:30.0, opacity:100}, {color:{0, 0, 65535}, location:100.0, midpoint:50.0, opacity:50}})
+			my check("advanced gradient", {background fill type, color angle} of cell "H10" of T, {advanced gradient fill, 45.0})
+			set gradient type of range "H9:H10" of T to radial
+			my check("radial gradient", {gradient type of cell "H9" of T, count of (get gradient stops of cell "H9" of T)}, {radial, 3})
+			set gradient stops of cell "G9" of T to {{color:{0, 0, 0}}, {color:{65535, 65535, 65535}}, {color:{0, 0, 0}}}
+			my check("stops spread evenly", location of item 2 of (get gradient stops of cell "G9" of T), 50.0)
+			repeat with stops in {{{color:{0, 0, 0}}}, {{color:{0, 0, 0}, location:10}, {color:{0, 0, 0}}}, {{color:{0, 0, 0}, location:10}, {color:{0, 0, 0}, location:120}}}
+				try
+					set gradient stops of cell "G9" of T to contents of stops
+					error "Tables test, wrong gradient stops: no error" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+			end repeat
+			set background fill type of cell "G10" of T to no fill
+			my check("no fill", {background fill type, gradient stops, gradient type} of cell "G10" of T, {no fill, missing value, missing value})
+			-- Advanced images: how they fill, scale and tint.
+			try
+				set image fill type of cell "G10" of T to tile
+				error "Tables test, image fill type without an image: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set fill image of cell "G10" of T to POSIX file "/Library/Desktop Pictures/Galaxy.jpg"
+			my check("image fill", {background fill type, image fill type, image scale, image tint color, image tint opacity} of cell "G10" of T, {image fill, scale fill, missing value, missing value, missing value})
+			try
+				set image scale of cell "G10" of T to 50
+				error "Tables test, image scale when scaled to fill: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set image fill type of cell "G10" of T to tile
+			set image scale of cell "G10" of T to 25
+			set image tint color of cell "G10" of T to {65535, 0, 0}
+			set image tint opacity of cell "G10" of T to 40
+			my check("advanced image fill", {background fill type, image fill type, image scale, image tint color, image tint opacity} of cell "G10" of T, {advanced image fill, tile, 25, {65535, 0, 0}, 40})
+			set fill image of cell "G10" of T to POSIX file "/Library/Desktop Pictures/Beach.jpg"
+			my check("image replaced", {image fill type, image scale, image tint opacity} of cell "G10" of T, {tile, 25, 40})
+			set image tint color of cell "G10" of T to missing value
+			my check("tint removed", {background fill type, image tint color} of cell "G10" of T, {image fill, missing value})
+			set background fill type of cell "G10" of T to advanced gradient fill
+			my check("fill kind from the menu", {background fill type of cell "G10" of T, (count of (get gradient stops of cell "G10" of T)) ≥ 2}, {advanced gradient fill, true})
+			set background color of range "G9:H10" of T to {65535, 65535, 65535}
+			set text inset of range "G9:H10" of T to 10
+			my check("text inset", {text inset of cell "H10" of T, text inset of cell "B2" of T}, {10.0, 4.0})
+			set text inset of range "G9:H10" of T to 4
+
+			-- Sizes read on a sheet that isn't showing.
+			set {oldHeight, oldSelection} to {height of row 2 of T, name of selection range of T}
+			tell D to set otherSheet to make new sheet
+			set active sheet of D to otherSheet
+			set height of row 2 of T to 40
+			my check("height on a sheet that isn't showing", height of row 2 of T, 40.0)
+			set height of row 2 of T to oldHeight
+			set active sheet of D to sheet 1 of D
+			delete otherSheet
+			set selection range of T to range oldSelection of T
+
 			-- Number formats.
 			set C to cell "D2" of T
 			set value of C to 1234.5678
@@ -235,7 +312,23 @@ tell application "Numbers"
 			set format of C to scientific
 			my check("scientific", format of C, scientific)
 			set format of C to automatic
-			my check("automatic again", {format, value} of C, {automatic, 1234.5678})
+			-- The cell goes on showing its value as it did; the format is no longer its own.
+			my check("automatic again", {format, automatic format, value} of C, {scientific, true, 1234.5678})
+			set format of C to currency
+			my check("a format of its own", {format, automatic format} of C, {currency, false})
+			set format of C to automatic
+
+			-- A cell with the automatic format shows the format of what was typed in it.
+			set theTyped to {"$5", "12%", "1h 30m", "3/4/2014", "1E3", "1 1/2", "12", "hello", "=1+1"}
+			set theFormats to {currency, percent, duration, date and time, scientific, fraction, automatic, automatic, automatic}
+			repeat with i from 1 to count of theTyped
+				set value of cell "H2" of T to item i of theTyped
+				my check("format shown for " & item i of theTyped, {format, automatic format} of cell "H2" of T, {item i of theFormats, true})
+			end repeat
+			set value of cell "H2" of T to "$5"
+			my check("details of a typed currency", {decimal places, currency code} of cell "H2" of T, {2, "USD"})
+			set value of cell "H2" of T to missing value
+			set format of cell "H2" of T to automatic
 
 			-- Dates and durations.
 			set C to cell "B5" of T
@@ -272,8 +365,19 @@ tell application "Numbers"
 			set minimum value of C to -5
 			set increment of C to 0.5
 			my check("slider", {format, minimum value, maximum value, increment, value} of C, {slider, -5.0, 10.0, 0.5, 3.0})
+			my check("slider shows a number", (control format of C) is number, true)
+			set control format of C to percent
+			my check("slider shows a percent", {control format, formatted value, value} of C, {percent, "300%", 3.0})
+			set control format of C to number
 			set format of C to stepper
 			my check("stepper", {format, maximum value} of C, {stepper, 10.0})
+			try
+				set control format of C to date and time
+				error "Tables test, a control showing a date: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			my check("no control format", control format of cell "B2" of T, missing value)
 			try
 				set maximum value of cell "B2" of T to 10
 				error "Tables test, maximum of a number: no error" number 9999
@@ -304,7 +408,41 @@ tell application "Numbers"
 			on error message number n
 				if n is 9999 then error message
 			end try
-			my check("not a pop-up", pop up menu items of cell "B2" of T, missing value)
+			my check("not a pop-up", {pop up menu items, pop up menu starts blank} of cell "B2" of T, {missing value, missing value})
+			-- Start with First Item gives an empty pop-up cell the first item.
+			set row count of T to 17
+			set value of range "F15:F16" of T to {"x", "y"}
+			set format of range "F15:F17" of T to pop up menu
+			my check("a pop-up starts blank", {pop up menu starts blank, value} of cell "F17" of T, {true, missing value})
+			set pop up menu starts blank of range "F15:F17" of T to false
+			my check("a pop-up starts with the first item", {pop up menu starts blank, value} of cell "F17" of T, {false, "x"})
+
+			-- Numeral systems.
+			set value of range "E15:E16" of T to {255, -5}
+			set format of range "E15:E16" of T to numeral system
+			my check("numeral system", {numeral base, base places, twos complement, formatted value} of cell "E15" of T, {10, 0, false, "255"})
+			set numeral base of range "E15:E16" of T to 16
+			set base places of range "E15:E16" of T to 4
+			my check("hexadecimal", formatted value of range "E15:E16" of T, {{"00FF"}, {"-0005"}})
+			set twos complement of range "E15:E16" of T to true
+			my check("two's complement", {twos complement of cell "E16" of T, formatted value of cell "E16" of T, value of cell "E16" of T}, {true, "FFFFFFFB", -5.0})
+			set numeral base of cell "E16" of T to 10
+			try
+				set twos complement of cell "E16" of T to true
+				error "Tables test, two's complement in base 10: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			try
+				set numeral base of cell "E16" of T to 37
+				error "Tables test, base 37: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			my check("not a numeral system", numeral base of cell "B2" of T, missing value)
+			repeat 5 times
+				remove row 13 of T
+			end repeat
 			my check("no custom format", custom format name of cell "B2" of T, missing value)
 
 			-- Hidden rows and columns.
@@ -798,6 +936,298 @@ tell application "Numbers"
 			set p to properties of cell "C4" of T
 			set p to properties of cell "G2" of T
 			set p to properties of cell "D3" of T
+
+			-- The rest of the Table inspector, on a table of its own.
+			tell sheet 1 of D to make new table with properties {name:"Options", row count:6, column count:4}
+			set O to table "Options" of sheet 1 of D
+			set selection range of O to range "D6" of O
+			set value of cell "B3" of O to "x"
+			my check("an outline to begin with", outline of O is not missing value, true)
+			set outline of O to {stroke color:{65535, 0, 0}, stroke width:2, stroke type:solid}
+			set theOutline to outline of O
+			my check("outline", {stroke color of theOutline, stroke width of theOutline, stroke type of theOutline}, {{65535, 0, 0}, 2.0, solid})
+			set name outlined of O to true
+			my check("name outlined", name outlined of O, true)
+			set outline of O to missing value
+			my check("no outline", {outline of O, name outlined of O}, {missing value, false})
+			set outline of O to {stroke width:1, stroke type:long dash}
+			my check("outline back", {stroke width, stroke type, stroke color} of (get outline of O), {1.0, long dash, {65535, 0, 0}})
+			set horizontal gridlines of O to false
+			set vertical gridlines of O to false
+			set header row gridlines of O to false
+			set header column gridlines of O to false
+			set footer row gridlines of O to false
+			my check("no gridlines", {horizontal gridlines, vertical gridlines, header row gridlines, header column gridlines, footer row gridlines} of O, {false, false, false, false, false})
+			set vertical gridlines of O to true
+			set header row gridlines of O to true
+			my check("some gridlines", {horizontal gridlines, vertical gridlines, header row gridlines, header column gridlines, footer row gridlines} of O, {false, true, true, false, false})
+			set alternating row color of O to {0, 0, 65535}
+			set alternating rows of O to true
+			my check("alternating row color", {alternating row color, alternating rows} of O, {{0, 0, 65535}, true})
+			set auto fit rows of O to false
+			my check("rows don't fit", auto fit rows of O, false)
+			set auto fit rows of O to true
+			my check("rows fit", auto fit rows of O, true)
+			set font name of O to "Georgia"
+			my check("table font", {font name of O, font name of cell "B3" of O}, {"Georgia", "Georgia"})
+			set size0 to font size of O
+			set font size of O to size0 * 1.5
+			my near("table font size", font size of O, size0 * 1.5)
+			my near("font size of a cell", font size of cell "B3" of O, size0 * 1.5)
+			set header rows repeated of O to false
+			my check("header rows repeated", {header rows repeated of O, header columns repeated of O}, {false, true})
+			set header rows repeated of O to true
+			set header columns repeated of O to false
+			my check("header columns repeated", {header rows repeated of O, header columns repeated of O}, {true, false})
+			set p to properties of O
+			my check("options in properties", {horizontal gridlines of p, font name of p, auto fit rows of p}, {false, "Georgia", true})
+			my check("selection after the options", name of selection range of O, "D6:D6")
+			-- The Table Styles of the inspector.
+			my check("table style to begin with", table style of O, 1)
+			set headerFill to background color of cell "B1" of O
+			set table style of O to 3
+			my check("table style", {table style of O, background color of cell "B1" of O is headerFill}, {3, false})
+			try
+				set table style of O to 7
+				error "Tables test, table style 7: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set table style of O to 1
+			my check("table style back", table style of O, 1)
+			my check("left to right", right to left of O, false)
+			set right to left of O to true
+			my check("right to left", right to left of O, true)
+			set right to left of O to false
+			-- Resize Row and Column to Fit Content.
+			set height of row 4 of O to 60
+			set width of column 3 of O to 200
+			set value of cell "C2" of O to "a few words"
+			set emptyWidth to width of column 4 of O
+			fit height rows 3 thru 4 of O
+			set fitted to height of rows 3 thru 4 of O
+			my check("rows fitted", {item 1 of fitted < 40, item 2 of fitted < 40}, {true, true})
+			fit width columns 2 thru 3 of O
+			set fitted to width of columns 2 thru 3 of O
+			my check("columns fitted", {item 2 of fitted < 200, item 2 of fitted > item 1 of fitted}, {true, true})
+			set width of column 3 of O to 200
+			fit width every column of O
+			my check("every column fitted", {width of column 3 of O < 200, width of column 4 of O}, {true, emptyWidth})
+			set height of row 4 of O to 60
+			fit height O
+			my check("a table fitted", height of row 4 of O < 40, true)
+			my check("selection after fitting", name of selection range of O, "D6:D6")
+			set fitSheet to make new sheet at end of sheets of D
+			set value of cell "B2" of table 1 of fitSheet to "x"
+			set height of row 3 of table 1 of fitSheet to 60
+			set active sheet of D to sheet 1 of D
+			set selection range of O to range "D6" of O
+			fit width column 2 of table 1 of fitSheet
+			fit height row 3 of table 1 of fitSheet
+			my check("fitted on a sheet that isn't showing", {name of active sheet of D, name of selection range of O}, {name of sheet 1 of D, "D6:D6"})
+			set active sheet of D to fitSheet
+			my check("what was fitted there", {width of column 2 of table 1 of fitSheet < 30, height of row 3 of table 1 of fitSheet < 30}, {true, true})
+			set active sheet of D to sheet 1 of D
+			delete fitSheet
+			set selection range of O to range "D6" of O
+			set value of cell "C2" of O to missing value
+			try
+				fit width {}
+				error "Tables test, fit nothing: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+
+			-- Merged ranges are elements of a table, in order from the top.
+			merge range "C4:D5" of O
+			merge range "B2:C2" of O
+			merge range "B4:B5" of O
+			my check("merged ranges in order", name of merged ranges of O, {"B2:C2", "B4:B5", "C4:D5"})
+			my check("items of merged ranges", name of items 1 thru 2 of merged ranges of O, {"B2:C2", "B4:B5"})
+			my check("merged ranges 2 thru 3", name of merged ranges 2 thru 3 of O, {"B4:B5", "C4:D5"})
+			my check("merged ranges whose", name of merged ranges of O whose name contains "4", {"B4:B5", "C4:D5"})
+			my check("first merged range whose", name of first merged range of O whose name ends with "5", "B4:B5")
+			my check("every merged range", {count of every merged range of O, count merged ranges of O}, {3, 3})
+			my check("merged range by name", name of merged range "c4:d5" of O, "C4:D5")
+			my check("last items of merged ranges", name of items -2 thru -1 of merged ranges of O, {"B4:B5", "C4:D5"})
+			my check("items of rows", name of items 2 thru 3 of rows of O, {"2", "3"})
+			try
+				get items 2 thru 4 of merged ranges of O
+				error "Tables test, too many items of merged ranges: no error" number 9999
+			on error message number n
+				if n is not -1719 then error "Tables test, too many items of merged ranges: " & n & ", " & message
+			end try
+			my check("a merged range is a range", value of merged range 1 of O, {{missing value, missing value}})
+			delete table "Options" of sheet 1 of D
+
+			-- Conditional highlighting: the rules of a range, as the inspector shows them.
+			tell sheet 1 of D to make new table with properties {name:"Highlights", row count:8, column count:5}
+			set H to table "Highlights" of sheet 1 of D
+			set selection range of H to range "E8" of H
+			set value of range "B2:B6" of H to {{5}, {50}, {150}, {500}, {1000}}
+			set R to range "B2:B6" of H
+			my check("no highlight rules", count of highlight rules of R, 0)
+			set h1 to make new highlight rule at end of highlight rules of R with properties {condition:number greater than, value:100, highlight style:green fill}
+			my check("highlight rule", {condition of h1, value of h1, second value of h1, unit of h1, highlight style of h1}, {number greater than, 100, missing value, missing value, green fill})
+			my check("a preset's look", {bold of h1, italic of h1, background color of h1 is not missing value}, {false, false, true})
+			set h2 to make new highlight rule at end of highlight rules of R with properties {condition:number between, value:1, second value:10, bold:true, text color:{65535, 0, 0}}
+			my check("custom look", {highlight style of h2, bold of h2, text color of h2, background color of h2}, {custom, true, {65535, 0, 0}, missing value})
+			my check("rules of a cell of the range", count of highlight rules of cell "B4" of H, 2)
+			my check("rules of a cell outside", count of highlight rules of cell "C4" of H, 0)
+			set p to properties of h2
+			my check("highlight rule properties", {class of p, condition of p, value of p, second value of p, bold of p}, {highlight rule, number between, 1, 10, true})
+			set h3 to make new highlight rule at end of highlight rules of R with properties {condition:text containing, value:"abc"}
+			my check("text condition", {value of h3, highlight style of h3}, {"abc", green fill})
+			set value of h3 to "xyz"
+			set condition of h3 to text starting with
+			my check("text condition changed", {condition of h3, value of h3}, {text starting with, "xyz"})
+			set properties of h3 to {condition:number less than, value:cell "D2" of H, highlight style:blue fill}
+			set v to value of h3
+			my check("a cell as value", {condition of h3, name of v, highlight style of h3}, {number less than, "D2", blue fill})
+			set italic of h3 to true
+			my check("a preset made custom", {highlight style of h3, italic of h3}, {custom, true})
+			set underline type of h3 to single underline
+			set strikethrough type of h3 to single strikethrough
+			my check("lines", {underline type of h3, strikethrough type of h3}, {single underline, single strikethrough})
+			set background color of h3 to missing value
+			my check("no fill", background color of h3, missing value)
+			set aDay to my makeDate(2014, 3, 3, 0, 0)
+			set h4 to make new highlight rule at end of highlight rules of R with properties {condition:date before, value:aDay}
+			my check("date condition", {value of h4, unit of h4}, {aDay, missing value})
+			set properties of h4 to {condition:date between, value:2, second value:4, unit:calendar months, ago:true}
+			my check("relative dates", {value of h4, second value of h4, unit of h4, ago of h4}, {2, 4, calendar months, true})
+			set h5 to make new highlight rule at end of highlight rules of R with properties {condition:number in top, value:15}
+			my check("in top", {unit of h5, value of h5}, {ranked values, 15})
+			set unit of h5 to percent
+			my check("in top percent", {unit of h5, value of h5}, {percent, 15})
+			set h6 to make new highlight rule at end of highlight rules of R with properties {condition:duration greater than, value:5400}
+			my check("duration condition", {condition of h6, value of h6}, {duration greater than, 5400})
+			make new highlight rule at beginning of highlight rules of R with properties {condition:cell blank}
+			my check("rule at beginning", {condition of highlight rules of R}, {{cell blank, number greater than, number between, number less than, date between, number in top, duration greater than}})
+			delete highlight rule 1 of R
+			delete (highlight rules of R whose condition is number in top)
+			my check("delete rules", count of highlight rules of R, 5)
+			make new highlight rule at end of highlight rules of range "C2" of H with properties {condition:cell not blank}
+			my check("rules of a range are those of its cells", count of highlight rules of range "B2:C6" of H, 6)
+			repeat with kind in {{number equal to, 1}, {number not equal to, 2}, {number greater than or equal to, 3}, {number less than or equal to, 4}, {text equal to, "a"}, {text not equal to, "b"}, {text ending with, "c"}, {text not containing, "d"}, {duration not equal to, 60}, {duration less than, 120}}
+				set hr to make new highlight rule at end of highlight rules of range "D3" of H with properties {condition:item 1 of kind, value:item 2 of kind}
+				my check("condition " & item 1 of kind, {condition of hr, value of hr}, contents of kind)
+			end repeat
+			repeat with kind in {number above average, number below average, date today, date yesterday, date tomorrow, duration above average, duration below average, cell blank, cell not blank}
+				set hr to make new highlight rule at end of highlight rules of range "D4" of H with properties {condition:kind}
+				my check("condition " & kind, {condition of hr, value of hr}, {contents of kind, missing value})
+			end repeat
+			try
+				make new highlight rule at end of highlight rules of R with properties {condition:number between, value:1}
+				error "Tables test, between without a second value: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			try
+				make new highlight rule at end of highlight rules of R with properties {condition:text containing, value:5}
+				error "Tables test, text condition with a number: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			delete every highlight rule of R
+			my check("clear all rules", count of highlight rules of R, 0)
+			my check("selection after highlighting", name of selection range of H, "E8:E8")
+			delete table "Highlights" of sheet 1 of D
+
+			-- The text of a cell as rich text: formatting of part of it, links and paragraphs.
+			tell sheet 1 of D to make new table with properties {name:"Text", row count:6, column count:4}
+			set X to table "Text" of sheet 1 of D
+			set selection range of X to range "D6" of X
+			set value of cell "B2" of X to "hello brave world"
+			my check("cell text", {object text of cell "B2" of X as text, count of words of object text of cell "B2" of X}, {"hello brave world", 3})
+			set bold of word 2 of object text of cell "B2" of X to true
+			set properties of word 3 of object text of cell "B2" of X to {italic:true, color:{0, 0, 65535}}
+			set link of word 1 of object text of cell "B2" of X to "http://example.com/"
+			my check("value of a rich text cell", value of cell "B2" of X, "hello brave world")
+			set theRuns to {}
+			repeat with theRun in attribute runs of object text of cell "B2" of X
+				set theRuns to theRuns & {{contents of (theRun as text), bold of theRun, italic of theRun}}
+			end repeat
+			my check("attribute runs of a cell", theRuns, {{"hello", false, false}, {" ", false, false}, {"brave", true, false}, {" ", false, false}, {"world", false, true}})
+			my check("formatting of part of a cell", {bold of word 1 of object text of cell "B2" of X, color of word 3 of object text of cell "B2" of X, link of word 1 of object text of cell "B2" of X, link of word 2 of object text of cell "B2" of X}, {false, {0, 0, 65535}, "http://example.com/", missing value})
+			set object text of cell "B3" of X to "first paragraph" & return & "second paragraph"
+			set size of paragraph 2 of object text of cell "B3" of X to 20
+			my check("paragraphs in a cell", {count of paragraphs of object text of cell "B3" of X, size of paragraph 2 of object text of cell "B3" of X, size of paragraph 1 of object text of cell "B3" of X is not 20}, {2, 20, true})
+			my check("value of a cell with paragraphs", paragraphs of (get value of cell "B3" of X), {"first paragraph", "second paragraph"})
+			set object text of cell "B4" of X to "one" & (character id 8232) & "two"
+			my check("a line break in a cell", {count of paragraphs of object text of cell "B4" of X, value of cell "B4" of X}, {1, "one" & (character id 8232) & "two"})
+			make new word at end of object text of cell "B2" of X with data " again"
+			delete word 1 of object text of cell "B2" of X
+			my check("make and delete in a cell", value of cell "B2" of X, " brave world again")
+			my check("formatting kept", {bold of word 1 of object text of cell "B2" of X, italic of word 2 of object text of cell "B2" of X}, {true, true})
+			set object text of cell "C2" of X to "12"
+			my check("plain text goes in as typed", {value of cell "C2" of X, class of (get value of cell "C2" of X)}, {12, real})
+			set object text of cell "C3" of X to "plain"
+			my check("plain text", {value of cell "C3" of X, count of attribute runs of object text of cell "C3" of X}, {"plain", 1})
+			-- Formatting all of the text formats the cell, and a number stays one.
+			set bold of object text of cell "C2" of X to true
+			set color of object text of cell "C2" of X to {65535, 0, 0}
+			my check("formatting of all of a cell", {bold of cell "C2" of X, text color of cell "C2" of X, class of (get value of cell "C2" of X)}, {true, {65535, 0, 0}, real})
+			-- A paragraph style for all of the text is the cell's; a character style makes rich text.
+			set paragraph style of object text of cell "C4" of X to "Title"
+			my check("paragraph style of a cell", {name of paragraph style of object text of cell "C4" of X, font size of cell "C4" of X}, {"Title", 30.0})
+			set value of cell "C5" of X to "styled"
+			set character style of object text of cell "C5" of X to "Italic"
+			my check("character style of a cell", {name of character style of object text of cell "C5" of X, value of cell "C5" of X}, {"Italic", "styled"})
+			my check("selection after cell text", name of selection range of X, "D6:D6")
+			set locked of X to true
+			try
+				set bold of word 1 of object text of cell "C3" of X to true
+				error "Tables test, text of a cell of a locked table: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set locked of X to false
+			my check("locked table unchanged", bold of word 1 of object text of cell "C3" of X, false)
+			delete table "Text" of sheet 1 of D
+
+			-- Custom formats, made from format codes, given to cells, changed and deleted.
+			set W to make new custom format at D with properties {name:"Weight", format code:"0.0 \"kg\""}
+			my check("custom format", {name of W, format of W, format code of W}, {"Weight", number, "0.0\" kg\""})
+			make new custom format at D with properties {name:"Sizes", format code:"[=1]\"one\";[=2]\"two\";[=3]\"three\";[>=1000]#,##0.0,\"K\";0.0"}
+			make new custom format at D with properties {name:"Due", format code:"\"Due \"yyyy-mm-dd"}
+			make new custom format at D with properties {name:"Greeting", format code:"\"Hello, \"@\"!\""}
+			set N to make new custom format at D with properties {format code:"000-00-0000"}
+			make new custom format at D with properties {name:"Small", format code:"0.00E+00\" m\""}
+			my check("custom format kinds", {format of custom format "Due" of D, format of custom format "Greeting" of D, name of N}, {date and time, text, "Custom Format"})
+			my check("custom format of rules", format code of custom format "Sizes" of D, "[=1]\"one\";[=2]\"two\";[=3]\"three\";[>=1000]#,##0.0,\"K\";0.0")
+			set value of range "H2:H7" of T to {{12.34}, {2}, {12345}, {7}, {123456789}, {0.00123}}
+			set custom format name of cell "H2" of T to "Weight"
+			set custom format name of range "H3:H5" of T to "Sizes"
+			set custom format name of cell "H6" of T to name of N
+			set custom format name of cell "H7" of T to "Small"
+			set value of cell "H8" of T to "Ann"
+			set custom format name of cell "H8" of T to "Greeting"
+			set value of cell "H9" of T to my makeDate(2014, 3, 4, 0, 0)
+			set custom format name of cell "H9" of T to "Due"
+			my check("custom formats shown", formatted value of range "H2:H9" of T, {{"12.3 kg"}, {"two"}, {"12.3K"}, {"7.0"}, {"123-45-6789"}, {"1.23E-03 m"}, {"Hello, Ann!"}, {"Due 2014-03-04"}})
+			my check("format of a custom format", {format of cell "H2" of T, custom format name of cell "H2" of T}, {missing value, "Weight"})
+			set format code of W to "0.00\" g\""
+			set name of W to "Grams"
+			my check("custom format changed", {formatted value of cell "H2" of T, custom format name of cell "H2" of T}, {"12.34 g", "Grams"})
+			try
+				set format code of custom format "Grams" of D to "yyyy"
+				error "Tables test, custom format changing kind: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			try
+				make new custom format at D with properties {name:"Grams", format code:"0"}
+				error "Tables test, custom format name taken: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			delete custom format "Grams" of D
+			delete custom format "Greeting" of D
+			my check("custom format deleted", {name of every custom format of D, formatted value of cell "H2" of T, formatted value of cell "H8" of T}, {{"Sizes", "Due", "Custom Format", "Small"}, "12.34", "Ann"})
+			-- A comment a script gives a cell opens no popover (closing the window with one open crashed).
+			set comment of cell "H2" of T to "Checked"
+			my check("comment without popover", comment of cell "H2" of T, "Checked")
 
 		on error message number n
 			close D saving no

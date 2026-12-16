@@ -56,8 +56,27 @@ on run
 	my testLaterPages(true)
 	my testLaterPages(false)
 	my testMakingFails()
+	repeat with part in {"shadows", "combining", "styles", "connections", "media"}
+		tell application "Pages" to set theDocument to make new document
+		try
+			if contents of part is "shadows" then my testShadowKinds(theDocument)
+			if contents of part is "combining" then my testCombining(theDocument)
+			if contents of part is "styles" then my testItemStyles(theDocument)
+			if contents of part is "connections" then my testConnectionLines(theDocument)
+			if contents of part is "media" then my testMedia(theDocument)
+		on error message number errorNumber
+			tell application "Pages" to close theDocument saving no
+			error message number errorNumber
+		end try
+		tell application "Pages" to close theDocument saving no
+	end repeat
 	return "OK"
 end run
+
+-- The error that a check wanted: any but the one a check raises itself.
+on refusedAll(what, message)
+	if message starts with "Drawables test failed" then error message
+end refusedAll
 
 -- Every kind of item made on the first and on the third page, of a document
 -- with body text and of one without: each is where it was put, read through
@@ -342,12 +361,6 @@ on testItems(theDocument)
 			on error message number errorNumber
 				if errorNumber is not -10000 then error message number errorNumber
 			end try
-			try
-				set shape type of theShape to custom
-				error "Drawables test failed: custom shape type accepted"
-			on error message number errorNumber
-				if errorNumber is not -10000 then error message number errorNumber
-			end try
 			set shape type of theShape to callout
 			set corner radius of theShape to 8
 			my checkNear("callout corner radius", corner radius of theShape, 8)
@@ -376,6 +389,27 @@ on testItems(theDocument)
 				set constrain proportions of anItem to false
 				my check("constrain proportions off", constrain proportions of anItem, false)
 			end repeat
+			-- Text that doesn't fit (the clipping indicator)
+			set overflowing to make new text item at thePage with properties {object text:"One" & linefeed & "Two" & linefeed & "Three" & linefeed & "Four" & linefeed & "Five" & linefeed & "Six", position:{350, 600}, width:150, height:40}
+			my check("text overflows", {text overflows of overflowing, text overflows of theText}, {true, false})
+			set height of overflowing to 200
+			my check("text fits when the item is taller", text overflows of overflowing, false)
+			set height of overflowing to 40
+			set shrink text to fit of overflowing to true
+			my check("text fits when it shrinks", text overflows of overflowing, false)
+			set shrink text to fit of overflowing to false
+			set object text of overflowing to ""
+			my check("no text, no overflow", text overflows of overflowing, false)
+			set object text of theShape to "Words that go on and on and on and on and on and on and on and on and on and on and on and on and on and on"
+			set {oldWidth, oldHeight} to {width of theShape, height of theShape}
+			set width of theShape to 60
+			set height of theShape to 30
+			my check("a shape's text overflows", text overflows of theShape, true)
+			set width of theShape to oldWidth
+			set height of theShape to oldHeight
+			set object text of theShape to ""
+			my check("text overflows is in properties", text overflows of (get properties of overflowing), false)
+			delete overflowing
 			set fill color of theText to {65535, 0, 65535}
 			my checkColor("text item fill color", fill color of theText, {65535, 0, 65535})
 			set stroke type of theText to solid
@@ -433,7 +467,83 @@ on testItems(theDocument)
 			my check("image flipped", flipped horizontally of theImage, true)
 			set constrain proportions of theImage to false
 			my check("image constrain proportions", constrain proportions of theImage, false)
-		
+			set flipped horizontally of theImage to false
+
+			-- Mask (crop)
+			set {imagePosition, imageWidth, imageHeight} to {position of theImage, width of theImage, height of theImage}
+			my check("no mask", {mask frame of theImage, mask shape of theImage}, {missing value, missing value})
+			set mask frame of theImage to {20, 10, 100, 40}
+			my check("masked", {mask frame of theImage, mask shape of theImage}, {{20.0, 10.0, 100.0, 40.0}, plain rectangle})
+			my check("a masked image is where its mask is", {position of theImage, width of theImage, height of theImage}, {{(item 1 of imagePosition) + 20, (item 2 of imagePosition) + 10}, 100, 40})
+			set mask shape of theImage to oval
+			my check("mask shape", {mask shape of theImage, mask frame of theImage}, {oval, {20.0, 10.0, 100.0, 40.0}})
+			set mask frame of theImage to {0, 0, 50, 50}
+			my check("mask moved, keeping its shape", {mask shape of theImage, mask frame of theImage}, {oval, {0.0, 0.0, 50.0, 50.0}})
+			repeat with aFrame in {{0, 0, 0, 10}, {1000, 1000, 50, 50}, {1, 2, 3}, "x"}
+				try
+					set mask frame of theImage to contents of aFrame
+					error "Drawables test failed: mask frame accepted"
+				on error message number errorNumber
+					if message starts with "Drawables test failed" then error message number errorNumber
+				end try
+			end repeat
+			try
+				set mask shape of theImage to custom
+				error "Drawables test failed: custom mask shape accepted"
+			on error message number errorNumber
+				if errorNumber is not -10000 then error message number errorNumber
+			end try
+			my check("mask kept", mask frame of theImage, {0.0, 0.0, 50.0, 50.0})
+			my check("mask in properties", mask shape of (get properties of theImage), oval)
+			set mask frame of theImage to missing value
+			my check("unmasked", {mask frame of theImage, mask shape of theImage, position of theImage, width of theImage, height of theImage}, {missing value, missing value, imagePosition, imageWidth, imageHeight})
+			set mask shape of theImage to star
+			my check("masked with a shape", {mask shape of theImage, items 1 thru 3 of (get mask frame of theImage)}, {star, {0.0, 0.0, imageWidth as real}})
+			my checkPoint("over the whole image", {item 4 of (get mask frame of theImage), 0}, {imageHeight, 0})
+			set mask shape of theImage to missing value
+			my check("unmasked again", mask frame of theImage, missing value)
+
+			-- Adjustments (the Image inspector and the Adjust Image window)
+			my check("no adjustments", {exposure, saturation, contrast, highlights, shadows, sharpness, noise reduction, temperature, tint, black level, white level, enhanced} of theImage, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0, false})
+			set exposure of theImage to 50
+			set saturation of theImage to -30
+			set contrast of theImage to 20
+			set highlights of theImage to -10
+			set shadows of theImage to 15
+			set sharpness of theImage to 40
+			set noise reduction of theImage to 25
+			set temperature of theImage to -60
+			set tint of theImage to 5
+			set black level of theImage to 10
+			set white level of theImage to 90
+			set enhanced of theImage to true
+			my check("adjustments", {exposure, saturation, contrast, highlights, shadows, sharpness, noise reduction, temperature, tint, black level, white level, enhanced} of theImage, {50.0, -30.0, 20.0, -10.0, 15.0, 40.0, 25.0, -60.0, 5.0, 10.0, 90.0, true})
+			try
+				set white level of theImage to 5
+				error "Drawables test failed: white level below the black level accepted"
+			on error msg
+				if msg starts with "Drawables test failed" then error msg
+			end try
+			try
+				set exposure of theImage to 101
+				error "Drawables test failed: exposure of 101 accepted"
+			on error msg
+				if msg starts with "Drawables test failed" then error msg
+			end try
+			set exposure of theImage to 0
+			set saturation of theImage to 0
+			set contrast of theImage to 0
+			set highlights of theImage to 0
+			set shadows of theImage to 0
+			set sharpness of theImage to 0
+			set noise reduction of theImage to 0
+			set temperature of theImage to 0
+			set tint of theImage to 0
+			set black level of theImage to 0
+			set white level of theImage to 100
+			set enhanced of theImage to false
+			my check("adjustments back", {exposure, saturation, contrast, highlights, shadows, sharpness, noise reduction, temperature, tint, black level, white level, enhanced} of theImage, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0, false})
+
 			-- properties, for every kind of item
 			set theTable to make new table at thePage
 			set theChart to make new chart at thePage
@@ -597,3 +707,226 @@ on testItems(theDocument)
 		end using terms from
 	end tell
 end testItems
+
+-- The kinds of shadow of the Shadow popup: drop, contact and curved.
+on testShadowKinds(theDocument)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set thePage to page 1 of theDocument
+			set theShape to make new shape at thePage with properties {position:{100, 300}, width:100, height:100}
+			set shadow kind of theShape to contact shadow
+			my check("contact shadow", {shadow kind of theShape, shadow of theShape, shadow curve of theShape}, {contact shadow, true, missing value})
+			set shadow perspective of theShape to 20
+			my checkNear("shadow perspective", shadow perspective of theShape, 20)
+			try
+				set shadow perspective of theShape to 50
+				error "Drawables test failed: shadow perspective of 50 accepted"
+			on error message
+				my refusedAll("", message)
+			end try
+			set shadow kind of theShape to curved shadow
+			my check("curved shadow", {shadow kind of theShape, shadow perspective of theShape}, {curved shadow, missing value})
+			set shadow curve of theShape to -40
+			my checkNear("shadow curve", shadow curve of theShape, -40)
+			try
+				set shadow perspective of theShape to 10
+				error "Drawables test failed: perspective of a curved shadow accepted"
+			on error message
+				my refusedAll("", message)
+			end try
+			set shadow kind of theShape to drop shadow
+			my check("drop shadow", {shadow kind of theShape, shadow curve of theShape, shadow perspective of theShape, shadow kind of (get properties of theShape)}, {drop shadow, missing value, missing value, drop shadow})
+			set theText to make new text item at thePage with properties {position:{300, 300}, width:100, height:60}
+			set shadow kind of theText to curved shadow
+			my check("curved shadow of a text item", shadow kind of theText, curved shadow)
+		end using terms from
+	end tell
+end testShadowKinds
+
+-- Format > Shapes and Lines: Unite, Intersect, Subtract and Exclude, and Make Editable (a custom shape).
+on testCombining(theDocument)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set thePage to page 1 of theDocument
+			set results to {}
+			repeat with operation in {"unite", "intersect", "subtract", "exclude"}
+				set rearShape to make new shape at thePage with properties {position:{100, 100}, width:100, height:100, opacity:50}
+				set frontShape to make new shape at thePage with properties {position:{150, 150}, width:100, height:100}
+				set operation to contents of operation
+				if operation is "unite" then set theShape to unite shapes {rearShape, frontShape}
+				if operation is "intersect" then set theShape to intersect shapes {rearShape, frontShape}
+				if operation is "subtract" then set theShape to subtract shapes {rearShape, frontShape}
+				if operation is "exclude" then set theShape to exclude shapes {rearShape, frontShape}
+				set end of results to {count shapes of thePage, position of theShape, width of theShape, height of theShape, shape type of theShape, opacity of theShape}
+				delete every shape of thePage
+			end repeat
+			-- Two squares that overlap in a square leave a square.
+			my check("combined shapes", results, {{1, {100, 100}, 150, 150, custom, 50}, {1, {150, 150}, 50, 50, plain rectangle, 50}, {1, {100, 100}, 100, 100, custom, 50}, {1, {100, 100}, 150, 150, custom, 50}})
+			-- Named through the document or through the page, alike.
+			set rearShape to make new shape at thePage with properties {position:{100, 100}, width:100, height:100}
+			make new shape at thePage with properties {position:{150, 150}, width:100, height:100, shape type:oval}
+			unite shapes {shape 1 of thePage, shape 2 of theDocument}
+			my check("combined, named two ways", count shapes of thePage, 1)
+			try
+				unite shapes {shape 1 of thePage}
+				error "Drawables test failed: one shape combined"
+			on error message
+				my refusedAll("", message)
+			end try
+			set theLine to make new line at thePage with properties {start point:{10, 10}, end point:{90, 90}}
+			try
+				unite shapes {shape 1 of thePage, theLine}
+				error "Drawables test failed: a line combined"
+			on error message
+				my refusedAll("", message)
+			end try
+			set theShape to make new shape at thePage with properties {position:{300, 300}, width:100, height:100, shape type:star}
+			set shape type of theShape to custom
+			-- The outline stays where it was; its points are now there to edit.
+			my check("made editable", {shape type of theShape, position of theShape}, {custom, {300, 300}})
+		end using terms from
+	end tell
+end testCombining
+
+-- The styles at the top of the Style tab: choosing one, Create Style, Redefine Style from Selection,
+-- Delete Style, and Set as Default Text Box Appearance.
+on testItemStyles(theDocument)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set thePage to page 1 of theDocument
+			set S1 to make new shape at thePage with properties {position:{100, 300}, width:100, height:100}
+			set S2 to make new shape at thePage with properties {position:{250, 300}, width:100, height:100}
+			set theText to make new text item at thePage with properties {position:{300, 100}, width:120, height:60}
+			set theLine to make new line at thePage with properties {start point:{50, 600}, end point:{300, 650}}
+			my check("first styles", {item style of S1, item style of theText, item style of theLine}, {1, missing value, 1})
+			set item style of S2 to 3
+			set item style of theLine to 2
+			my check("styles chosen", {item style of S2, item style of theLine, item style of (get properties of S2)}, {3, 2, 3})
+			try
+				set item style of S1 to 9
+				error "Drawables test failed: style 9 of 6 accepted"
+			on error message
+				my refusedAll("", message)
+			end try
+			set opacity of S1 to 50
+			my check("style overridden", item style of S1, 1)
+			set n to create item style S1
+			my check("style created", {n, item style of S1, opacity of S1}, {7, 7, 50})
+			set item style of S2 to 7
+			set opacity of S1 to 40
+			my check("style redefined", {redefine item style S1, opacity of S2}, {7, 40})
+			set opacity of S1 to 30
+			redefine item style S1 updating other items false
+			my check("style redefined for new items", {opacity of S1, opacity of S2}, {30, 40})
+			delete item style S1
+			-- The items keep their look, and fall back on the first style.
+			my check("style deleted", {item style of S1, item style of S2, opacity of S1, opacity of S2}, {1, 1, 30, 40})
+			try
+				delete item style theText
+				error "Drawables test failed: deleted a style an item hasn't"
+			on error message
+				my refusedAll("", message)
+			end try
+			set opacity of theText to 70
+			set object text of theText to "Default"
+			define default text box theText
+			set newText to make new text item at thePage with properties {position:{300, 450}, width:120, height:60}
+			my check("default text box", opacity of newText, 70)
+			try
+				define default text box S1
+				error "Drawables test failed: a shape without text made the default text box"
+			on error message
+				my refusedAll("", message)
+			end try
+		end using terms from
+	end tell
+end testItemStyles
+
+-- Connection lines (Insert > Line > Connection Line): their ends, their kind and their offsets.
+on testConnectionLines(theDocument)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			-- Without body text, so that it can have a page to connect across.
+			set document body of theDocument to false
+			set thePage to page 1 of theDocument
+			set S1 to make new shape at thePage with properties {position:{100, 300}, width:100, height:100}
+			set S2 to make new shape at thePage with properties {position:{350, 500}, width:100, height:100}
+			set S3 to make new shape at thePage with properties {position:{400, 150}, width:80, height:80}
+			set plainLine to make new line at thePage with properties {start point:{50, 700}, end point:{300, 720}}
+			set C to make new line at thePage with properties {connected from:S1, connected to:S2}
+			my check("connection line", {connection kind of C, start point of C, end point of C, start offset of C, end offset of C}, {straight connection, {200, 390}, {350, 510}, 0.0, 0.0})
+			my check("connected", {(connected from of C) = S1, (connected to of C) = S2, connected from of plainLine, connection kind of plainLine}, {true, true, missing value, missing value})
+			set connection kind of C to curved connection
+			my check("curved", connection kind of C, curved connection)
+			set connection kind of C to corner connection
+			my check("corner", connection kind of C, corner connection)
+			set connection kind of C to straight connection
+			set connected to of C to S3
+			my check("connected elsewhere", {(connected to of C) = S3, start point of C, end point of C}, {true, {200, 322}, {400, 212}})
+			set end offset of C to 20
+			my checkNear("end offset", end offset of C, 20)
+			set theEnd to end point of C
+			set position of S3 to {450, 50}
+			my check("following its item", (end point of C) is not theEnd, true)
+			set theStart to start point of C
+			set connected from of C to missing value
+			my check("let go of, where it was", {connected from of C, start point of C}, {missing value, theStart})
+			try
+				set connected from of plainLine to S1
+				error "Drawables test failed: a line not made to connect connected"
+			on error message
+				my refusedAll("", message)
+			end try
+			try
+				set connected from of C to plainLine
+				error "Drawables test failed: connected to a line"
+			on error message
+				my refusedAll("", message)
+			end try
+			set C2 to make new line at thePage with properties {connected from:shape 2 of theDocument, connected to:S3, connection kind:corner connection}
+			my check("made with a kind, named through the document", {connection kind of C2, (connected from of C2) = S2}, {corner connection, true})
+			set secondPage to make new page at end of pages of theDocument
+			set S4 to make new shape at secondPage with properties {position:{100, 100}, width:50, height:50}
+			try
+				make new line at thePage with properties {connected from:S1, connected to:S4}
+				error "Drawables test failed: connected across pages"
+			on error message
+				my refusedAll("", message)
+			end try
+		end using terms from
+	end tell
+end testConnectionLines
+
+-- Movies and sound made from files, and Instant Alpha, which a script can only take away.
+on testMedia(theDocument)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set thePage to page 1 of theDocument
+			set theMovie to make new movie at thePage with properties {file name:POSIX file "/System/Library/Compositions/Fish.mov", position:{100, 100}, width:200}
+			my check("movie", {class of theMovie, position of theMovie, width of theMovie, count movies of theDocument, item style of theMovie}, {movie, {100, 100}, 200, 1, 1})
+			set theSound to make new audio clip at thePage with properties {file name:POSIX file "/System/Library/Sounds/Glass.aiff", position:{100, 400}}
+			my check("sound", {class of theSound, count audio clips of theDocument}, {audio clip, 1})
+			try
+				make new movie at thePage with properties {file name:POSIX file "/etc/hosts"}
+				error "Drawables test failed: a movie made of text"
+			on error message
+				my refusedAll("", message)
+			end try
+			try
+				make new audio clip at thePage with properties {file name:POSIX file "/System/Library/Compositions/Fish.mov"}
+				error "Drawables test failed: a sound made of a movie"
+			on error message
+				my refusedAll("", message)
+			end try
+			set theImage to make new image at thePage with properties {file:POSIX file imagePath, position:{300, 400}}
+			my check("no instant alpha", instant alpha of theImage, false)
+			try
+				set instant alpha of theImage to true
+				error "Drawables test failed: instant alpha applied"
+			on error message
+				my refusedAll("", message)
+			end try
+			set instant alpha of theImage to false
+		end using terms from
+	end tell
+end testMedia

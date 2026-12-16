@@ -23,12 +23,69 @@
             <cocoa class="TMAScriptTextStorage"/>
             <type type="text"/>
         </class>
+        <class name="date field" code="cDtF" inherits="rich text" description="A date and time field in text (Insert ▸ Date &amp; Time): the date it shows, in one of the formats of its menu. As text it is the date as shown. Make one at a place in text; as with the Insert menu it shows today’s date, in full, unless the date or format are given, and keeps the date it was given.">
+            <cocoa class="IWSDateFieldText"/>
+            <type type="text"/>
+            <property name="date" code="ldt " type="date" description="The date and time of the field (Set Date). Set it to the current date for Set to Today.">
+                <cocoa key="scriptFieldDate"/>
+            </property>
+            <property name="format" code="NMCT" description="How the field shows the date (Choose Date Format), or missing value for a format of its own, as a field from a Word document can have.">
+                <type type="date format kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptDateFormat"/>
+            </property>
+        </class>
+        <class name="placeholder text" code="cpla" inherits="rich text" description="Placeholder text (Format ▸ Advanced ▸ Define as Placeholder Text), as a template has: text that a click selects whole, for typing over. The placeholder texts of some text are those that start in it, each whole; deleting one deletes its text. Set the placeholder of some text to make it placeholder text, or to stop it being that.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+        </class>
+        <enumeration name="date format kind" code="tDtF">
+            <enumerator name="full date" code="DFfd" description="Tuesday, January 7, 2014"/>
+            <enumerator name="long date" code="DFld" description="January 7, 2014"/>
+            <enumerator name="medium date" code="DFmd" description="Jan 7, 2014"/>
+            <enumerator name="short date" code="DFsd" description="1/7/14"/>
+            <enumerator name="short time" code="DFst" description="9:41 AM"/>
+            <enumerator name="medium time" code="DFmt" description="9:41:00 AM"/>
+            <enumerator name="long date and time" code="DFdt" description="January 7, 2014 at 9:41 AM"/>
+        </enumeration>
 
         <enumeration name="change kind" code="tChK">
             <enumerator name="insertion" code="cIns" description="Text that was added."/>
             <enumerator name="deletion" code="cDel" description="Text that was removed. It stays in the text until the change is accepted."/>
         </enumeration>
 
+        <command name="change password" code="PgAdChPw" description="Give the document a password that it asks for when it is opened, as File ▸ Set Password does, or change the one it has (File ▸ Change Password). It takes effect when the document is next saved. The password isn't put in the keychain.">
+            <direct-parameter type="document" description="The document."/>
+            <parameter name="to" code="IWpT" type="text" description="The new password.">
+                <cocoa key="To"/>
+            </parameter>
+            <parameter name="old password" code="IWpO" type="text" optional="yes" description="The password the document has, if it has one.">
+                <cocoa key="OldPassword"/>
+            </parameter>
+            <parameter name="hint" code="IWpH" type="text" optional="yes" description="A hint to the password. (At first, the hint the document had, if any.)">
+                <cocoa key="Hint"/>
+            </parameter>
+        </command>
+        <command name="remove password" code="PgAdRmPw" description="Stop the document asking for a password, as Remove Password in File ▸ Change Password does. It takes effect when the document is next saved.">
+            <direct-parameter type="document" description="The document."/>
+            <parameter name="old password" code="IWpO" type="text" description="The password the document has.">
+                <cocoa key="OldPassword"/>
+            </parameter>
+        </command>
+        <command name="reduce file size" code="PgAdRdFS" description="Make the document's file smaller, as File ▸ Reduce File Size does: lower the resolution of its images to the size they are shown at, and leave out the parts of its movies and sounds that are trimmed away. One undo step.">
+            <direct-parameter type="document" description="The document."/>
+            <result type="integer" description="About how many bytes are saved: 0 if all of its media is at its best size already."/>
+        </command>
+        <command name="save as template" code="PgAdSvTm" description="Save the document as a template, as File ▸ Save as Template does: in the Template Chooser (Add to Template Chooser), or in a file (Save…).">
+            <direct-parameter type="document" description="The document."/>
+            <parameter name="in" code="kfil" type="file" optional="yes" description="The file to save the template in, whose name ends in .template. Without it, the template goes in the Template Chooser, with the user's templates.">
+                <cocoa key="File"/>
+            </parameter>
+            <parameter name="name" code="pnam" type="text" optional="yes" description="The name of the template in the Template Chooser. (At first, the document's name.)">
+                <cocoa key="Name"/>
+            </parameter>
+            <result type="file" description="The template file."/>
+        </command>
         <command name="accept" code="PgAdAcpt" description="Accept tracked changes: keep the text that was added, and remove for good the text that was deleted.">
             <direct-parameter type="specifier" description="The change or changes."/>
         </command>
@@ -61,22 +118,77 @@
             </responds-to>
         </class>
 
-        <class name="footnote" code="cFtn" inherits="rich text" description="A footnote, or an endnote if that is what the document has: its text. Its character offset is the place of its mark in the body text. Make one at a place in the body text, with the text of the note as data.">
+        <class name="footnote" code="cFtn" inherits="rich text" description="A footnote, or an endnote if that is what the document has (its footnote type): its text. Its character offset is the place of its mark in the body text. Make one at a place in the body text, with the text of the note as data.">
             <cocoa class="TMAScriptTextStorage"/>
             <type type="text"/>
         </class>
+
+        <enumeration name="footnote kind" code="tFnK">
+            <enumerator name="page footnotes" code="FnPg" description="Notes at the foot of the page their marks are on."/>
+            <enumerator name="document endnotes" code="FnDE" description="Notes at the end of the document."/>
+            <enumerator name="section endnotes" code="FnSE" description="Notes at the end of each section."/>
+        </enumeration>
+        <enumeration name="footnote format kind" code="tFnF">
+            <enumerator name="arabic numerals" code="FnAr" description="1, 2, 3, …"/>
+            <enumerator name="roman numerals" code="FnRo" description="i, ii, iii, …"/>
+            <enumerator name="symbols" code="FnSy" description="*, †, ‡, …"/>
+        </enumeration>
+        <enumeration name="footnote numbering kind" code="tFnN">
+            <enumerator name="continuous" code="pnkC" description="The notes are numbered through the document."/>
+            <enumerator name="restart on each page" code="FnRP" description="The numbers start again on each page."/>
+            <enumerator name="restart on each section" code="FnRS" description="The numbers start again in each section."/>
+        </enumeration>
+        <enumeration name="page number format kind" code="tPNF">
+            <enumerator name="decimal page numbers" code="IWn1" description="1, 2, 3, …"/>
+            <enumerator name="upper roman page numbers" code="IWnR" description="I, II, III, …"/>
+            <enumerator name="lower roman page numbers" code="IWnr" description="i, ii, iii, …"/>
+            <enumerator name="upper letter page numbers" code="IWnA" description="A, B, C, …"/>
+            <enumerator name="lower letter page numbers" code="IWna" description="a, b, c, …"/>
+        </enumeration>
 
         <class name="table of contents" plural="tables of contents" code="cTOC" description="A table of contents in the body text: the headings of the document with the numbers of their pages, kept up to date by Pages. Make one at a place in the body text (make new table of contents at before paragraph 1 of body text of document 1); as with Insert ▸ Table of Contents ▸ Document, a page break follows it. In the text it is one character; deleting it leaves the page break.">
             <cocoa class="IWSTableOfContents"/>
             <property name="character offset" code="ofse" type="integer" access="r" description="The position in the body text where the table of contents is, counting from 1.">
                 <cocoa key="scriptCharacterOffset"/>
             </property>
+            <element type="entry style" access="r">
+                <cocoa key="scriptEntryStyles"/>
+            </element>
             <property name="entries" code="pTCE" access="r" description="The headings that the table of contents lists, in order, without their page numbers.">
                 <type type="text" list="yes"/>
                 <cocoa key="scriptEntries"/>
             </property>
+            <property name="scope" code="TCsp" type="table of contents scope" description="The part of the document whose headings it lists (the Range of the Table of Contents inspector). A new table of contents lists the entire document.">
+                <cocoa key="scriptScope"/>
+            </property>
+            <property name="included styles" code="TCps" description="The paragraph styles whose paragraphs it lists: the styles ticked in the inspector. Set it to a list of paragraph styles or of their names. A new table of contents lists the styles of the document’s template (the Title and Heading styles); give the ones to list when making it.">
+                <type type="paragraph style" list="yes"/>
+                <type type="text" list="yes"/>
+                <cocoa key="scriptIncludedStyles"/>
+            </property>
+            <property name="showing page numbers" code="TCpn" description="Do its entries have page numbers (the inspector’s #’s column)? Setting it sets it for every style listed; missing value if some show them and some don’t. To set it for one style, set that of its entry style.">
+                <type type="boolean"/>
+                <type type="missing value"/>
+                <cocoa key="scriptShowingPageNumbers"/>
+            </property>
             <property name="properties" code="pALL" type="record" access="r" description="All of the table of contents’s properties.">
                 <cocoa key="scriptingProperties"/>
+            </property>
+        </class>
+
+        <enumeration name="table of contents scope" code="tTCs">
+            <enumerator name="entire document" code="TCdc" description="All the headings of the document."/>
+            <enumerator name="this section" code="TCsc" description="The headings of the section the table of contents is in."/>
+            <enumerator name="until next table of contents" code="TCnx" description="The headings from the table of contents to the next one."/>
+        </enumeration>
+
+        <class name="entry style" code="cTCe" inherits="paragraph style" description="How a table of contents formats the entries of one of the paragraph styles it lists: the format of those entries, which selecting them and using the Format inspector changes. Its name is that of the paragraph style; its left indent is how far in the entries are. There is one for each of the table’s paragraph styles; changing one changes that table alone.">
+            <cocoa class="IWSTOCEntryStyle"/>
+            <property name="paragraph style" code="cPSt" type="paragraph style" access="r" description="The paragraph style whose paragraphs these entries list.">
+                <cocoa key="scriptParagraphStyle"/>
+            </property>
+            <property name="showing page numbers" code="TCpn" type="boolean" description="Do these entries have page numbers?">
+                <cocoa key="scriptShowingPageNumbers"/>
             </property>
         </class>
 
@@ -91,8 +203,15 @@
             <enumerator name="wrap above and below" code="wAbB" description="Text stops above the item and goes on below it."/>
             <enumerator name="no wrap" code="wNon" description="Text takes no notice of the item."/>
         </enumeration>
+        <enumeration name="text fit kind" code="tTFt">
+            <enumerator name="box fit" code="IWfB" description="Text goes around the box of the item."/>
+            <enumerator name="outline fit" code="IWfO" description="Text follows the outline of the item: its shape, or the edge of the opaque part of a picture."/>
+        </enumeration>
 
-        <class-extension extends="iWork item" description="How the item sits in the text of the document. The items of a document include the ones that are inline in its text. Make an item at a place in the body text (make new table at after paragraph 3 of body text of document 1) and it is inline there, or anchored there if its placement is given as moving. Move an item to a place in the body text to anchor it there; an item that was fixed becomes inline.">
+        <class-extension extends="iWork item" description="How the item sits in the text of the document. The items of a document include the ones that are inline in its text. Make an item at a place in the body text (make new table at after paragraph 3 of body text of document 1) and it is inline there, or anchored there if its placement is given as moving. Move an item to a place in the body text to anchor it there; an item that was fixed becomes inline. An item other than a table can have one comment: make new comment at shape 1 of document 1 with properties {text:&quot;…&quot;}.">
+            <element type="comment">
+                <cocoa key="scriptComments"/>
+            </element>
             <property name="placement" code="pDwP" type="placement kind" description="Whether the item stays on its page, moves with the text, or is inline in it.">
                 <cocoa key="scriptPlacement"/>
             </property>
@@ -102,6 +221,14 @@
             <property name="extra space" code="pWES" type="real" description="The space kept between the item and text that wraps around it, in points.">
                 <cocoa key="scriptExtraSpace"/>
             </property>
+            <property name="text fit" code="IWtF" type="text fit kind" description="Whether text that wraps around the item goes around its box or follows its outline (Text Fit).">
+                <cocoa key="scriptTextFit"/>
+            </property>
+            <property name="wrap alpha" code="IWwA" description="For a picture whose outline text follows: how opaque, in percent, its edge is (Alpha). missing value for other items.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptWrapAlpha"/>
+            </property>
             <property name="character offset" code="ofse" access="r" description="For an item that moves with the text or is inline: the position in the body text where it is anchored, counting from 1. Otherwise missing value. The character there stands for the item: deleting it deletes the item, and moving it moves the item’s anchor.">
                 <type type="integer"/>
                 <type type="missing value"/>
@@ -109,7 +236,26 @@
             </property>
         </class-extension>
 
-        <class-extension extends="group" description="How the group sits in the text of the document.">
+        <class-extension extends="image" description="Whether the image is a media placeholder.">
+            <property name="placeholder" code="IWph" type="boolean" description="Is the image a media placeholder, as a template's pictures are: one that shows a button for choosing another to take its place, and that one dropped on it replaces? Setting it is Format ▸ Advanced ▸ Define as Media Placeholder.">
+                <cocoa key="scriptPlaceholder"/>
+            </property>
+        </class-extension>
+        <class-extension extends="movie" description="Whether the movie is a media placeholder.">
+            <property name="placeholder" code="IWph" type="boolean" description="Is the movie a media placeholder, as a template's pictures are: one that shows a button for choosing another to take its place, and that one dropped on it replaces? Setting it is Format ▸ Advanced ▸ Define as Media Placeholder.">
+                <cocoa key="scriptPlaceholder"/>
+            </property>
+        </class-extension>
+        <class-extension extends="table" description="How the table runs on from page to page.">
+            <property name="repeating header rows" code="IWrH" type="boolean" description="Are the header rows of the table repeated at the top of each page or column it runs on to (Repeat Header Rows on Each Page)?">
+                <cocoa key="scriptRepeatingHeaderRows"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="group" description="How the group sits in the text of the document, and its comment.">
+            <element type="comment">
+                <cocoa key="scriptComments"/>
+            </element>
             <property name="placement" code="pDwP" type="placement kind" description="Whether the group stays on its page, moves with the text, or is inline in it.">
                 <cocoa key="scriptPlacement"/>
             </property>
@@ -118,6 +264,14 @@
             </property>
             <property name="extra space" code="pWES" type="real" description="The space kept between the group and text that wraps around it, in points.">
                 <cocoa key="scriptExtraSpace"/>
+            </property>
+            <property name="text fit" code="IWtF" type="text fit kind" description="Whether text that wraps around the group goes around its box or follows its outline (Text Fit).">
+                <cocoa key="scriptTextFit"/>
+            </property>
+            <property name="wrap alpha" code="IWwA" description="For a picture whose outline text follows: how opaque, in percent, its edge is (Alpha). missing value for other items.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptWrapAlpha"/>
             </property>
             <property name="character offset" code="ofse" access="r" description="For a group that moves with the text or is inline: the position in the body text where it is anchored, counting from 1. Otherwise missing value.">
                 <type type="integer"/>
@@ -136,6 +290,15 @@
             <element type="page count">
                 <cocoa key="scriptPageCounts"/>
             </element>
+            <element type="date field">
+                <cocoa key="scriptDateFields"/>
+            </element>
+            <element type="placeholder text">
+                <cocoa key="scriptPlaceholderTexts"/>
+            </element>
+            <property name="placeholder" code="IWph" type="boolean" description="Is all of the text placeholder text? Setting it to true makes the text one placeholder, as Format ▸ Advanced ▸ Define as Placeholder Text does; false makes any placeholder text in it ordinary text.">
+                <cocoa key="scriptPlaceholder"/>
+            </property>
             <element type="change" access="r">
                 <cocoa key="scriptChanges"/>
             </element>
@@ -153,6 +316,26 @@
         </class-extension>
 
         <class-extension extends="document" description="The pages of the document, and its tables of contents.">
+            <property name="password protected" code="IWpP" type="boolean" access="r" description="Does the document ask for a password when it is opened? (After change password or remove password, what it will do once it is saved.)">
+                <cocoa key="scriptPasswordProtected"/>
+            </property>
+            <property name="password hint" code="PxPH" access="r" description="The hint to the document's password, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPasswordHint"/>
+            </property>
+            <responds-to command="change password">
+                <cocoa method="handleChangePasswordScriptCommand:"/>
+            </responds-to>
+            <responds-to command="remove password">
+                <cocoa method="handleRemovePasswordScriptCommand:"/>
+            </responds-to>
+            <responds-to command="reduce file size">
+                <cocoa method="handleReduceFileSizeScriptCommand:"/>
+            </responds-to>
+            <responds-to command="save as template">
+                <cocoa method="handleSaveAsTemplateScriptCommand:"/>
+            </responds-to>
             <element type="table of contents">
                 <cocoa key="scriptTablesOfContents"/>
             </element>
@@ -164,6 +347,18 @@
             </property>
             <property name="change tracking" code="pTCh" type="boolean" description="Are changes to the text of the document tracked?">
                 <cocoa key="scriptChangeTracking"/>
+            </property>
+            <property name="footnote type" code="PFnT" type="footnote kind" description="Whether the notes of the document are footnotes or endnotes, at the end of the document or of each section. Changing it changes all of them.">
+                <cocoa key="scriptFootnoteType"/>
+            </property>
+            <property name="footnote format" code="PFnF" type="footnote format kind" description="How the marks of the notes are numbered.">
+                <cocoa key="scriptFootnoteFormat"/>
+            </property>
+            <property name="footnote numbering" code="PFnN" type="footnote numbering kind" description="Where the numbering of the notes starts again.">
+                <cocoa key="scriptFootnoteNumbering"/>
+            </property>
+            <property name="footnote spacing" code="PFnS" type="real" description="The space between notes, in whole points from 0 to 999.">
+                <cocoa key="scriptFootnoteSpacing"/>
             </property>
             <property name="page width" code="pPgW" type="real" description="The width of the pages, in points.">
                 <cocoa key="scriptPageWidth"/>
@@ -195,9 +390,41 @@
             <property name="footer showing" code="pFtS" type="boolean" description="Do the pages have a footer? Turning it off removes the text of the footers.">
                 <cocoa key="scriptFooterShowing"/>
             </property>
+            <property name="hyphenation" code="IWhy" type="boolean" description="Are words hyphenated at the ends of lines? Off, no paragraph is hyphenated; on, those that are not set to remove hyphenation are.">
+                <cocoa key="scriptHyphenation"/>
+            </property>
+            <property name="use ligatures" code="IWlg" type="boolean" description="Are ligatures used? Off, the document has none, whatever the ligatures of its text are.">
+                <cocoa key="scriptUseLigatures"/>
+            </property>
         </class-extension>
 
-        <class-extension extends="section" description="The headers, footers and page numbers of the section. Make a new section at a place in the body text; it begins there. Deleting a section deletes its text.">
+        <enumeration name="section master pages" code="tSMp">
+            <enumerator name="all pages" code="SMal" description="Every page of the section (but the first, if it has a master of its own)."/>
+            <enumerator name="first page" code="SMfp" description="The first page of the section, which is different."/>
+            <enumerator name="left pages" code="SMlp" description="The left pages: the second, fourth… page of the document."/>
+            <enumerator name="right pages" code="SMrp" description="The right pages: the first, third… page of the document."/>
+        </enumeration>
+
+        <class name="section master" plural="section masters" code="cSMs" inherits="iWork container" description="What Arrange ▸ Section Masters ▸ Move Object to Section Master puts an item on: its items are drawn on every page of the section that shows the master, behind the text. A section has one master in use, unless its first page, or its left and right pages, are different (which Pages 5 doesn’t set, but a document from Pages ’09 or Word can have). The positions of its items are their positions on the page. Make an item at the master (make new shape at section master 1 of section 1); move an item of a page to it (move shape 1 of page 1 to section master 1 of section 1), and back to a page (move shape 1 of section master 1 of section 1 to page 1). An item moved to a page is a copy, which the move answers.">
+            <cocoa class="IWSSectionMaster"/>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the master's properties.">
+                <cocoa key="scriptingProperties"/>
+            </property>
+            <property name="shown on" code="SMsh" type="section master pages" access="r" description="The pages of the section that show the master.">
+                <cocoa key="scriptShownOn"/>
+            </property>
+        </class>
+
+        <class-extension extends="page" description="The section master of the page.">
+            <property name="section master" code="cSMs" type="section master" access="r" description="The master whose items the page shows.">
+                <cocoa key="scriptSectionMaster"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="section" description="The headers, footers, page numbers and section masters of the section. Make a new section at a place in the body text; it begins there. Deleting a section deletes its text.">
+            <element type="section master" access="r">
+                <cocoa key="scriptSectionMasters"/>
+            </element>
             <property name="left header" code="pHdL" type="rich text" description="The left part of the header.">
                 <cocoa key="scriptLeftHeader"/>
             </property>
@@ -226,6 +453,11 @@
                 <type type="integer"/>
                 <type type="missing value"/>
                 <cocoa key="scriptPageNumberStart"/>
+            </property>
+            <property name="page number format" code="IWpF" description="How the page numbers in the headers and footers of the section are written, or missing value if they have none.">
+                <type type="page number format kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPageNumberFormat"/>
             </property>
         </class-extension>
     </suite>

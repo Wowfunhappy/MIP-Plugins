@@ -148,6 +148,15 @@ static id IWSCanvasEditorBySelecting(id proxy)
     return [[[proxy container] interactiveCanvasControllerForInfoProxy:proxy] canvasEditor];
 }
 
+// A container that has ways of its own to take new items and to order its
+// items, where the canvas has none: a section master of Pages (Pages.m).
+@interface NSObject (IWSItemContainers)
+- (void)iwsInsertInfos:(NSArray *)infos;
+- (id)iwsZOrderArranger;
+// Below: making a connection line.
+- (id)iws_makeConnectionLine:(NSScriptCommand *)command;
+@end
+
 #pragma mark - Position, size and rotation
 
 // iWork's getters of position, width, height and rotation make the item the
@@ -341,6 +350,19 @@ static NSUInteger IWSPageIndexOfInfo(id root, id info)
     NSUInteger index = [attachment findCharIndex];
     if (index == NSNotFound || [attachment parentStorage] != [root bodyStorage]) return NSNotFound;
     return [attachment isAnchored] ? [pages pageIndexForAnchoredCharIndex:index forceLayout:YES] : [pages pageIndexForCharIndex:index forceLayout:YES];
+}
+
+// Whether two items are in one place, as items to combine or to connect
+// must be: in one group, or else on one slide, sheet or page, however a
+// script names them (shape 3 of document 1, or shape 1 of page 2). Items on
+// the pages of a Pages document have no parent, and their page is looked up.
+static BOOL IWSInSamePlace(id info, id otherInfo)
+{
+    if ([info parentInfo] != [otherInfo parentInfo]) return NO;
+    if ([info parentInfo]) return YES;
+    id root = IWSDocumentRoot(info);
+    if (![root respondsToSelector:@selector(floatingDrawables)]) return YES;
+    return IWSPageIndexOfInfo(root, info) == IWSPageIndexOfInfo(root, otherInfo);
 }
 
 static id IWSLayoutOfInfo(id layout, id info)
@@ -612,11 +634,60 @@ static id <TSDShadow> IWSMutableShadow(id proxy)
     return [IWSStyleObject(self, TSDShadow) isEnabled];
 }
 
+// Contact and curved shadows can't be turned on or off as they are: they
+// are made again, on or off.
+static id IWSShadowEnabled(id shadow, BOOL flag)
+{
+    if ([shadow respondsToSelector:@selector(setEnabled:)]) {
+        [shadow setEnabled:flag];
+        return shadow;
+    }
+    Class shadowClass = NSClassFromString(@"TSDShadow");
+    CGColorRef color = [[shadow TSUColor] CGColor];
+    if ([shadow isContactShadow]) {
+        return [shadowClass contactShadowWithAngle:0 offset:[shadow offset] radius:[shadow radius] height:[shadow height] opacity:[(id <TSDShadow>)shadow opacity] color:color enabled:flag];
+    }
+    return [shadowClass curvedShadowWithOffset:[shadow offset] angle:[shadow angle] radius:[shadow radius] curve:[shadow curve] opacity:[(id <TSDShadow>)shadow opacity] color:color enabled:flag];
+}
+
 - (void)setScriptShadow:(BOOL)flag
 {
-    id shadow = IWSMutableShadow(self);
-    [shadow setEnabled:flag];
-    IWSSetStyleValue(self, shadow, TSDShadow);
+    IWSSetStyleValue(self, IWSShadowEnabled(IWSMutableShadow(self), flag), TSDShadow);
+}
+
+// The shadow kinds of the Shadow popup. A contact shadow lies under the
+// item, seen in perspective, and has no angle; a curved shadow bends under
+// it (inward for a negative curve) and has no blur in the inspector.
+enum { IWSDropShadow = 'IWhd', IWSContactShadow = 'IWhc', IWSCurvedShadow = 'IWhv' };
+
+static FourCharCode IWSShadowKind(id shadow)
+{
+    if ([shadow isContactShadow]) return IWSContactShadow;
+    if ([shadow isCurvedShadow]) return IWSCurvedShadow;
+    return IWSDropShadow;
+}
+
+- (FourCharCode)scriptShadowKind { return IWSShadowKind(IWSMutableShadow(self)); }
+
+// As the popup does: the first of the theme's shadows of that kind.
+- (void)setScriptShadowKind:(FourCharCode)kind
+{
+    id current = IWSMutableShadow(self);
+    if (IWSShadowKind(current) == kind && [current isEnabled]) return;
+    id shadow = nil;
+    id root = IWSDocumentRoot([self info]);
+    for (id swatch in [NSClassFromString(@"TSDDefaultRenderingObjects") defaultShadowsForTheme:[root theme]]) {
+        id preset = [swatch respondsToSelector:@selector(shadow)] ? [swatch shadow] : swatch;
+        if (IWSShadowKind(preset) == kind) { shadow = preset; break; }
+    }
+    if (!shadow) {
+        Class shadowClass = NSClassFromString(@"TSDShadow");
+        CGColorRef black = [[NSClassFromString(@"TSUColor") blackColor] CGColor];
+        if (kind == IWSContactShadow) shadow = [shadowClass contactShadowWithAngle:0 offset:0 radius:28 height:0.17 opacity:0.75 color:black enabled:YES];
+        else if (kind == IWSCurvedShadow) shadow = [shadowClass curvedShadowWithOffset:1 angle:90 radius:15 curve:0.16 opacity:0.75 color:black enabled:YES];
+        else shadow = [shadowClass defaultShadow];
+    }
+    IWSSetStyleValue(self, IWSShadowEnabled([shadow mutableCopy], YES), TSDShadow);
 }
 
 - (double)scriptShadowAngle { return [(id)IWSMutableShadow(self) angle]; }
@@ -624,6 +695,18 @@ static id <TSDShadow> IWSMutableShadow(id proxy)
 - (double)scriptShadowBlur { return [(id)IWSMutableShadow(self) radius]; }
 - (double)scriptShadowOpacity { return round([IWSMutableShadow(self) opacity] * 100); }
 - (NSColor *)scriptShadowColor { return [IWSColorFromModel([(id)IWSMutableShadow(self) TSUColor]) colorWithAlphaComponent:1.0]; }
+
+- (id)scriptShadowCurve
+{
+    id shadow = IWSMutableShadow(self);
+    return [shadow isCurvedShadow] ? @(round([shadow curve] * 10000) / 100) : nil;
+}
+
+- (id)scriptShadowPerspective
+{
+    id shadow = IWSMutableShadow(self);
+    return [shadow isContactShadow] ? @(round([shadow perspective] * 100) / 100) : nil;
+}
 
 - (void)iws_setShadowValue:(id)value from:(double)minimum to:(double)maximum name:(NSString *)name with:(void (^)(id shadow, double number))change
 {
@@ -638,22 +721,39 @@ static id <TSDShadow> IWSMutableShadow(id proxy)
 
 - (void)setScriptShadowAngle:(id)value
 {
+    if ([(id)IWSMutableShadow(self) isContactShadow]) { IWSFail(errAEEventFailed, @"A contact shadow has no angle."); return; }
     [self iws_setShadowValue:value from:0 to:360 name:@"Shadow angle" with:^(id shadow, double number) { [shadow setAngle:number]; }];
 }
 
+// The ranges of the inspector, which the model keeps a drop shadow to.
 - (void)setScriptShadowOffset:(id)value
 {
-    [self iws_setShadowValue:value from:0 to:1000 name:@"Shadow offset" with:^(id shadow, double number) { [shadow setOffset:number]; }];
+    FourCharCode kind = IWSShadowKind(IWSMutableShadow(self));
+    double limit = kind == IWSContactShadow ? 75 : 50;
+    [self iws_setShadowValue:value from:kind == IWSDropShadow ? 0 : -limit to:limit name:@"Shadow offset" with:^(id shadow, double number) { [shadow setOffset:number]; }];
 }
 
 - (void)setScriptShadowBlur:(id)value
 {
-    [self iws_setShadowValue:value from:0 to:1000 name:@"Shadow blur" with:^(id shadow, double number) { [shadow setRadius:number]; }];
+    BOOL contact = [(id)IWSMutableShadow(self) isContactShadow];
+    [self iws_setShadowValue:value from:contact ? 10 : 0 to:100 name:@"Shadow blur" with:^(id shadow, double number) { [shadow setRadius:number]; }];
 }
 
 - (void)setScriptShadowOpacity:(id)value
 {
     [self iws_setShadowValue:value from:0 to:100 name:@"Shadow opacity" with:^(id shadow, double number) { [(id <TSDShadow>)shadow setOpacity:number / 100]; }];
+}
+
+- (void)setScriptShadowCurve:(id)value
+{
+    if (![(id)IWSMutableShadow(self) isCurvedShadow]) { IWSFail(errAEEventFailed, @"Only a curved shadow has a curve."); return; }
+    [self iws_setShadowValue:value from:-100 to:100 name:@"Shadow curve" with:^(id shadow, double number) { [shadow setCurve:number / 100]; }];
+}
+
+- (void)setScriptShadowPerspective:(id)value
+{
+    if (![(id)IWSMutableShadow(self) isContactShadow]) { IWSFail(errAEEventFailed, @"Only a contact shadow has a perspective."); return; }
+    [self iws_setShadowValue:value from:5 to:35 name:@"Shadow perspective" with:^(id shadow, double number) { [shadow setPerspective:number]; }];
 }
 
 - (void)setScriptShadowColor:(id)color
@@ -870,8 +970,14 @@ enum { IWSAlignTop = 'avtp', IWSAlignCenter = 'actr', IWSAlignBottom = 'avbt' };
     id current = [[self info] pathSource];
     FourCharCode type = [value unsignedIntValue];
     if (type == IWSShapeType(current)) return;
+    // Custom is Make Editable: the outline becomes points to edit, and the
+    // shape loses what made it a star, an arrow and so on.
+    if (type == IWSShapeCustom) {
+        IWSSetPathSource(self, [NSClassFromString(@"TSDEditableBezierPathSource") editableBezierPathSourceWithPathSource:current]);
+        return;
+    }
     id source = IWSPathSource(type, [current naturalSize]);
-    if (!source) { IWSFail(errAEEventFailed, @"A shape can't be made custom; choose one of the other shape types."); return; }
+    if (!source) { IWSFail(errAEEventFailed, @"That shape type can't be set."); return; }
     [source setHasHorizontalFlip:[current hasHorizontalFlip]];
     [source setHasVerticalFlip:[current hasVerticalFlip]];
     IWSSetPathSource(self, source);
@@ -975,6 +1081,32 @@ enum { IWSAlignTop = 'avtp', IWSAlignCenter = 'actr', IWSAlignBottom = 'avbt' };
 - (void)setScriptShrinkTextToFit:(BOOL)flag
 {
     IWSSetStyleValue(self, @(flag), TSWPShrinkTextToFit);
+}
+
+// The clipping indicator: there is more text than the item shows. The
+// layout of the item's text (a TSWPLayout in the shape's layout) says so in
+// the flags of its last column, where the item's rep reads it to draw the
+// indicator. The window has layouts for the page, slide or sheet it shows;
+// in Pages the page controller makes one for any page, and in Keynote and
+// Numbers an item elsewhere is laid out on a canvas of its own.
+- (BOOL)scriptTextOverflows
+{
+    id info = [self info];
+    if (![[info containedStorage] length]) return NO;
+    __block BOOL overflows = NO;
+    BOOL (^read)(id) = ^BOOL(id layout) {
+        if (![layout respondsToSelector:@selector(containedLayout)]) return NO;
+        id column = [[(id <TSWPLayout>)[layout containedLayout] columns] lastObject];
+        overflows = ([column layoutResultFlags] & 2) != 0;
+        return YES;
+    };
+    if (IWSWithPageLayout(info, ^(id layout, CGPoint pageOrigin) { read(layout); })) return overflows;
+    if (IWSIsPages()) return NO;
+    id canvas = [[self container] interactiveCanvasControllerForInfoProxy:self];
+    [canvas layoutIfNeeded];
+    id layout = [canvas layoutForInfo:info];
+    if (!layout || !read(layout)) IWSWithTemporaryLayout(info, read);
+    return overflows;
 }
 
 + (void)load
@@ -1197,6 +1329,190 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
     IWSEnqueue(root, [[NSClassFromString(@"TSDImageReplaceCommand") alloc] initWithImageInfo:info imageData:data originalImageData:nil instantAlphaPath:nil naturalSizeForIAPath:CGSizeZero]);
 }
 
+#pragma mark Mask
+
+// A masked (cropped) image shows the part of it inside its mask
+// (TSDMaskInfo), whose geometry is in the space of the image: from its top
+// left corner, at the size the image has on the page. The item's position
+// and size are then those of the mask. Mask, Mask with Shape, Edit Mask,
+// Reset Mask and Unmask all give the image a new mask, or none, in one
+// command (TSDImageMaskCommand); so does a script.
+static void IWSSetMask(id info, CGRect frame, CGFloat angle, id pathSource)
+{
+    id source = [pathSource copy];
+    [source scaleToNaturalSize:frame.size];
+    id geometry = [[NSClassFromString(@"TSDInfoGeometry") alloc] initWithPosition:frame.origin size:frame.size angle:angle];
+    id mask = [[NSClassFromString(@"TSDMaskInfo") alloc] initWithContext:[info context] geometry:geometry pathSource:source];
+    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDImageMaskCommand") alloc] initWithImageInfo:info newMaskInfo:mask]);
+}
+
+- (id)scriptMaskFrame
+{
+    id mask = [[self info] maskInfo];
+    if (!mask) return nil;
+    id geometry = [mask geometry];
+    CGPoint position = [(id <TSDInfoGeometry>)geometry position];
+    CGSize size = [geometry size];
+    return @[@(position.x), @(position.y), @(size.width), @(size.height)];
+}
+
+- (void)setScriptMaskFrame:(id)value
+{
+    id info = [self info];
+    if (!IWSNilForNull(value)) {
+        if ([info maskInfo]) IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDImageMaskCommand") alloc] initWithImageInfo:info newMaskInfo:nil]);
+        return;
+    }
+    if (![value isKindOfClass:[NSArray class]] || [value count] != 4) {
+        IWSFail(errAECoercionFail, @"The mask frame is a list of four numbers, {left, top, width, height}, or missing value.");
+        return;
+    }
+    double numbers[4];
+    for (NSUInteger index = 0; index < 4; index++) {
+        id number = [value objectAtIndex:index];
+        if (![number isKindOfClass:[NSNumber class]]) {
+            IWSFail(errAECoercionFail, @"The mask frame is a list of four numbers, {left, top, width, height}, or missing value.");
+            return;
+        }
+        numbers[index] = [number doubleValue];
+    }
+    CGRect frame = CGRectMake(numbers[0], numbers[1], numbers[2], numbers[3]);
+    CGSize imageSize = [[info geometry] size];
+    if (frame.size.width < 1 || frame.size.height < 1 || CGRectIsEmpty(CGRectIntersection(frame, CGRectMake(0, 0, imageSize.width, imageSize.height)))) {
+        IWSFail(errAEEventFailed, @"The mask must be at least 1 point wide and high, and show some of the image (which is %g by %g points).", round(imageSize.width * 100) / 100, round(imageSize.height * 100) / 100);
+        return;
+    }
+    id mask = [info maskInfo] ?: [info defaultMaskInfo];
+    IWSSetMask(info, frame, [[mask geometry] angle], [mask pathSource]);
+}
+
+- (id)scriptMaskShape
+{
+    id mask = [[self info] maskInfo];
+    return mask ? @(IWSShapeType([mask pathSource])) : nil;
+}
+
+- (void)setScriptMaskShape:(id)value
+{
+    id info = [self info];
+    if (!IWSNilForNull(value)) {
+        [self setScriptMaskFrame:nil];
+        return;
+    }
+    id mask = [info maskInfo] ?: [info defaultMaskInfo];
+    id geometry = [mask geometry];
+    CGPoint position = [(id <TSDInfoGeometry>)geometry position];
+    CGSize size = [geometry size];
+    id source = IWSPathSource([value unsignedIntValue], size);
+    if (!source) {
+        IWSFail(errAEEventFailed, @"A mask can't be made custom; choose one of the other shape types.");
+        return;
+    }
+    if ([info maskInfo] && [value unsignedIntValue] == IWSShapeType([mask pathSource])) return;
+    IWSSetMask(info, CGRectMake(position.x, position.y, size.width, size.height), [geometry angle], source);
+}
+
+#pragma mark Instant Alpha
+
+// Instant Alpha makes the parts of a picture it is dragged over
+// transparent, keeping the outline of the rest as a path. It is applied by
+// hand only; a script can read whether an image has it and take it away,
+// as Format > Image > Remove Instant Alpha does: the path goes, and a mask
+// that only cropped the image to what Instant Alpha left (the default one)
+// becomes the default mask of the whole picture.
+- (BOOL)scriptInstantAlpha
+{
+    return [[self info] instantAlphaPath] != nil;
+}
+
+- (void)setScriptInstantAlpha:(BOOL)flag
+{
+    id info = [self info];
+    if (flag) {
+        if (![info instantAlphaPath]) IWSFail(errAEEventFailed, @"Instant Alpha can only be applied by hand, with Format > Image > Instant Alpha.");
+        return;
+    }
+    if (![info instantAlphaPath]) return;
+    id root = IWSDocumentRoot(info);
+    BOOL defaultMask = [[info maskInfo] isEqual:[info defaultMaskInfo]];
+    IWSPerformGrouped(root, ^{
+        IWSEnqueue(root, [[NSClassFromString(@"TSDInstantAlphaCommand") alloc] initWithInfo:info newPath:nil]);
+        if (defaultMask) IWSEnqueue(root, [[NSClassFromString(@"TSDImageMaskCommand") alloc] initWithImageInfo:info newMaskInfo:[info defaultMaskInfo]]);
+    });
+}
+
+#pragma mark Adjustments
+
+// The Adjustments of the Image inspector and of the Adjust Image window
+// (TSDImageAdjustments), from which iWork renders the picture it shows.
+// The model has fractions, -1 to 1 (0 to 1 for noise reduction and the
+// levels); the inspector, and these, percentages. Enhance is iWork's own
+// correction of the picture, on top of the rest. Each change is one command,
+// as each move of a slider is.
+static id <TSDImageAdjustments> IWSImageAdjustments(id proxy)
+{
+    return [[proxy info] imageAdjustments] ?: [[NSClassFromString(@"TSDImageAdjustments") alloc] init];
+}
+
+static void IWSAdjustImage(id proxy, id value, double minimum, NSString *name, void (^change)(id <TSDImageAdjustments> adjustments, double fraction))
+{
+    if (value && !IWSNumberInRange(value, minimum, 100)) {
+        IWSFail(errAECoercionFail, @"%@ is a percentage from %g to 100.", name, minimum);
+        return;
+    }
+    id info = [proxy info];
+    id adjustments = [(id)IWSImageAdjustments(proxy) mutableCopy];
+    change(adjustments, [value doubleValue] / 100);
+    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDImageAdjustmentsCommand") alloc] initWithImage:info imageAdjustments:adjustments]);
+}
+
+#define IWS_ADJUSTMENT(Name, Getter, Setter, Minimum, Label) \
+    - (double)script##Name { return round([IWSImageAdjustments(self) Getter] * 10000) / 100; } \
+    - (void)setScript##Name:(id)value { \
+        IWSAdjustImage(self, value, Minimum, Label, ^(id <TSDImageAdjustments> adjustments, double fraction) { [adjustments Setter:fraction]; }); \
+    }
+
+IWS_ADJUSTMENT(Exposure, exposure, setExposure, -100, @"Exposure")
+IWS_ADJUSTMENT(Saturation, saturation, setSaturation, -100, @"Saturation")
+IWS_ADJUSTMENT(Contrast, contrast, setContrast, -100, @"Contrast")
+IWS_ADJUSTMENT(Highlights, highlights, setHighlights, -100, @"Highlights")
+IWS_ADJUSTMENT(Shadows, shadows, setShadows, -100, @"Shadows")
+IWS_ADJUSTMENT(Sharpness, sharpness, setSharpness, -100, @"Sharpness")
+IWS_ADJUSTMENT(NoiseReduction, denoise, setDenoise, 0, @"Noise reduction")
+IWS_ADJUSTMENT(Temperature, temperature, setTemperature, -100, @"Temperature")
+IWS_ADJUSTMENT(Tint, tint, setTint, -100, @"Tint")
+
+// The levels: the darkest and the lightest of the picture, which become
+// black and white.
+- (double)scriptBlackLevel { return round([IWSImageAdjustments(self) bottomLevel] * 10000) / 100; }
+- (double)scriptWhiteLevel { return round([IWSImageAdjustments(self) topLevel] * 10000) / 100; }
+
+- (void)setScriptBlackLevel:(id)value
+{
+    if (IWSNumberInRange(value, 0, 100) && [value doubleValue] >= [self scriptWhiteLevel]) {
+        IWSFail(errAEEventFailed, @"The black level must be below the white level.");
+        return;
+    }
+    IWSAdjustImage(self, value, 0, @"The black level", ^(id <TSDImageAdjustments> adjustments, double fraction) { [adjustments setBottomLevel:fraction]; });
+}
+
+- (void)setScriptWhiteLevel:(id)value
+{
+    if (IWSNumberInRange(value, 0, 100) && [value doubleValue] <= [self scriptBlackLevel]) {
+        IWSFail(errAEEventFailed, @"The white level must be above the black level.");
+        return;
+    }
+    IWSAdjustImage(self, value, 0, @"The white level", ^(id <TSDImageAdjustments> adjustments, double fraction) { [adjustments setTopLevel:fraction]; });
+}
+
+- (BOOL)scriptEnhanced { return [IWSImageAdjustments(self) enhance]; }
+
+- (void)setScriptEnhanced:(BOOL)flag
+{
+    if ([self scriptEnhanced] == flag) return;
+    IWSAdjustImage(self, nil, 0, nil, ^(id <TSDImageAdjustments> adjustments, double fraction) { [adjustments setEnhance:flag]; });
+}
+
 + (void)load
 {
     IWSAddMethods("IWSImageItem", "TMAScriptImageInfoProxy");
@@ -1396,6 +1712,8 @@ static BOOL IWSMoveInfos(id container, NSArray *infos, NSUInteger (^destination)
         command = [[NSClassFromString(@"KNCommandSlideMoveDrawableZOrder") alloc] initWithSlideNode:[parent slideNode] infos:moving indexes:indexes coalesceable:NO];
     } else if (IWSIsNumbers()) {
         command = [[NSClassFromString(@"TNCommandSheetMoveDrawableZOrder") alloc] initWithSheet:parent drawableInfos:moving indexes:indexes coalesceable:NO];
+    } else if ([container respondsToSelector:@selector(iwsZOrderArranger)]) {
+        command = [[container iwsZOrderArranger] commandToSetZOrderOfInfos:moving toIndexes:indexes coalesceable:NO];
     } else {
         // Pages orders the objects of the whole document; the arranger of
         // its canvas editor turns indexes among siblings into that.
@@ -1528,23 +1846,24 @@ static void IWSSetProperties(id proxy, NSDictionary *properties, BOOL layout)
 // its canvas editor, with nothing selected.
 static void IWSInsertInfos(id container, NSArray *infos)
 {
+    if ([container respondsToSelector:@selector(iwsInsertInfos:)]) {
+        [container iwsInsertInfos:infos];
+        return;
+    }
+    // On a page of Pages the items are put with the command that the canvas
+    // editor puts them there with, at the front, but not as the editor does
+    // it: that would end the editing of text and select them. A position on
+    // a page is what the model keeps.
+    id pageInfo = [container info];
+    if ([pageInfo respondsToSelector:@selector(pageFrame)]) {
+        id root = IWSDocumentRootForScriptObject(container);
+        IWSEnqueue(root, [[NSClassFromString(@"TPInsertDrawablesCommand") alloc] initWithDocumentRoot:root drawables:infos pageIndex:[pageInfo pageIndex] zOrder:NSNotFound]);
+        return;
+    }
     // The canvas is the one the window has once it shows the container: for
     // a master slide of Keynote, not the one it had for the slides.
     [container becomeSelected];
     id editor = [[container interactiveCanvasControllerForInfoProxy:container] canvasEditor];
-    // The pages of a Pages document are laid out down one canvas, and an
-    // item put on the canvas goes to the page that is there: a place on a
-    // page is that far from where the page begins.
-    id page = [container info];
-    if ([page respondsToSelector:@selector(pageFrame)]) {
-        CGPoint origin = [page pageFrame].origin;
-        for (id info in infos) {
-            id geometry = [[info geometry] mutableCopy];
-            CGPoint position = [(NSObject *)geometry position];
-            [geometry setPosition:CGPointMake(position.x + origin.x, position.y + origin.y)];
-            [info setGeometry:geometry];
-        }
-    }
     [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
     [editor insertDrawables:infos withInsertionContext:[NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext]];
 }
@@ -1628,12 +1947,65 @@ static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
     return [(NSCreateCommand *)command resolvedKeyDictionary][@"sourceURL"];
 }
 
+// The importer of Insert > Choose reads a movie or sound file on a queue of
+// its own.
+static id IWSImportedMedia(NSURL *url, id root, NSError **error)
+{
+    id importer = [[NSClassFromString(@"TSDInfoImporter") alloc] initWithContext:[root context] URL:url theme:[root theme]];
+    if (!importer) return nil;
+    __block BOOL finished = NO;
+    [importer importInfoWithCompletionHandler:^{ finished = YES; }];
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:60];
+    while (!finished && [limit timeIntervalSinceNow] > 0) {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    if (!finished) {
+        [importer cancel];
+        return nil;
+    }
+    if (error) *error = [importer error];
+    return [importer info];
+}
+
+// make new movie with properties {file name:POSIX file "…"}, in Pages:
+// iWork's "make" has movies and audio clips in its dictionary and no code to
+// make them (Keynote.m makes them in Keynote). They are made from a file,
+// given as their file name, as they have no "file".
+- (id)iws_makeMedia:(NSScriptCommand *)command audio:(BOOL)isAudio
+{
+    NSMutableDictionary *properties = [[(NSCreateCommand *)command resolvedKeyDictionary] mutableCopy];
+    id name = properties[@"scriptFileName"];
+    NSURL *file = [name isKindOfClass:[NSURL class]] ? name : [name isKindOfClass:[NSString class]] && [name isAbsolutePath] ? [NSURL fileURLWithPath:name] : nil;
+    NSString *kind = isAudio ? @"An audio clip" : @"A movie";
+    if (!file) return IWSFail(errAEParamMissed, @"%@ is made from a file: with properties {file name:…}.", kind);
+    if (![file checkResourceIsReachableAndReturnError:NULL]) return IWSFail(fnfErr, @"The file “%@” doesn’t exist.", [file path]);
+    [properties removeObjectForKey:@"scriptFileName"];
+    id root = IWSDocumentRootForScriptObject(self);
+    NSError *error = nil;
+    id movie = IWSImportedMedia(file, root, &error);
+    if (![movie isKindOfClass:NSClassFromString(@"TSDMovieInfo")] || [movie isAudioOnly] != isAudio) {
+        if (error && !movie) return IWSFail(errAEEventFailed, @"%@", [error localizedDescription]);
+        return IWSFail(errAEEventFailed, @"The file “%@” isn’t %@.", [file lastPathComponent], isAudio ? @"sound" : @"a movie");
+    }
+    IWSOpenGroup(root);
+    IWSInsertInfos(self, @[movie]);
+    id proxy = IWSProxyForInfo(self, movie);
+    IWSSetProperties(proxy, properties, NO);
+    IWSCloseGroup(root);
+    if (!proxy) return IWSFail(errAEEventFailed, @"%@ couldn’t be put there.", kind);
+    IWSSetProperties(proxy, properties, YES);
+    IWSLayOutPage(self);
+    return [proxy objectSpecifier];
+}
+
 // iWork's "make" has a line in its dictionary but never gets to the code
 // that makes one (it looks for the shape class twice), and answers nothing.
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command
 {
     NSString *className = [[(NSCreateCommand *)command createClassDescription] implementationClassName];
     if ([className isEqualToString:@"TMAScriptGroupInfoProxy"]) return [self iws_makeGroup:command];
+    BOOL isAudio = [className isEqualToString:@"TMAScriptAudioInfoProxy"];
+    if (IWSIsPages() && (isAudio || [className isEqualToString:@"TMAScriptMovieInfoProxy"])) return [self iws_makeMedia:command audio:isAudio];
     if (![className isEqualToString:@"TMAScriptLineInfoProxy"]) {
         NSURL *file = [(NSCreateCommand *)command resolvedKeyDictionary][@"sourceURL"];
         if (!file && [className isEqualToString:@"TMAScriptImageInfoProxy"]) file = [self iws_useFileNameAsFile:command];
@@ -1650,6 +2022,7 @@ static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
     }
 
     NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
+    if (properties[@"scriptConnectedFrom"] || properties[@"scriptConnectedTo"] || properties[@"scriptConnectionKind"]) return [self iws_makeConnectionLine:command];
     id root = IWSDocumentRootForScriptObject(self);
     id controller = [self interactiveCanvasControllerForInfoProxy:self];
     // 1 is a straight line among the kinds of shape of the drawable factory.
@@ -1799,6 +2172,571 @@ static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
 + (void)load
 {
     IWSAddMethods("IWSItemCloneCommand", "NSCloneCommand");
+}
+
+@end
+
+#pragma mark - Media placeholders
+
+// Format > Advanced > Define as Media Placeholder (Pages and Numbers): an
+// image or movie that shows a button for putting another in its place, as a
+// template's pictures do; one dropped on it takes its place, size and mask.
+@interface IWSMediaPlaceholder : NSObject
+@end
+
+@implementation IWSMediaPlaceholder
+
+- (BOOL)scriptPlaceholder
+{
+    id info = [self info];
+    return [info respondsToSelector:@selector(isPlaceholder)] && [info isPlaceholder];
+}
+
+- (void)setScriptPlaceholder:(BOOL)flag
+{
+    id info = [self info];
+    if (![info respondsToSelector:@selector(isPlaceholder)] || [info isPlaceholder] == flag) return;
+    IWSEnqueue(IWSDocumentRoot([self info]), [[NSClassFromString(@"TSDMediaFlagsCommand") alloc] initWithInfo:info wasMediaReplaced:NO isPlaceholder:flag]);
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSMediaPlaceholder", "TMAScriptMediaInfoProxy");
+}
+
+@end
+
+#pragma mark - Styles of items
+
+// The styles at the top of the Style tab of the Format inspector: those the
+// document's theme has for shapes, for text boxes, for lines, for images and
+// for movies. A style is applied, made from an item (Format > Advanced >
+// Create Style), redefined from an item and deleted (the shortcut menu of a
+// style) by the editor of the item, made here for the item alone as when it
+// is the only selection, without selecting it.
+@interface IWSItemStyles : NSObject
+@end
+
+@implementation IWSItemStyles
+
+static id IWSStyleEditor(id proxy)
+{
+    id info = [proxy info];
+    Class editorClass = [info respondsToSelector:@selector(editorClass)] ? [info editorClass] : Nil;
+    if (![editorClass instancesRespondToSelector:@selector(stylePresetKindForInspector)]) return nil;
+    id editor = [[editorClass alloc] initWithInteractiveCanvasController:[[proxy container] interactiveCanvasControllerForInfoProxy:proxy]];
+    [editor setInfos:[NSSet setWithObject:info]];
+    return editor;
+}
+
+static NSArray *IWSStylePresets(id proxy, id editor)
+{
+    return [[IWSDocumentRoot([proxy info]) theme] presetsOfKind:[editor stylePresetKindForInspector]];
+}
+
+// The style of the item is the preset itself, until something of its look
+// is changed by hand: then it is a variation of the preset.
+static NSUInteger IWSIndexOfStylePreset(id style, NSArray *presets)
+{
+    NSUInteger index = [presets indexOfObjectIdenticalTo:style];
+    if (index == NSNotFound && [style isVariation] && [style parent]) index = [presets indexOfObjectIdenticalTo:[style parent]];
+    return index;
+}
+
+static NSString *IWSStyleKindName(id editor)
+{
+    NSString *kind = [editor stylePresetKindForInspector];
+    if ([kind isEqualToString:@"TSSLineStylePresetKind"]) return @"line";
+    if ([kind isEqualToString:@"TSSImageStylePresetKind"]) return @"image";
+    if ([kind isEqualToString:@"TSSMovieStylePresetKind"]) return @"movie";
+    return @"shape";
+}
+
+- (id)scriptItemStyle
+{
+    id editor = IWSStyleEditor(self);
+    if (!editor) return nil;
+    NSUInteger index = IWSIndexOfStylePreset(IWSItemStyle(self), IWSStylePresets(self, editor));
+    return index == NSNotFound ? nil : @(index + 1);
+}
+
+// As clicking the style: a shape also takes the style's text style.
+- (void)setScriptItemStyle:(id)value
+{
+    id editor = IWSStyleEditor(self);
+    if (!editor) {
+        IWSFail(errAEEventFailed, @"This item has no styles.");
+        return;
+    }
+    NSArray *presets = IWSStylePresets(self, editor);
+    if (![value isKindOfClass:[NSNumber class]] || [value doubleValue] != [value integerValue] || [value integerValue] < 1 || [value integerValue] > (NSInteger)[presets count]) {
+        IWSFail(errAEEventFailed, @"There are %lu %@ styles; give a number from 1 to %lu.", (unsigned long)[presets count], IWSStyleKindName(editor), (unsigned long)[presets count]);
+        return;
+    }
+    id preset = presets[[value integerValue] - 1];
+    IWSPerformGrouped(IWSDocumentRoot([self info]), ^{
+        [editor stylePresetInspector:nil didSelectPreset:preset];
+    });
+}
+
+- (id)handleCreateItemStyleCommand:(NSScriptCommand *)command
+{
+    id editor = IWSStyleEditor(self);
+    if (!editor || ![editor canAddPresetFromSelection]) return IWSFail(errAEEventFailed, @"No style can be made from this item.");
+    IWSPerformGrouped(IWSDocumentRoot([self info]), ^{
+        [editor addPresetFromSelection:nil];
+    });
+    return [self scriptItemStyle];
+}
+
+// The style the item has, or is a variation of, takes the look of the item.
+// Asked whether to, the Style tab offers to update the other items with the
+// style or to leave them as they are, no longer with that style.
+- (id)handleRedefineItemStyleCommand:(NSScriptCommand *)command
+{
+    id editor = IWSStyleEditor(self);
+    if (!editor) return IWSFail(errAEEventFailed, @"This item has no styles.");
+    id info = [self info], root = IWSDocumentRoot([self info]);
+    NSArray *presets = IWSStylePresets(self, editor);
+    NSUInteger index = IWSIndexOfStylePreset(IWSItemStyle(self), presets);
+    if (index == NSNotFound) return IWSFail(errAEEventFailed, @"The item has none of the %@ styles; set its item style first.", IWSStyleKindName(editor));
+    id updating = [command evaluatedArguments][@"Updating"];
+    BOOL updateOthers = updating ? [updating boolValue] : YES;
+    id preset = presets[index];
+    id update = [[NSClassFromString(@"TSSStyleUpdatePropertyMapCommand") alloc] initWithContext:[[root theme] context] style:preset propertyMap:[info propertyMapForNewPreset]];
+    IWSPerformGrouped(root, ^{
+        IWSEnqueue(root, update);
+        id propagation = [root commandForPropagatingPresetChangeCommand:update alwaysPreserveAppearance:!updateOthers];
+        if (propagation) IWSEnqueue(root, propagation);
+        [editor stylePresetInspector:nil applyPresetAfterRedefine:preset toObject:info];
+    });
+    return @(index + 1);
+}
+
+// The items with the style keep their look.
+- (id)handleDeleteItemStyleCommand:(NSScriptCommand *)command
+{
+    id editor = IWSStyleEditor(self);
+    if (!editor) return IWSFail(errAEEventFailed, @"This item has no styles.");
+    NSArray *presets = IWSStylePresets(self, editor);
+    NSUInteger index = IWSIndexOfStylePreset(IWSItemStyle(self), presets);
+    if (index == NSNotFound) return IWSFail(errAEEventFailed, @"The item has none of the %@ styles; set its item style to the one to delete first.", IWSStyleKindName(editor));
+    IWSPerformGrouped(IWSDocumentRoot([self info]), ^{
+        [editor stylePresetInspector:nil removePreset:presets[index]];
+    });
+    return nil;
+}
+
+// Format > Advanced > Set as Default Text Box Appearance: new text boxes
+// look like the item from then on; those already there keep their look. As
+// the menu item, for a shape or text box with text, or an empty text box.
+- (id)handleDefineDefaultTextBoxCommand:(NSScriptCommand *)command
+{
+    id editor = IWSStyleEditor(self), info = [self info];
+    BOOL possible = [editor respondsToSelector:@selector(redefineTextBoxPresetFromSelection:)] && [info respondsToSelector:@selector(containedStorage)] && ([(NSObject *)[info containedStorage] length] > 0 || [info displaysInstructionalText]);
+    if (!possible) return IWSFail(errAEEventFailed, @"Only a text item, or a shape with text, can be the default text box.");
+    IWSPerformGrouped(IWSDocumentRoot([self info]), ^{
+        [editor redefineTextBoxPresetFromSelection:nil];
+    });
+    return nil;
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSItemStyles", "TMAScriptStyledInfoProxy");
+}
+
+@end
+
+#pragma mark - Combining shapes
+
+// Format > Shapes and Lines > Unite, Intersect, Subtract and Exclude Shapes,
+// as commands with the shapes for direct parameter. As the shape editor
+// does, the outlines of the shapes as they are laid out are combined, the
+// rearmost shape takes the result (keeping its style and text) and the
+// others are deleted; Subtract takes the shapes in front out of the
+// rearmost one. A result with nothing in it leaves no shape. One undo step.
+@interface IWSShapeOperationCommand : NSScriptCommand
+@end
+
+@implementation IWSShapeOperationCommand
+
+// Hands a block the layout of an item: on its page in Pages, in the window,
+// or on a canvas of its own in Keynote and Numbers. NO if it has none.
+static BOOL IWSWithItemLayout(id proxy, void (^block)(id layout))
+{
+    id info = [proxy info];
+    if (IWSWithPageLayout(info, ^(id layout, CGPoint pageOrigin) { block(layout); })) return YES;
+    id canvas = [[proxy container] interactiveCanvasControllerForInfoProxy:proxy];
+    [canvas layoutIfNeeded];
+    id layout = [canvas layoutForInfo:info];
+    if (layout) {
+        block(layout);
+        return YES;
+    }
+    return IWSWithTemporaryLayout(info, ^BOOL(id temporary) { block(temporary); return YES; });
+}
+
+// The outline of a shape in the coordinates of its container, from its
+// layout.
+static id IWSLaidOutPath(id proxy)
+{
+    __block id path = nil;
+    IWSWithItemLayout(proxy, ^(id layout) {
+        if (path || ![layout respondsToSelector:@selector(path)] || ![layout respondsToSelector:@selector(pureGeometry)]) return;
+        path = [[layout path] copy];
+        [(id <TSDBezierPath>)path transformUsingAffineTransform:[(id <TSDLayoutGeometry>)[layout pureGeometry] transform]];
+    });
+    return path;
+}
+
+// The shapes are taken together, where Cocoa would send the command to
+// each of them in turn (they declare it so that Cocoa lets it through).
+- (id)executeCommand
+{
+    return [self performDefaultImplementation];
+}
+
+- (id)performDefaultImplementation
+{
+    NSMutableArray *items = [NSMutableArray array];
+    IWSCollectItems([self evaluatedReceivers], items);
+    if (![items count]) IWSCollectItems([self directParameter], items);
+    if ([items count] < 2) return IWSFail(errAEEventFailed, @"Give two or more shapes, like {shape 1, shape 2} of a page, slide or sheet.");
+    id container = [items[0] container];
+    NSMutableArray *infos = [NSMutableArray array];
+    for (id item in items) {
+        id info = [item info];
+        if (!IWSInSamePlace(info, [items[0] info])) return IWSFail(errAEEventFailed, @"The shapes must be on the same page, slide or sheet, or in the same group.");
+        if (![info isKindOfClass:NSClassFromString(@"TSDShapeInfo")] || [item isKindOfClass:NSClassFromString(@"TMAScriptLineInfoProxy")] || [info isKindOfClass:NSClassFromString(@"TSDConnectionLineInfo")]) return IWSFail(errAEEventFailed, @"Only shapes and text items can be combined; lines can't.");
+        if ([item isLocked]) return IWSFail(errAEEventFailed, @"A locked shape can't be combined.");
+        if ([info respondsToSelector:@selector(isInlineWithText)] && [info isInlineWithText]) return IWSFail(errAEEventFailed, @"A shape in a line of text can't be combined; make it a moving item first.");
+        [infos addObject:info];
+    }
+    id parent = [infos[0] parentInfo];
+    NSArray *siblings = IWSIsPages() && ![parent isKindOfClass:NSClassFromString(@"TSDGroupInfo")] ? [container childInfos] : [parent childInfos];
+    NSArray *sorted = IWSSortedInfos(infos, siblings);
+    NSMutableArray *paths = [NSMutableArray array];
+    for (id info in sorted) {
+        id path = IWSLaidOutPath(IWSProxyForInfo(container, info));
+        if (!path) return IWSFail(errAEEventFailed, @"The shapes aren't laid out, so they can't be combined.");
+        [paths addObject:path];
+    }
+    Class pathClass = NSClassFromString(@"TSDBezierPath");
+    id result = nil;
+    switch ([[self commandDescription] appleEventCode]) {
+        case 'Unit': result = [pathClass uniteBezierPaths:paths]; break;
+        case 'Inte': result = [pathClass intersectBezierPaths:paths]; break;
+        case 'Subt': result = [pathClass subtractBezierPaths:paths]; break;
+        default: result = [pathClass excludeBezierPaths:paths]; break;
+    }
+    id target = sorted[0];
+    id root = IWSDocumentRoot(target);
+    id editor = [[container interactiveCanvasControllerForInfoProxy:IWSProxyForInfo(container, target)] canvasEditor];
+    NSMutableSet *deleted = [NSMutableSet setWithArray:sorted];
+    BOOL kept = [result elementCount] >= 2;
+    IWSPerformGrouped(root, ^{
+        if (kept) {
+            [deleted removeObject:target];
+            CGRect bounds = [result bounds];
+            id source = [NSClassFromString(@"TSDBezierPathSource") pathSourceWithBezierPath:result];
+            IWSEnqueue(root, [[NSClassFromString(@"TSDDrawablePathSourceCommand") alloc] initWithInfo:target newPathSource:source]);
+            id geometry = [[NSClassFromString(@"TSDInfoGeometry") alloc] initWithPosition:bounds.origin size:bounds.size];
+            IWSEnqueue(root, [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:target newGeometry:geometry context:[root context]]);
+        }
+        IWSEnqueue(root, [editor commandForDeletingDrawables:deleted]);
+    });
+    return kept ? IWSProxyForInfo(container, target) : nil;
+}
+
+@end
+
+@interface IWSShapeOperationReceiver : NSObject
+@end
+
+@implementation IWSShapeOperationReceiver
+
+- (id)handleShapeOperationScriptCommand:(NSScriptCommand *)command
+{
+    return [command performDefaultImplementation];
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSShapeOperationReceiver", "TMAScriptInfoProxy");
+}
+
+@end
+
+#pragma mark - Connection lines
+
+// A connection line (Insert > Line > Straight, Curved or Right Angle
+// Connection Line) runs between two items and follows them when they move.
+// Its start is connected from one item and its end to the other; either end
+// can be left free. The Connection section of the Format inspector sets its
+// kind (Straight, Curve, Corner) and how far its ends stop short of the
+// items (Offsets: Start and End).
+@interface IWSConnectionLine : NSObject
+@end
+
+@implementation IWSConnectionLine
+
+// The kinds, by the segments of the inspector's control (the type that
+// TSDConnectionLineEditor takes).
+static const struct { FourCharCode code; int type; } IWSConnectionKinds[] = {
+    { 'ICl1', 0 }, { 'ICl2', 1 }, { 'IWcq', 2 },
+};
+
+// The kind of shape of Insert > Line > Connection Line, to the factory.
+#define IWSStraightConnectionLineShapeType 19
+
+// The knobs of the path of a connection line that are its ends.
+#define IWSConnectionStartKnob 10
+#define IWSConnectionEndKnob 11
+
+static BOOL IWSIsConnectionLine(id info)
+{
+    return [info isKindOfClass:NSClassFromString(@"TSDConnectionLineInfo")];
+}
+
+static BOOL IWSConnectionKindForCode(id value, size_t *kind)
+{
+    FourCharCode code = [value isKindOfClass:[NSNumber class]] ? [value unsignedIntValue] : ([value isKindOfClass:[NSAppleEventDescriptor class]] ? [value enumCodeValue] : 0);
+    for (size_t i = 0; i < sizeof(IWSConnectionKinds) / sizeof(IWSConnectionKinds[0]); i++) {
+        if (IWSConnectionKinds[i].code == code) {
+            *kind = i;
+            return YES;
+        }
+    }
+    IWSFail(errAECoercionFail, @"The connection kind is straight connection, curved connection or corner connection.");
+    return NO;
+}
+
+// Whether an item is in the page, slide, sheet or group a new line is made
+// at. In Pages an item may be named through the document (shape 3 of
+// document 1) as well as through its page, so there it is the model that
+// says which page it is on.
+static BOOL IWSInContainer(id item, id info, id container)
+{
+    if (IWSSameContainer([item container], container)) return YES;
+    id containerInfo = [container respondsToSelector:@selector(info)] ? [container info] : nil;
+    if ([containerInfo respondsToSelector:@selector(pageIndex)]) {
+        return ![info parentInfo] && IWSPageIndexOfInfo(IWSDocumentRoot(info), info) == (NSUInteger)[containerInfo pageIndex];
+    }
+    return containerInfo && [info parentInfo] == containerInfo;
+}
+
+// The item a script gave for an end, nil for missing value; NO, having
+// said why, if it isn't one that the line can be connected to: as the canvas
+// has it, one in the same place, not a line, nor an item in a line of text
+// or that moves with the text. A line that is still to be made is to be made
+// at the container.
+static BOOL IWSConnectableItem(id value, id container, id line, id *result)
+{
+    *result = nil;
+    if (!IWSNilForNull(value) || ([value isKindOfClass:[NSAppleEventDescriptor class]] && [value descriptorType] == typeNull)) return YES;
+    NSMutableArray *items = [NSMutableArray array];
+    IWSCollectItems(value, items);
+    if ([items count] != 1) {
+        IWSFail(errAEEventFailed, @"An end of a connection line is connected to one iWork item, or to missing value.");
+        return NO;
+    }
+    id item = items[0], info = [item info];
+    NSString *problem = nil;
+    if (info == line) problem = @"A line can't be connected to itself.";
+    else if (line ? !IWSInSamePlace(info, line) : !IWSInContainer(item, info, container)) problem = @"A connection line connects items of its own page, slide or sheet, or of its own group.";
+    else if ([item isKindOfClass:NSClassFromString(@"TMAScriptLineInfoProxy")]) problem = @"A connection line can't be connected to a line.";
+    else if (([info respondsToSelector:@selector(isInlineWithText)] && [info isInlineWithText]) || ([info respondsToSelector:@selector(isAnchoredToText)] && [info isAnchoredToText])) problem = @"An item in a line of text, or that moves with the text, can't be connected to.";
+    else {
+        __block BOOL allows = YES;
+        IWSWithItemLayout(item, ^(id layout) {
+            if ([layout respondsToSelector:@selector(allowsConnections)]) allows = [layout allowsConnections];
+        });
+        if (!allows) problem = @"That item can't be connected to.";
+    }
+    if (problem) {
+        IWSFail(errAEEventFailed, @"%@", problem);
+        return NO;
+    }
+    *result = info;
+    return YES;
+}
+
+// The model keeps the geometry and outline of a connection line as they
+// were when it was last laid out; they are brought up to date with it.
+static void IWSCommitConnectionGeometry(id line, id root)
+{
+    id geometry = nil, source = nil;
+    [line computeLayoutInfoGeometry:&geometry andPathSource:&source];
+    if (source) IWSEnqueue(root, [[NSClassFromString(@"TSDDrawablePathSourceCommand") alloc] initWithInfo:line newPathSource:source]);
+    if (geometry) IWSEnqueue(root, [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:line newGeometry:geometry context:[root context]]);
+}
+
+- (id)scriptConnectedFrom
+{
+    id info = [self info];
+    return IWSIsConnectionLine(info) && [info connectedFrom] ? IWSProxyForInfo([self container], [info connectedFrom]) : nil;
+}
+
+- (id)scriptConnectedTo
+{
+    id info = [self info];
+    return IWSIsConnectionLine(info) && [info connectedTo] ? IWSProxyForInfo([self container], [info connectedTo]) : nil;
+}
+
+- (BOOL)iws_checkConnectionLine
+{
+    if (IWSIsConnectionLine([self info])) return YES;
+    IWSFail(errAEEventFailed, @"Only a connection line can be connected; make one with make new line with properties {connected from:…, connected to:…}.");
+    return NO;
+}
+
+// As dragging an end onto an item, or off it.
+- (void)iws_connect:(id)value atStart:(BOOL)atStart
+{
+    if (![self iws_checkConnectionLine]) return;
+    id line = [self info], item = nil;
+    if (!IWSConnectableItem(value, nil, line, &item)) return;
+    id from = atStart ? item : [line connectedFrom], to = atStart ? [line connectedTo] : item;
+    if (from == [line connectedFrom] && to == [line connectedTo]) return;
+    // The model has a connected end in the middle of its item, and the line
+    // is cut short at the item's edge as it is laid out. An end that is let
+    // go of stays where it shows, at the edge. The path is drawn from where
+    // the line is.
+    id source = nil;
+    CGPoint point;
+    if (!item && [NSClassFromString(@"TMAScriptUtilities") getPoint:&point forScriptValue:atStart ? [(id)self scriptStartPoint] : [(id)self scriptEndPoint]]) {
+        CGPoint origin = [(NSObject *)[line geometry] position];
+        source = [[line pathSource] copy];
+        [source setControlKnobPosition:atStart ? IWSConnectionStartKnob : IWSConnectionEndKnob toPoint:CGPointMake(point.x - origin.x, point.y - origin.y)];
+    }
+    id root = IWSDocumentRoot(line);
+    IWSPerformGrouped(root, ^{
+        IWSEnqueue(root, [[NSClassFromString(@"TSDConnectionLineConnectCommand") alloc] initWithConnectionLine:line connectingFrom:from to:to context:[root context]]);
+        if (source) IWSEnqueue(root, [[NSClassFromString(@"TSDDrawablePathSourceCommand") alloc] initWithInfo:line newPathSource:source]);
+        IWSCommitConnectionGeometry(line, root);
+    });
+}
+
+- (void)setScriptConnectedFrom:(id)value { [self iws_connect:value atStart:YES]; }
+- (void)setScriptConnectedTo:(id)value { [self iws_connect:value atStart:NO]; }
+
+// The inspector's segment: Corner for a line of the orthogonal kind, else
+// Straight if it runs straight between its ends, else Curve.
+- (id)scriptConnectionKind
+{
+    if (!IWSIsConnectionLine([self info])) return nil;
+    __block id kind = nil;
+    IWSWithItemLayout(self, ^(id layout) {
+        if (![layout respondsToSelector:@selector(isStraightLine)]) return;
+        int type = [(id <TSDPathSource>)[layout pathSource] type];
+        kind = @(type == 1 ? 'IWcq' : ([layout isStraightLine] ? 'ICl1' : 'ICl2'));
+    });
+    return kind;
+}
+
+- (void)setScriptConnectionKind:(id)value
+{
+    if (![self iws_checkConnectionLine]) return;
+    size_t kind = 0;
+    if (!IWSConnectionKindForCode(value, &kind)) return;
+    if ([[self scriptConnectionKind] unsignedIntValue] == IWSConnectionKinds[kind].code) return;
+    __block id command = nil;
+    IWSWithItemLayout(self, ^(id layout) {
+        command = [NSClassFromString(@"TSDConnectionLineEditor") commandForSettingConnectionLineLayout:layout toType:IWSConnectionKinds[kind].type];
+    });
+    if (!command) {
+        IWSFail(errAEEventFailed, @"The line isn't laid out, so its kind can't be changed.");
+        return;
+    }
+    IWSEnqueue(IWSDocumentRoot([self info]), command);
+}
+
+- (id)scriptStartOffset
+{
+    id info = [self info];
+    return IWSIsConnectionLine(info) ? @([[info pathSource] outsetFrom]) : nil;
+}
+
+- (id)scriptEndOffset
+{
+    id info = [self info];
+    return IWSIsConnectionLine(info) ? @([[info pathSource] outsetTo]) : nil;
+}
+
+- (void)iws_setOffset:(id)value atStart:(BOOL)atStart
+{
+    if (![self iws_checkConnectionLine]) return;
+    if (!IWSNumberInRange(value, 0, 4000)) {
+        IWSFail(errAEEventFailed, @"The offset of an end of a connection line is a number of points from 0 to 4000.");
+        return;
+    }
+    id line = [self info], root = IWSDocumentRoot(line);
+    id source = [[line pathSource] copy];
+    if (atStart) [source setOutsetFrom:[value doubleValue]];
+    else [source setOutsetTo:[value doubleValue]];
+    IWSPerformGrouped(root, ^{
+        IWSEnqueue(root, [[NSClassFromString(@"TSDDrawablePathSourceCommand") alloc] initWithInfo:line newPathSource:source]);
+        IWSCommitConnectionGeometry(line, root);
+    });
+}
+
+- (void)setScriptStartOffset:(id)value { [self iws_setOffset:value atStart:YES]; }
+- (void)setScriptEndOffset:(id)value { [self iws_setOffset:value atStart:NO]; }
+
++ (void)load
+{
+    IWSAddMethods("IWSConnectionLine", "TMAScriptLineInfoProxy");
+}
+
+@end
+
+// make new line with properties {connected from:shape 1, connected to:shape
+// 2}: a connection line, made as Insert > Line makes one with the two items
+// selected (but selecting nothing). Straight, unless its connection kind is
+// given.
+@interface IWSConnectionLineMaking : NSObject
+@end
+
+@implementation IWSConnectionLineMaking
+
+- (id)iws_makeConnectionLine:(NSScriptCommand *)command
+{
+    NSMutableDictionary *properties = [[(NSCreateCommand *)command resolvedKeyDictionary] mutableCopy];
+    size_t kind = 0;
+    if (properties[@"scriptConnectionKind"] && !IWSConnectionKindForCode(properties[@"scriptConnectionKind"], &kind)) return nil;
+    id from = nil, to = nil;
+    if (!IWSConnectableItem(properties[@"scriptConnectedFrom"], self, nil, &from)) return nil;
+    if (!IWSConnectableItem(properties[@"scriptConnectedTo"], self, nil, &to)) return nil;
+    if (from && to && !IWSInSamePlace(from, to)) return IWSFail(errAEEventFailed, @"A connection line connects items of its own page, slide or sheet, or of its own group.");
+    [properties removeObjectsForKeys:@[@"scriptConnectedFrom", @"scriptConnectedTo", @"scriptConnectionKind"]];
+    id root = IWSDocumentRootForScriptObject(self);
+    id controller = [self interactiveCanvasControllerForInfoProxy:self];
+    id preset = [[root theme] presetOfKind:@"TSSLineStylePresetKind" index:0];
+    // A line made curved or with corners keeps the bend the factory gives it
+    // wherever its ends go. It is made straight, and once connected bent as
+    // the Connection inspector bends it, which routes it between its ends.
+    id line = [[root drawableFactory] shapeInfoWithType:IWSStraightConnectionLineShapeType preset:preset targetInteractiveCanvasController:controller];
+    if (!IWSIsConnectionLine(line)) return IWSFail(errAEEventFailed, @"The line couldn't be made.");
+    // The factory connects the line to the two items selected, if they are.
+    [line setConnectedFrom:from];
+    [line setConnectedTo:to];
+    IWSOpenGroup(root);
+    IWSInsertInfos(self, @[line]);
+    IWSCommitConnectionGeometry(line, root);
+    id proxy = IWSProxyForInfo(self, line);
+    if (kind) [proxy setScriptConnectionKind:@(IWSConnectionKinds[kind].code)];
+    IWSSetProperties(proxy, properties, NO);
+    IWSCloseGroup(root);
+    if (!proxy) return IWSFail(errAEEventFailed, @"The line couldn't be put there.");
+    IWSSetProperties(proxy, properties, YES);
+    IWSLayOutPage(self);
+    return [proxy objectSpecifier];
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSConnectionLineMaking", "TMAScriptDrawableContainerInfoProxy");
 }
 
 @end

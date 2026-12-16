@@ -98,6 +98,70 @@ id IWSCommandSubject(NSScriptCommand *command)
 
 @end
 
+// A document's window goes with the document, and with it the canvas that
+// its editors (of the text, items and cells selected), the inspector's views
+// of them and a comment's popover refer to without keeping it. By hand a
+// window is closed when the user has done with it; a script closes it right
+// after selecting or changing something, and what still refers to the canvas
+// then reaches for it when it is gone. So before the document closes, as when
+// the user clicks away from what they were doing: the comment popover closes,
+// editing ends and nothing is selected, and what that lets go of goes while
+// the canvas is there.
+@interface IWSClosingDocument : NSObject
+@end
+
+@implementation IWSClosingDocument
+
+- (void)close
+{
+    for (id controller in [(NSDocument *)self windowControllers]) {
+        if (![controller respondsToSelector:@selector(interactiveCanvasControllerForModel:)]) continue;
+        @autoreleasepool {
+            // In Keynote, the canvas shown may be that of a master slide.
+            NSMutableArray *canvases = [NSMutableArray array];
+            for (id canvas in @[[controller interactiveCanvasControllerForModel:nil] ?: [NSNull null], [controller interactiveCanvasController] ?: [NSNull null]]) {
+                if (canvas != [NSNull null] && ![canvases containsObject:canvas]) [canvases addObject:canvas];
+            }
+            for (id canvas in canvases) {
+                if ([canvas displayedAnnotation]) [canvas hideDisplayedAnnotation];
+                [canvas endEditing];
+                id editor = [canvas canvasEditor];
+                if ([[[editor selection] infos] count]) [editor setSelection:[editor canvasSelectionWithInfos:[NSSet set]] withFlags:0];
+            }
+        }
+    }
+    ZKOrig(void);
+}
+
+@end
+
+// What the inspector shows of a selected item, a chart, a table or a shape, it
+// reads from a proxy of the item's editor (TSDDrawableEditorProxy), which
+// asks the editor for its canvas when it goes. The editor doesn't keep its
+// canvas, and the proxy can outlast both the window and the canvas: a chart's
+// proxy, for one, lives as long as the proxies of its series, which go when
+// the chart has changed and the change is being made known, and a script
+// changes a chart and closes its window at once. The proxy then asks a canvas
+// that is gone, and the app crashes. Each proxy keeps the canvas of its
+// editor, as long as it is there.
+@interface IWSDrawableEditorProxy : NSObject
+@end
+
+@implementation IWSDrawableEditorProxy
+
+static char IWSEditorProxyCanvasKey;
+
+- (id)initWithTarget:(id)editor documentRoot:(id)root
+{
+    id proxy = ZKOrig(id, editor, root);
+    if (proxy && [editor respondsToSelector:@selector(interactiveCanvasController)]) {
+        objc_setAssociatedObject(proxy, &IWSEditorProxyCanvasKey, [editor interactiveCanvasController], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return proxy;
+}
+
+@end
+
 // Text that belongs to a locked item (or to an item of a locked group).
 // iWork refuses changes to a locked item, as the app does, but not to its text.
 static BOOL IWSIsLockedText(id object)
@@ -230,9 +294,23 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
     return YES;
 }
 
+// delete shape 1 of sheet 2: the objects are iWork items, which iWork
+// deletes in the window, on the sheet it shows. A handler that puts the
+// window back must find the item deleted and the group closed; it is offered
+// these deletes before the group opens, and performs the command again.
+- (BOOL)iws_deletesItems
+{
+    NSScriptObjectSpecifier *key = [self keySpecifier];
+    id containers = [self evaluatedReceivers];
+    if (!key || !containers) return NO;
+    id first = [IWSObjectList([key objectsByEvaluatingWithContainers:containers]) firstObject];
+    return [first isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")];
+}
+
 - (id)performDefaultImplementation
 {
     if ([self iws_refusesLockedObjects]) return nil;
+    if ([self iws_deletesItems] && IWSHandle([NSDeleteCommand class], self)) return IWSCommandResult(self);
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject([self evaluatedReceivers]), ^{
         if (!IWSHandle([NSDeleteCommand class], self) && ![self iws_findsNothing]) result = ZKOrig(id);
@@ -306,6 +384,8 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
 + (void)load
 {
     IWSAddMethods("IWSFindReplaceController", "TSKFindReplaceController");
+    IWSAddMethods("IWSClosingDocument", "TMADocument");
+    IWSAddMethods("IWSDrawableEditorProxy", "TSDDrawableEditorProxy");
     IWSAddMethods("IWSSetCommand", "TMAScriptSetCommand");
     IWSAddMethods("IWSDeleteCommand", "TMAScriptDeleteCommand");
     IWSAddMethods("IWSCreateCommand", "TMAScriptCreateCommand");
