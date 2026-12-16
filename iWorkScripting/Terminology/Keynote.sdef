@@ -621,7 +621,7 @@
             <property name="height" code="sith" type="integer" description="The height of the slides, in points, from 200 to 4000. See width.">
                 <cocoa key="heightInPoints"/>
             </property>
-            <property name="current slide" code="crsl" type="slide" description="The slide that the document's window shows; while the slideshow plays, the slide that it shows. Setting it shows another slide in the window.">
+            <property name="current slide" code="crsl" type="slide" description="The slide that the document's window shows; while the slideshow plays, the slide that it shows. Setting it shows another slide in the window. Delete, duplicate and move act on the slide itself: delete current slide of document 1 deletes it as delete slide 3 of document 1 does, and the window then shows the next slide.">
                 <cocoa key="scriptingCurrentSlide"/>
             </property>
             <property name="selection" code="sele" description="What is selected in the document's window: a list of slides, or of the iWork items selected on the current slide; the text that is selected, if text is being edited; the range of cells selected in a table. Set it to any of those to select them.">

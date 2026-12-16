@@ -47,6 +47,7 @@ Copy `build/iWorkScripting.bundle` into `/usr/share/mip/Bundles/`, and the three
 
 - Lengths are in points, as elsewhere in iWork's dictionary; opacity and the like are percentages; angles are degrees.
 - A paragraph, to iWork, doesn't include the paragraph break that ends it. `delete paragraph 3` takes the break along.
+- `delete`, `duplicate` and `move` sent to a property that names an element of a document act on that element: `delete current slide of document 1` deletes the slide shown, as `delete slide 3 of document 1` does, and the same goes for `active sheet`, the `parent` of an item, the `row` of a cell and the like. Deleting a property for something an object uses (its paragraph style, base slide, theme or template) doesn't delete that thing; it is refused, and the error says to set the property instead. Text that is a property (`body text`, `object text`, `presenter notes`, a header) is emptied.
 - AppleScript's `return` is a carriage return, which iWork keeps as it is and then counts as part of the paragraph before it. Text set from a script has its carriage returns made into line feeds, which is what the Return key types.
 - Reading or setting the `position`, `width` or `height` of an item no longer selects it, or shows its slide or sheet.
 - A comment a script makes isn't opened in a popover, as one added in the window is; it shows by its marker.

@@ -40,6 +40,53 @@ on checkSameFile(what, aFile, aPath)
 	end try
 end checkSameFile
 
+-- Each item reached as iWork item n has the properties of its own kind (a table its name and column count, a
+-- shape its text inset and columns, which a table's column count shares a code with), read and set as when it is
+-- reached by that kind.
+on checkAsItems(theContainer)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set theItems to iWork items of theContainer
+			repeat with i from 1 to count of theItems
+				set theItem to item i of theItems
+				set asItem to a reference to iWork item i of theContainer
+				set theClass to class of theItem
+				my check("properties of an iWork item", class of (get properties of asItem), theClass)
+				if theClass is table then
+					set {theName, theColumns} to {name, column count} of theItem
+					my check("table as an iWork item", {name, column count, row count, value of cell "A1"} of asItem, {theName, theColumns, row count of theItem, value of cell "A1" of theItem})
+					set name of asItem to "As an item"
+					set column count of asItem to theColumns + 1
+					my check("table set as an iWork item", {name, column count} of theItem, {"As an item", theColumns + 1})
+					set column count of theItem to theColumns
+					set name of theItem to theName
+				else if theClass is chart then
+					set showing to legend showing of theItem
+					my check("chart as an iWork item", {chart type, legend showing} of asItem, {chart type of theItem, showing})
+					set legend showing of asItem to not showing
+					my check("chart set as an iWork item", legend showing of theItem, not showing)
+					set legend showing of theItem to showing
+				else if theClass is shape or theClass is text item then
+					set inset to text inset of theItem
+					my check("text of an iWork item", {text inset, column count} of asItem, {inset, column count of theItem})
+					set text inset of asItem to inset + 1
+					my checkNear("text set as an iWork item", text inset of theItem, inset + 1)
+					set text inset of theItem to inset
+				else if theClass is image then
+					set theExposure to exposure of theItem
+					my check("image as an iWork item", {file name, exposure, natural size} of asItem, {file name of theItem, theExposure, natural size of theItem})
+					set exposure of asItem to 5
+					my checkNear("image set as an iWork item", exposure of theItem, 5)
+					set exposure of theItem to theExposure
+				else if theClass is line then
+					set theOffset to start offset of theItem
+					my check("line as an iWork item", {connection kind, start offset, connected from} of asItem, {connection kind of theItem, theOffset, connected from of theItem})
+				end if
+			end repeat
+		end using terms from
+	end tell
+end checkAsItems
+
 on run
 	set imagePath to POSIX path of (path to temporary items) & "Drawables Test.jpg"
 	do shell script "sips -s format jpeg -Z 400 '/Library/Desktop Pictures/Zebras.jpg' --out " & quoted form of imagePath
@@ -679,6 +726,7 @@ on testItems(theDocument)
 			my check("properties of table", {constrain proportions of theProperties, class of theProperties}, {constrain proportions of theTable, table})
 			set theProperties to properties of theChart
 			my check("properties of chart", class of theProperties, chart)
+			my checkAsItems(thePage)
 			delete theChart
 			delete theTable
 			
@@ -1024,6 +1072,14 @@ on testMedia(theDocument)
 			my check("movie", {class of theMovie, position of theMovie, width of theMovie, count movies of theDocument, item style of theMovie}, {movie, {100, 100}, 200, 1, 1})
 			set theSound to make new audio clip at thePage with properties {file name:POSIX file "/System/Library/Sounds/Glass.aiff", position:{100, 400}}
 			my check("sound", {class of theSound, count audio clips of theDocument}, {audio clip, 1})
+			-- reached as iWork items, as by their kinds
+			set movie volume of theMovie to 60
+			set clip volume of theSound to 40
+			set theClasses to class of iWork items of thePage
+			repeat with i from 1 to count of theClasses
+				if item i of theClasses is movie then my check("movie as an iWork item", movie volume of iWork item i of thePage, 60)
+				if item i of theClasses is audio clip then my check("audio clip as an iWork item", clip volume of iWork item i of thePage, 40)
+			end repeat
 			try
 				make new movie at thePage with properties {file name:POSIX file "/etc/hosts"}
 				error "Drawables test failed: a movie made of text"

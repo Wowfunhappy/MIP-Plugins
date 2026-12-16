@@ -678,10 +678,9 @@ static BOOL IWSInsertionLine(id root, NSUInteger index, NSUInteger *pageIndex, d
     return found;
 }
 
-// An item put in the text to move with it sits in the column of its anchor,
-// at the top of its line: across from where a position given put it, or in
-// the middle of the column, but not past the column's sides.
-static void IWSFitInColumn(id proxy, BOOL centred)
+// An item put in the text to move with it, with no position, sits in the
+// middle of the column of its anchor, at the top of its line.
+static void IWSCentreInColumn(id proxy)
 {
     id info = [proxy info], attachment = [info owningAttachmentNoRecurse];
     NSUInteger index = [attachment findCharIndex];
@@ -689,8 +688,7 @@ static void IWSFitInColumn(id proxy, BOOL centred)
     double column = IWSColumnWidthAtCharIndex(IWSDocumentRoot(info), index);
     double width = [[proxy valueForKey:@"scriptWidth"] doubleValue];
     if (column <= 0) return;
-    double offset = centred ? round((column - width) / 2) : MIN([attachment hOffset], column - width);
-    offset = MAX(offset, 0);
+    double offset = MAX(round((column - width) / 2), 0);
     if ([attachment hOffsetType] == 0 && fabs(offset - [attachment hOffset]) < 0.01 && [attachment vOffsetType] == 0 && [attachment vOffset] == IWSAnchoredItemDrop) return;
     IWSAnchorAttachment(attachment, index, 0, offset, 0, IWSAnchoredItemDrop);
 }
@@ -803,7 +801,10 @@ static void IWSFitAsInserted(id proxy, BOOL sized)
 // The item is made on the page where that place is, by iWork's own "make",
 // and then put in the text there: inline, unless its placement is given.
 // One that moves with the text, given no position, is anchored where Insert
-// anchors it for an insertion point at that place (IWSInsertionLine).
+// anchors it for an insertion point at that place (IWSInsertionLine). Given
+// a position, it stays where that put it on the page, and is anchored to the
+// text there as Move with Text anchors it, which is also how a drag, or
+// setting its position (IWSChangeMovingItem), leaves it.
 // (Not in one group of commands: iWork sets the size of a new item as the
 // Arrange inspector would, which an open group gets in the way of. Undo
 // takes the item out of the text first, and then takes it away.)
@@ -841,20 +842,35 @@ static BOOL IWSMakeItemInText(NSCreateCommand *command)
     NSUInteger linePage = NSNotFound;
     double lineTop = 0, columnLeft = 0, columnWidth = 0;
     BOOL asInserted = placement == IWSPlacementMoving && !positioned && IWSInsertionLine(root, location, &linePage, &lineTop, &columnLeft, &columnWidth) && linePage == pageIndex;
+    // The answer of the make is the item's index among those of its kind on
+    // the page, which can name another of them (one that moves with the
+    // text); the new item is the one that the page didn't have.
+    id page = [pages objectAtIndex:pageIndex];
+    NSArray *before = [[page scriptAllItems] valueForKey:@"info"];
     id made = nil;
     IWSPlacementDeferred = YES;
     @try {
-        made = [[pages objectAtIndex:pageIndex] scriptHandleCreateCommand:command];
+        made = [page scriptHandleCreateCommand:command];
     }
     @finally {
         IWSPlacementDeferred = NO;
     }
-    id proxy = [made isKindOfClass:[NSScriptObjectSpecifier class]] ? [made objectsByEvaluatingSpecifier] : nil;
-    if (![proxy isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] || [command scriptErrorNumber] != noErr) return YES;
+    id proxy = nil;
+    for (id item in [page scriptAllItems]) {
+        if ([before indexOfObjectIdenticalTo:[item info]] == NSNotFound) proxy = item;
+    }
+    if (!made || ![proxy isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] || [command scriptErrorNumber] != noErr) return YES;
     id info = [proxy info];
     if (placement != IWSPlacementFixed) {
         id editor = IWSPagesCanvasEditor(proxy);
         IWSPerformGrouped(root, ^{
+            if (positioned && placement == IWSPlacementMoving) {
+                // (Fitting a chart moves the top of its frame with its legend.)
+                IWSFitAsInserted(proxy, sized);
+                [proxy setValue:keys[@"scriptPosition"] forKey:@"scriptPosition"];
+                [proxy setScriptPlacement:IWSPlacementMoving];
+                return;
+            }
             // Text wraps around the new item on its page, and the place it is
             // for may have gone on to the next page: there is no wrap until
             // the item is in the text.
@@ -884,7 +900,7 @@ static BOOL IWSMakeItemInText(NSCreateCommand *command)
             if (wrap != IWSWrapNone && (index == NSNotFound || placement == IWSPlacementMoving)) [editor setTextWrapType:(int)wrap forInfos:@[info]];
             if (index == NSNotFound) return;
             IWSFitAsInserted(proxy, sized);
-            if (placement == IWSPlacementMoving) IWSFitInColumn(proxy, !positioned);
+            if (placement == IWSPlacementMoving) IWSCentreInColumn(proxy);
         });
     }
     IWSSetCommandResult(command, [IWSDocumentItem(document, info) objectSpecifier]);
@@ -1609,6 +1625,18 @@ static BOOL IWSDeletePages(NSDeleteCommand *command)
     }];
     // So that the pages can be counted at once.
     [[root paginatedPageController] layoutThroughPageIndex:NSIntegerMax];
+    return YES;
+}
+
+// move page 3 of document 1 (or move current page of document 1): Cocoa
+// would remove the page and insert it again, which a document can't do,
+// and raise an exception.
+static BOOL IWSMovePages(NSMoveCommand *command)
+{
+    if (![[[command keySpecifier] key] isEqualToString:@"scriptAllPages"]) return NO;
+    id root = IWSDocumentRootForScriptObject([[command receiversSpecifier] objectsByEvaluatingSpecifier]);
+    if ([[root settings] hasBody]) IWSFail(errAEEventFailed, @"The pages of a document with body text come from its text. Move the text instead.");
+    else IWSFail(errAEEventFailed, @"A page can’t be moved.");
     return YES;
 }
 
@@ -2394,7 +2422,7 @@ static BOOL IWSDeleteTablesOfContents(NSDeleteCommand *command)
     IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteSections(command) || IWSDeletePages(command) || IWSDeleteFields(command) || IWSDeleteTablesOfContents(command) || IWSDeleteSectionMasterItems(command); });
     IWSRegisterCreator('cPag', ^id(NSCreateCommand *command, id container) { return IWSMakePage(command, container); });
     IWSRegisterCommandHandler([NSCreateCommand class], ^BOOL(id command) { return IWSMakeItemInText(command); });
-    IWSRegisterCommandHandler([NSMoveCommand class], ^BOOL(id command) { return IWSMoveInText(command) || IWSMoveToOrFromMaster(command); });
+    IWSRegisterCommandHandler([NSMoveCommand class], ^BOOL(id command) { return IWSMoveInText(command) || IWSMoveToOrFromMaster(command) || IWSMovePages(command); });
     IWSSectionMasterClass();
     IWSCopyMethods("IWSSectionMasters", "TPSection");
     IWSCopyMethods("IWSPageSectionMaster", "TPPageScriptInfoProxy");

@@ -1938,6 +1938,11 @@ typedef struct {
 // Cocoa Scripting: NSScriptSuiteRegistry, NSScriptDeclaredRecordTypeDescription
 - (id)_typeDescriptionForName:(NSString *)name suiteName:(NSString *)suiteName isValid:(BOOL *)valid;
 - (id)fieldDescriptionForAppleEventCode:(FourCharCode)code;
+// Cocoa Scripting: NSScriptClassDescription (a property or element of the
+// class or its superclasses, or of a subclass if asked)
+- (id)_propertyDescriptionForAppleEventCode:(FourCharCode)code checkSubclasses:(BOOL)checkSubclasses;
+// NSScriptAttributeDescription: the property's name in the dictionary
+- (NSString *)firstPresentableName;
 @end
 
 // Methods whose names system frameworks also use, with other types. Cast to

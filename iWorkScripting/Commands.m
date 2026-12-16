@@ -414,6 +414,80 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
     return YES;
 }
 
+// "a slide", "an iWork item"; and the text of rich text.
+static NSString *IWSClassPhrase(NSScriptClassDescription *description)
+{
+    NSString *name = [description className];
+    if (![name length] || [name isEqualToString:@"rich text"]) return @"text";
+    BOOL vowel = [@"aeiouAEIOU" rangeOfString:[name substringToIndex:1]].location != NSNotFound;
+    return [NSString stringWithFormat:@"%@ %@", vowel ? @"an" : @"a", name];
+}
+
+static NSString *IWSPropertyName(NSScriptClassDescription *description, NSString *key)
+{
+    id property = [description _propertyDescriptionForAppleEventCode:[description appleEventCodeForKey:key] checkSubclasses:NO];
+    return [property respondsToSelector:@selector(firstPresentableName)] ? [property firstPresentableName] : nil;
+}
+
+// delete <a property>: a property that names an element has been made the
+// element's own reference (Selection.m), and one that is text is emptied
+// (TextEditing.m). Of the rest, one that can be missing value is left to
+// what follows, as before: the item that the connected from of a line
+// names is deleted, a character style or the name reference of a series is
+// emptied. Cocoa would refuse the others only by saying that it can't set
+// the property to "any"; they are refused with what to do: a base slide or
+// a paragraph style is set to another, a document (the parent of an inline
+// image, the document of a window) is closed.
+- (BOOL)iws_refusesProperty
+{
+    NSPropertySpecifier *key = (NSPropertySpecifier *)[self keySpecifier];
+    if (![key isKindOfClass:[NSPropertySpecifier class]]) return NO;
+    NSScriptClassDescription *description = [key containerClassDescription];
+    // (Cocoa gives "every shape of slide 1" as a property specifier too.)
+    if ([[description toManyRelationshipKeys] containsObject:[key key]]) return NO;
+    NSString *property = IWSPropertyName(description, [key key]);
+    if (!property) return NO;
+    BOOL readOnly = [description isReadOnlyKey:[key key]];
+    if (!readOnly && [[[description typeForKey:[key key]] componentsSeparatedByString:@" | "] containsObject:@"missing value"]) return NO;
+    id containers = [self evaluatedReceivers];
+    id value = containers ? [key objectsByEvaluatingWithContainers:containers] : nil;
+    BOOL list = [value isKindOfClass:[NSArray class]];
+    id object = list ? [value firstObject] : value;
+    NSScriptClassDescription *objectDescription = [object respondsToSelector:@selector(objectSpecifier)] ? [[object objectSpecifier] keyClassDescription] : nil;
+    if ([objectDescription appleEventCode] == cDocument) {
+        IWSFail(errAENotModifiable, @"The %@ of %@ can’t be deleted; close the document instead.", property, IWSClassPhrase(description));
+        return YES;
+    }
+    if (readOnly) {
+        IWSFail(errAENotModifiable, @"The %@ of %@ can’t be deleted.", property, IWSClassPhrase(description));
+        return YES;
+    }
+    if (!objectDescription || IWSIsText(object)) return NO;
+    if (list) IWSFail(errAEEventFailed, @"The %@ of %@ can’t be deleted; set it instead.", property, IWSClassPhrase(description));
+    else IWSFail(errAEEventFailed, @"The %@ of %@ can’t be deleted; set it to another %@.", property, IWSClassPhrase(description), [objectDescription className]);
+    return YES;
+}
+
+// delete master slide 1, delete theme 1: elements that the dictionary gives
+// as ones that can't be deleted, and that no handler has deleted. Cocoa
+// would try, and raise an exception.
+- (BOOL)iws_refusesElements
+{
+    NSScriptObjectSpecifier *key = [self keySpecifier];
+    NSString *name = [key key];
+    if (!key || [key isKindOfClass:[NSPropertySpecifier class]] || ![name length] || ![[key containerClassDescription] isReadOnlyKey:name]) return NO;
+    id container = [IWSObjectList([self evaluatedReceivers]) firstObject];
+    NSString *capitalized = [[[name substringToIndex:1] uppercaseString] stringByAppendingString:[name substringFromIndex:1]];
+    if ([container respondsToSelector:NSSelectorFromString([NSString stringWithFormat:@"removeObjectFrom%@AtIndex:", capitalized])]) return NO;
+    if ([container respondsToSelector:NSSelectorFromString([NSString stringWithFormat:@"remove%@AtIndexes:", capitalized])]) return NO;
+    SEL remove = @selector(removeValueAtIndex:fromPropertyWithKey:);
+    // (The application's own way removes only documents and windows.)
+    if ([container isKindOfClass:[NSApplication class]] ? [@[@"orderedDocuments", @"orderedWindows"] containsObject:name] : [[container class] instanceMethodForSelector:remove] != [NSObject instanceMethodForSelector:remove]) return NO;
+    NSString *phrase = IWSClassPhrase([key keyClassDescription]);
+    IWSFail(errAENotModifiable, @"%@%@ can’t be deleted.", [[phrase substringToIndex:1] uppercaseString], [phrase substringFromIndex:1]);
+    return YES;
+}
+
 // delete shape 1 of slide 2: iWork selects each item and deletes it as the
 // Delete key does, on the slide or sheet that the window then shows. The
 // items a delete names (none of them a slide, sheet or page) are deleted in
@@ -436,11 +510,11 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
     if ([self iws_refusesLockedObjects]) return nil;
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject([self evaluatedReceivers]), ^{
-        if (IWSHandle([NSDeleteCommand class], self) || [self iws_findsNothing]) return;
+        if (IWSHandle([NSDeleteCommand class], self) || [self iws_findsNothing] || [self iws_refusesProperty]) return;
         NSArray *items = [self iws_items];
         if (items) {
             IWSDeleteItems(items);
-        } else {
+        } else if (![self iws_refusesElements]) {
             result = ZKOrig(id);
         }
     });

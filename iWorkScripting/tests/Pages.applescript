@@ -629,6 +629,21 @@ on testPageLayout(D)
 			on error message number n
 				if n is 9999 then error message
 			end try
+			-- The current page is a page like the others.
+			try
+				delete current page of D
+				my refused("current page deleted in a document with body text")
+			on error message number n
+				if n is 9999 then error message
+				my check("deleting the current page says what to do", message contains "Delete the text", true)
+			end try
+			try
+				move current page of D to end of pages of D
+				my refused("current page moved in a document with body text")
+			on error message number n
+				if n is 9999 then error message
+				my check("moving the current page says what to do", message contains "Move the text", true)
+			end try
 
 			set document body of D to false
 			my check("no body", {document body of D, count of pages of D, body text of D, count of shapes of page 1 of D, placement of shape 1 of D}, {false, 1, missing value, 1, fixed})
@@ -654,6 +669,10 @@ on testPageLayout(D)
 			my check("page deleted", {count of pages of D, class of iWork items of page 1 of D}, {5, {shape}})
 			delete page 1 of D
 			my check("page deleted with its items", {count of pages of D, count of shapes of D}, {4, 0})
+			-- The current page is the page shown, deleted as it is deleted by its number.
+			tell D to make new page
+			delete current page of D
+			my check("current page deleted", {count of pages of D, (current page of D) is not missing value}, {4, true})
 
 			-- Body text again: empty, in the sections that the pages were.
 			set document body of D to true
@@ -747,6 +766,13 @@ on testItemsInText(D)
 			my check("its title above its legend too", (item 2 of (get legend position of c2)) - (item 2 of (get position of c2)) > 10, true)
 			tell page 1 of D to set c3 to make new chart with properties {title showing:true, position:{72, 300}}
 			my check("chart made on a page", {placement of c3, width of c3, height of c3, legend position of c3}, {fixed, 400, 300, {92, 300}})
+			-- Made to move with the text at a position, on a page or at a place in the text: where it was put.
+			tell page 1 of D to set c4 to make new chart with properties {position:{80, 450}, placement:moving}
+			my check("moving chart made on a page", {placement of c4, position of c4}, {moving, {80, 450}})
+			set c5 to make new chart at after paragraph 2 of body text of D with properties {position:{80, 300}, width:200, height:150, placement:moving}
+			my check("moving chart made in the text at a position", {placement of c5, position of c5, width of c5, height of c5}, {moving, {80, 300}, 200, 150})
+			delete c5
+			delete c4
 			delete c3
 			delete c2
 			delete c1
@@ -844,6 +870,13 @@ on testItemsInText(D)
 			set rotation of img to 10
 			my check("turned image", {placement of img, rotation of img, (selection of D) as text}, {moving, 10, "30"})
 			set rotation of img to 0
+			-- Made with a position at a place in the text: put there, on the page of the place, and anchored where it
+			-- lands, as when it is dragged there or its position is set.
+			set lineTop to item 2 of (get position of paragraph 22 of body text of D)
+			set img to make new image at before paragraph 2 of body text of D with properties {file:theImage, width:50, placement:moving, position:{100, lineTop}}
+			set o to character offset of img
+			my check("image made at a position", {placement of img, position of img}, {moving, {100, lineTop}})
+			my check("anchored where it was put", o ≥ (character offset of paragraph 20 of body text of D) and o < (character offset of paragraph 22 of body text of D), true)
 			delete every image of D
 			my check("images deleted", {count of images of D, length of body text of D}, {0, n})
 			-- The Alpha of a picture whose outline the text follows.
@@ -867,6 +900,10 @@ on testItemsInText(D)
 			my check("image made on a page beside them", {placement of img, width of img, count of images of D}, {fixed, 55, 4})
 			delete every image of D
 			my check("images deleted again", {count of images of D, length of body text of D}, {0, n})
+			-- The body text deleted is emptied, as deleting every character of it empties it. (The shape made to move
+			-- with the text, anchored at its end, stays, as it does when the characters are deleted.)
+			delete body text of D
+			my check("body text deleted", {count of words of body text of D, length of body text of D < 2, count of pages of D}, {0, true, 1})
 		end using terms from
 	end tell
 	do shell script "rm -f " & quoted form of imagePath

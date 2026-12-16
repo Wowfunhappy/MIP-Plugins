@@ -3650,9 +3650,15 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
         if (properties[key]) layout[key] = properties[key];
     }
     [properties removeObjectsForKeys:[layout allKeys]];
+    // In Pages the chart is put in the text, or anchored to it, once it has
+    // its frame on the page: the frame of one that moves with the text is
+    // where its anchor puts it, and a new frame in the model is lost.
+    id placement = properties[@"scriptPlacement"];
+    [properties removeObjectForKey:@"scriptPlacement"];
     if ([properties count] && [command scriptErrorNumber] == noErr) [chart setScriptingProperties:properties];
     if (hasFrame && [command scriptErrorNumber] == noErr && IWSGetChartFrame(&frame, info, layout)) IWSSetChartFrame(info, frame);
     IWSSetChartProperties(command, chart, layout, IWSChartLegendKeys());
+    if (placement && [command scriptErrorNumber] == noErr) [chart setScriptingProperties:@{@"scriptPlacement": placement}];
     return [command scriptErrorNumber] == noErr ? [chart objectSpecifier] : nil;
 }
 

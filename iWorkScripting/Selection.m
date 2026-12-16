@@ -206,6 +206,70 @@ static BOOL IWSReplaceReferenceContainers(id specifier)
     return replaced;
 }
 
+#pragma mark Properties that name an element
+
+// "delete current slide of document 1", "duplicate active sheet of document
+// 1", "delete row of cell "B2" of table 1 of …": the property names an
+// element (of a document, a slide, a table), which delete, duplicate and
+// move act on as on the element itself ("delete slide 3 of document 1").
+// Cocoa would take the property for a value of its object: delete would
+// empty it, or refuse to for a property that can't be set, and duplicate
+// and move would refuse.
+//
+// A property names an element if its value is an object that has a
+// reference of its own, and either the property can't be set (parent,
+// containing page, row of a cell) or it says which of its object's own
+// elements is meant (current slide, active sheet, selection range). One
+// that can be set to something else that the object uses (base slide,
+// connected from, name reference) is about the object, and left to delete
+// (Commands.m); so is one whose value is a style, a master, a theme or a
+// template, which the object uses whatever the property.
+
+static BOOL IWSIsUsedClass(NSScriptClassDescription *description)
+{
+    static const FourCharCode used[] = { 'cPSt', 'cCSt', 'cLSt', 'KnMs', 'cSMs', 'Knth', 'tmpl' };
+    for (NSUInteger index = 0; index < sizeof(used) / sizeof(used[0]); index++) {
+        if ([description appleEventCode] == used[index]) return YES;
+    }
+    return NO;
+}
+
+static BOOL IWSHasElementsOfClass(NSScriptClassDescription *description, NSScriptClassDescription *elementDescription)
+{
+    for (NSString *key in [description toManyRelationshipKeys]) {
+        NSScriptClassDescription *each = (NSScriptClassDescription *)[description classDescriptionForKey:key];
+        if (each && IWSIsOfClassDescription(elementDescription, each)) return YES;
+    }
+    return NO;
+}
+
+// The references of the elements a property names (each once, for "parent
+// of every shape of slide 1"); nil if it names none. (Cocoa gives "every
+// shape of slide 1" as a property specifier too, of the elements' key.)
+static NSArray *IWSElementsOfProperty(NSScriptObjectSpecifier *specifier)
+{
+    if (![specifier isKindOfClass:[NSPropertySpecifier class]]) return nil;
+    NSScriptClassDescription *description = [specifier containerClassDescription];
+    NSString *key = [specifier key];
+    if (!description || !key || [[description toManyRelationshipKeys] containsObject:key] || [[description typeForKey:key] isEqualToString:@"any"]) return nil;
+    BOOL readOnly = [description isReadOnlyKey:key];
+    id value = [specifier objectsByEvaluatingSpecifier];
+    [specifier setEvaluationErrorNumber:NSNoSpecifierError];
+    NSMutableArray *objects = [NSMutableArray array], *references = [NSMutableArray array];
+    for (id object in [value isKindOfClass:[NSArray class]] ? value : value ? @[value] : @[]) {
+        if ([objects indexOfObjectIdenticalTo:object] != NSNotFound) continue;
+        NSScriptObjectSpecifier *reference = [object respondsToSelector:@selector(objectSpecifier)] ? [object objectSpecifier] : nil;
+        if (!reference || [reference isKindOfClass:[NSPropertySpecifier class]]) return nil;
+        NSScriptClassDescription *objectDescription = [reference keyClassDescription];
+        // A document is closed, not deleted (Commands.m).
+        if (!objectDescription || IWSIsUsedClass(objectDescription) || [objectDescription appleEventCode] == cDocument) return nil;
+        if (!readOnly && !IWSHasElementsOfClass(description, objectDescription)) return nil;
+        [objects addObject:object];
+        [references addObject:reference];
+    }
+    return [references count] ? references : nil;
+}
+
 @interface IWSReferenceCommand : NSObject
 @end
 
@@ -226,9 +290,12 @@ static BOOL IWSReplaceReferenceContainers(id specifier)
     // "count characters of selection of document 1", "delete selection of
     // document 1": a command other than get and set, which are about the
     // property itself, is sent to what it refers to.
+    BOOL eachOnItsOwn = [command isKindOfClass:[NSDeleteCommand class]] || [command isKindOfClass:[NSCloneCommand class]] || [command isKindOfClass:[NSMoveCommand class]];
     NSArray *references = nil;
     if (![command isKindOfClass:[NSGetCommand class]] && ![command isKindOfClass:[NSSetCommand class]]) {
         references = IWSReferencesInValue(IWSValueOfAnyProperty(target));
+        // "delete current slide of document 1": what such a property names.
+        if (!references && eachOnItsOwn) references = IWSElementsOfProperty(target);
         if ([references count] == 1) {
             target = references[0];
             replaced = YES;
@@ -238,7 +305,6 @@ static BOOL IWSReplaceReferenceContainers(id specifier)
     if (replaced) [command setReceiversSpecifier:target];
     else if (apart) [key setContainerSpecifier:nil];
     for (id argument in [[command arguments] allValues]) IWSReplaceReferenceContainers(argument);
-    BOOL eachOnItsOwn = [command isKindOfClass:[NSDeleteCommand class]] || [command isKindOfClass:[NSCloneCommand class]] || [command isKindOfClass:[NSMoveCommand class]];
     if ([references count] > 1 && eachOnItsOwn) return [self iws_performForEachReference:references];
     return ZKOrig(id);
 }

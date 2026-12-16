@@ -4663,6 +4663,21 @@ IWS_TABLE_FLAG(RightToLeft, TSTTableWritingDirection)
 + (void)load
 {
     IWSAddMethods("IWSTable", "TMAScriptTableInfoProxy");
+    // delete range "B2:C3" of table 1 (or delete selection range of table
+    // 1): the cells of a table stay, and iWork would say only that it can't
+    // get the range.
+    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL (id command) {
+        NSString *key = [[command keySpecifier] key];
+        if ([key isEqualToString:@"scriptRanges"]) {
+            IWSFail(errAEEventFailed, @"A range of cells can’t be deleted; clear it, or delete its rows or columns.");
+            return YES;
+        }
+        if ([key isEqualToString:@"scriptMergedRanges"]) {
+            IWSFail(errAEEventFailed, @"A merged range can’t be deleted; unmerge it, or clear it.");
+            return YES;
+        }
+        return NO;
+    });
 }
 
 @end

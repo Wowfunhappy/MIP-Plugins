@@ -664,6 +664,10 @@ tell application "Numbers"
 			delete row 3 of T
 			my check("rows after delete", row count of T, n + 1)
 			my check("values still in place", value of cell "B2" of T, 12.5)
+			-- The row of a cell, deleted, is that row.
+			tell T to make new row at after row 2 with data {"gone"}
+			delete row of cell "A3" of T
+			my check("the row of a cell deleted", {row count of T, value of cell "B2" of T, value of cell "A3" of T is "gone"}, {n + 1, 12.5, false})
 
 			-- clear, without selecting.
 			set selection range of T to range "A1:A2" of T
@@ -973,6 +977,18 @@ tell application "Numbers"
 				if n is not -1728 or message does not contain "A1:Z99" then error "Tables test, no such range: " & n & ", " & message
 			end try
 			my check("nothing was deleted", {row count of S, column count of S}, {10, 5})
+			-- A range of cells isn't deleted, by its name or as the cell range of a table.
+			repeat with i from 1 to 2
+				try
+					if i is 1 then delete range "A1:B2" of S
+					if i is 2 then delete cell range of S
+					error "Tables test, range deleted: no error" number 9999
+				on error message number n
+					if n is 9999 then error message
+					if message does not contain "delete its rows or columns" then error "Tables test, range deleted " & i & ": " & message
+				end try
+			end repeat
+			my check("nothing was deleted for a range", {row count of S, column count of S}, {10, 5})
 			
 			-- A count that can't be says what can.
 			try

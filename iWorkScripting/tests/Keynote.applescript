@@ -376,6 +376,48 @@ on testSlidesInView(theDocument)
 			set current slide of theDocument to slide 2 of theDocument
 			delete slide 2 of theDocument
 			my check("a slide shown, deleted", {count of slides of theDocument, current slide of theDocument}, {4, slide 2 of theDocument})
+
+			-- The current slide is the slide shown: delete, duplicate and move act on it.
+			make new slide at after slide 1 of theDocument with properties {base slide:master slide "Blank" of theDocument}
+			set current slide of theDocument to slide 2 of theDocument
+			delete current slide of theDocument
+			my check("the current slide deleted", {count of slides of theDocument, current slide of theDocument, name of base slide of every slide of theDocument}, {4, slide 2 of theDocument, {"Title & Bullets", "Quote", "Blank", "Photo"}})
+			duplicate current slide of theDocument
+			my check("the current slide duplicated", {count of slides of theDocument, name of base slide of every slide of theDocument, current slide of theDocument}, {5, {"Title & Bullets", "Quote", "Blank", "Photo", "Quote"}, slide 2 of theDocument})
+			delete slide 5 of theDocument
+			move current slide of theDocument to end of slides of theDocument
+			my check("the current slide moved", {name of base slide of every slide of theDocument, current slide of theDocument}, {{"Title & Bullets", "Blank", "Photo", "Quote"}, slide 4 of theDocument})
+			move current slide of theDocument to after slide 1 of theDocument
+			my check("the current slide moved back", {name of base slide of every slide of theDocument, current slide of theDocument}, {{"Title & Bullets", "Quote", "Blank", "Photo"}, slide 2 of theDocument})
+			-- What a slide uses isn't deleted with it, and the master isn't deleted for it.
+			set masterCount to count of master slides of theDocument
+			try
+				delete base slide of slide 2 of theDocument
+				error "Keynote test failed: base slide deleted"
+			on error message number errorNumber
+				my checkFailed("base slide deleted", errorNumber)
+				if message does not contain "set it to another master slide" then error "Keynote test failed: deleting the base slide doesn't say what to do"
+			end try
+			try
+				delete document theme of theDocument
+				error "Keynote test failed: document theme deleted"
+			on error message number errorNumber
+				my checkFailed("document theme deleted", errorNumber)
+				if message does not contain "set it to another theme" then error "Keynote test failed: deleting the document theme doesn't say what to do"
+			end try
+			try
+				delete master slide 1 of theDocument
+				error "Keynote test failed: master slide deleted"
+			on error message number errorNumber
+				my check("master slide deleted", {errorNumber, message}, {-10003, "A master slide can’t be deleted."})
+			end try
+			try
+				delete theme 1
+				error "Keynote test failed: theme deleted"
+			on error message number errorNumber
+				my check("theme deleted", {errorNumber, message}, {-10003, "A theme can’t be deleted."})
+			end try
+			my check("nothing deleted for them", {count of slides of theDocument, name of base slide of slide 2 of theDocument, count of master slides of theDocument}, {4, "Quote", masterCount})
 			set current slide of theDocument to slide 1 of theDocument
 		end using terms from
 	end tell
@@ -1079,6 +1121,12 @@ on testMedia(theDocument)
 			my check("make audio clip", {file name, clip volume, repetition method} of audio clip 1 of theSlide, {"Glass.aiff", 30, none})
 			set clip volume of audio clip 1 of theSlide to 55
 			my check("set clip volume", clip volume of audio clip 1 of theSlide, 55)
+			-- reached as iWork items, as by their kinds
+			set theClasses to class of iWork items of theSlide
+			repeat with i from 1 to count of theClasses
+				if item i of theClasses is movie then my check("movie as an iWork item", {movie volume, repetition method} of iWork item i of theSlide, {70, loop back and forth})
+				if item i of theClasses is audio clip then my check("audio clip as an iWork item", clip volume of iWork item i of theSlide, 55)
+			end repeat
 			try
 				make new movie at theSlide with properties {file name:POSIX file soundPath}
 				error "Keynote test failed: a sound made into a movie"
@@ -1203,6 +1251,12 @@ on testNotes(theDocument)
 			my check("make after a range of notes", {count of paragraphs of presenter notes of theSlide, (paragraph 2 of presenter notes of theSlide) as text}, {5, "inserted"})
 			delete characters 1 thru 7 of presenter notes of theSlide
 			my check("delete a range of notes", {count of paragraphs of presenter notes of theSlide, (paragraph 1 of presenter notes of theSlide) as text, (paragraph 3 of presenter notes of theSlide) as text}, {5, "", " remarks"})
+			-- the notes deleted: they are emptied, and the slide keeps them
+			set savedNotes to presenter notes of theSlide
+			set slideCount to count of slides of theDocument
+			delete presenter notes of theSlide
+			my check("delete the notes", {presenter notes of theSlide as text, count of slides of theDocument}, {"", slideCount})
+			set presenter notes of theSlide to savedNotes
 
 			-- changing text doesn't take the window to it
 			my check("current slide kept by changes to notes", current slide of theDocument, shownSlide)

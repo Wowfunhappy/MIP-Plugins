@@ -90,6 +90,28 @@ tell application "Numbers"
 			set active sheet of D to sheet "Gone" of D
 			delete sheet "Gone" of D
 			my check("the sheet shown, deleted", {name of active sheet of D, count of sheets of D}, {"One", sheetCount})
+			-- The active sheet is the sheet shown: delete, duplicate and move act on it, as on the sheet by its name.
+			make new sheet at after sheet "One" of D with properties {name:"Gone"}
+			set active sheet of D to sheet "Gone" of D
+			duplicate active sheet of D
+			my check("the active sheet duplicated", {name of active sheet of D, count of sheets of D}, {"Gone", sheetCount + 2})
+			set theNames to name of sheets of D
+			repeat with i from 1 to count of theNames
+				if item i of theNames is "Gone" then set goneIndex to i
+			end repeat
+			delete sheet (goneIndex + 1) of D
+			move active sheet of D to end of sheets of D
+			my check("the active sheet moved", {name of last sheet of D, name of active sheet of D}, {"Gone", "Gone"})
+			move active sheet of D to after sheet "One" of D
+			delete active sheet of D
+			my check("the active sheet deleted", {name of active sheet of D, count of sheets of D, name of sheets of D contains "Gone"}, {"One", sheetCount, false})
+			try
+				delete document template of D
+				error "Numbers test, delete the document template: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+				my check("delete the document template", {n, message}, {-10003, "The document template of a document can’t be deleted."})
+			end try
 			set active sheet of D to sheet "Last" of D
 			
 			-- page settings

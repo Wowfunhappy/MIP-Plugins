@@ -1946,6 +1946,93 @@ BOOL IWSSetsWithInspector(id proxy, NSString *key)
 
 @end
 
+#pragma mark - Items reached as iWork items
+
+// column count of iWork item 2 of document 1
+// Cocoa reads a property, or elements, of "iWork item 2" as those of the
+// class iWork item. When that class has no such property, it takes the term
+// from the first of its subclasses that has one, which may be another
+// property of the same code (a shape's column count is that of its text);
+// and it then won't get a property of an object whose class, to it, hasn't
+// got one. What "iWork item 2" is (a table) is seen here, as the event is
+// read, and its class is the one the property is taken from, as it is for
+// "table 1". Several objects ("every iWork item") are taken as their class
+// when they all have the property under the same key.
+
+// The container of a property or of elements, as Cocoa reads it from an
+// event (a structure of Foundation's own): its specifier, its class, and
+// whether it is the container of a range or the object a whose clause
+// tests, which have no specifier.
+typedef struct {
+    __unsafe_unretained NSScriptObjectSpecifier *specifier;
+    __unsafe_unretained NSScriptClassDescription *classDescription;
+    BOOL isRangeContainer;
+    BOOL isTestedObject;
+} IWSSpecifierContainer;
+
+// Evaluates a specifier with nothing left behind: errors that it, or the
+// command being performed, ends up with are taken back.
+static id IWSQuietlyEvaluate(NSScriptObjectSpecifier *specifier)
+{
+    NSScriptCommand *command = [NSScriptCommand currentCommand];
+    NSInteger number = [command scriptErrorNumber];
+    NSString *message = [command scriptErrorString];
+    id objects = [specifier objectsByEvaluatingSpecifier];
+    if ([command scriptErrorNumber] != number) {
+        [command setScriptErrorNumber:(int)number];
+        [command setScriptErrorString:message];
+    }
+    for (NSScriptObjectSpecifier *each = specifier; each; each = [each containerSpecifier]) {
+        [each setEvaluationErrorNumber:NSNoSpecifierError];
+    }
+    return objects;
+}
+
+// The class that a property or elements of these objects are to be read
+// from, if not the general class that the specifier gives them.
+static NSScriptClassDescription *IWSParticularClass(id objects, NSScriptClassDescription *general, FourCharCode code)
+{
+    if (!objects) return nil;
+    if (![objects isKindOfClass:[NSArray class]]) objects = @[objects];
+    NSScriptClassDescription *particular = nil;
+    NSString *key = nil;
+    for (id object in objects) {
+        NSScriptClassDescription *each = (NSScriptClassDescription *)[object classDescription];
+        if (![each isKindOfClass:[NSScriptClassDescription class]]) return nil;
+        id property = [each _propertyDescriptionForAppleEventCode:code checkSubclasses:NO];
+        if (!property || (key && ![[property key] isEqualToString:key])) return nil;
+        if (!particular) particular = each;
+        key = [property key];
+    }
+    return particular == general ? nil : particular;
+}
+
+@interface IWSSubclassProperty : NSObject
+@end
+
+@implementation IWSSubclassProperty
+
++ (BOOL)_fromContainerInfo:(const IWSSpecifierContainer *)container andKeyCode:(FourCharCode)code getAdjustedContainerInfo:(IWSSpecifierContainer *)adjusted andKey:(__unsafe_unretained id *)key
+{
+    NSScriptClassDescription *general = container->classDescription;
+    if (container->specifier && general && ![general _propertyDescriptionForAppleEventCode:code checkSubclasses:NO]) {
+        NSScriptClassDescription *particular = IWSParticularClass(IWSQuietlyEvaluate(container->specifier), general, code);
+        if (particular) {
+            IWSSpecifierContainer narrowed = *container;
+            narrowed.classDescription = particular;
+            return ZKOrig(BOOL, &narrowed, code, adjusted, key);
+        }
+    }
+    return ZKOrig(BOOL, container, code, adjusted, key);
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSSubclassProperty", "NSScriptObjectSpecifier");
+}
+
+@end
+
 #pragma mark - Stacking order and groups
 
 // Answers a move or duplicate command with references to the items where

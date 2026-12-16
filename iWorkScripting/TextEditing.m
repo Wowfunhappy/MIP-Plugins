@@ -236,9 +236,27 @@ static BOOL IWSGatherRange(NSSetCommand *command)
 
 #pragma mark - delete
 
+// delete body text of document 1, delete object text of shape 1, delete
+// presenter notes of slide 2: the text is emptied, as setting it to ""
+// empties it.
+static BOOL IWSDeleteTextProperty(NSDeleteCommand *command, id object)
+{
+    id value = object ? [[command keySpecifier] objectsByEvaluatingWithContainers:object] : nil;
+    NSArray *texts = [value isKindOfClass:[NSArray class]] ? value : value ? @[value] : @[];
+    if (![texts count]) return NO;
+    for (id text in texts) {
+        if (!IWSIsText(text)) return NO;
+    }
+    for (id text in texts) IWSReplaceText([text storage], [text storageRange], @"");
+    return YES;
+}
+
 static BOOL IWSDeleteText(NSDeleteCommand *command)
 {
     id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    // (Cocoa gives "every word of …" as a property specifier too.)
+    NSScriptObjectSpecifier *key = [command keySpecifier];
+    if ([key isKindOfClass:[NSPropertySpecifier class]] && ![[[key containerClassDescription] toManyRelationshipKeys] containsObject:[key key]]) return IWSDeleteTextProperty(command, text);
     NSArray *elements = IWSTextElements([command keySpecifier], text);
     if (![elements count]) return NO;
     id storage = [text storage];
