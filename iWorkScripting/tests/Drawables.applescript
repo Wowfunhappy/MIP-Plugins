@@ -447,6 +447,14 @@ on testItems(theDocument)
 			my check("ends of a line set together", {start point, end point} of otherLine, {{100, 100}, {300, 100}})
 			set properties of otherLine to properties of theLine
 			my check("a line made like another", {start point, end point, stroke type} of otherLine, {start point, end point, stroke type} of theLine)
+			-- Items of several kinds: each is given what it has.
+			set mixedText to make new text item at theSlide with properties {object text:"Before"}
+			set opacity of theImage to 60
+			set opacity of mixedText to 60
+			set properties of every iWork item of theSlide whose opacity is 60 to {object text:"After", opacity:70}
+			my check("items of several kinds", {object text of mixedText as text, opacity of mixedText, opacity of theImage}, {"After", 70, 70})
+			set opacity of theImage to 100
+			delete mixedText
 			-- An image's properties given to a shape: those it has.
 			set theCopy to make new shape at theSlide
 			set properties of theCopy to properties of theImage

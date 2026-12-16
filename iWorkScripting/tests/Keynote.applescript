@@ -724,6 +724,16 @@ on testBuilds(theDocument)
 			my check("effects in order", effect of every build of theSlide, {"Dissolve", "Move In", "Disappear", "Pop"})
 			set theProperties to properties of build 2 of theSlide
 			my check("build properties", {class, effect, target} of theProperties, {build, "Move In", shape 2 of theSlide})
+			-- Of several slides: a list for each slide.
+			set buildsBefore to count of builds of theSlide
+			set firstNew to (count of slides of theDocument) + 1
+			repeat 2 times
+				set otherSlide to make new slide at end of theDocument
+				tell otherSlide to make new build with properties {target:(make new shape), effect:"Dissolve"}
+			end repeat
+			delete every build of slides firstNew thru (firstNew + 1) of theDocument
+			my check("builds of several slides deleted", {count of builds of slide firstNew of theDocument, count of builds of slide (firstNew + 1) of theDocument, count of builds of theSlide}, {0, 0, buildsBefore})
+			delete slides firstNew thru (firstNew + 1) of theDocument
 
 			-- errors
 			try
@@ -1006,6 +1016,12 @@ on testComments(theDocument)
 			my check("delete comment", text of every comment of theSlide, {"First note", "Third"})
 			delete every comment of theSlide
 			my check("delete every comment", count of comments of theSlide, 0)
+			-- Of every slide: a list for each slide.
+			repeat with eachSlide in (get slides 1 thru 2 of theDocument)
+				tell eachSlide to make new comment with properties {text:"To go"}
+			end repeat
+			delete every comment of every slide of theDocument
+			my check("delete every comment of every slide", {count of comments of slide 1 of theDocument, count of comments of slide 2 of theDocument}, {0, 0})
 			my check("items untouched", count of iWork items of theSlide, itemCount)
 
 			-- An item has one comment at most, which isn't one of its slide's.
@@ -1287,6 +1303,15 @@ on testExport(theDocument)
 			export theDocument to POSIX file (exportFolder & "outline.pdf") as PDF with properties {export style:Outline}
 			export theDocument to POSIX file (exportFolder & "range.pdf") as PDF with properties {slide range:{1, 2}, PDF image quality:Best}
 			export theDocument to POSIX file (exportFolder & "locked.pdf") as PDF with properties {export style:Handouts, password:"secret", password hint:"A word"}
+			-- A folder is no file to write over.
+			do shell script "mkdir -p " & quoted form of (exportFolder & "folder") & "; touch " & quoted form of (exportFolder & "folder/kept")
+			try
+				export theDocument to POSIX file (exportFolder & "folder") as PDF with properties {export style:Handouts}
+				error "Keynote test failed: a printed PDF exported over a folder"
+			on error message number errorNumber
+				if message starts with "Keynote test failed" then error message
+			end try
+			my check("a folder kept", (do shell script "ls " & quoted form of (exportFolder & "folder")), "kept")
 			try
 				export theDocument to POSIX file (exportFolder & "five.pdf") as PDF with properties {export style:grid, slides per page:5}
 				error "Keynote test failed: a grid of 5 slides per page exported"

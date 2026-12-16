@@ -206,10 +206,17 @@ static NSString *IWSTemplateWord(void)
 // one, the pages are written anew to an encrypted PDF.
 static BOOL IWSSavePrintedPDF(NSURL *printed, NSURL *url, NSString *password, NSError **error)
 {
-    NSFileManager *files = [NSFileManager defaultManager];
+    // A folder is no file to write over; a file is written over only once
+    // the new pages are read. (The app may write to that file alone, not
+    // beside it, so it is written in place.)
+    NSNumber *isFolder = nil;
+    if ([url getResourceValue:&isFolder forKey:NSURLIsDirectoryKey error:NULL] && [isFolder boolValue]) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteFileExistsError userInfo:@{NSURLErrorKey: url, NSLocalizedDescriptionKey: @"A PDF is exported to a file, not to a folder."}];
+        return NO;
+    }
     if (![password length]) {
-        [files removeItemAtURL:url error:NULL];
-        return [files copyItemAtURL:printed toURL:url error:error];
+        NSData *pages = [NSData dataWithContentsOfURL:printed options:0 error:error];
+        return pages && [pages writeToURL:url options:0 error:error];
     }
     CGPDFDocumentRef pdf = CGPDFDocumentCreateWithURL((__bridge CFURLRef)printed);
     NSDictionary *info = @{(__bridge id)kCGPDFContextUserPassword: password, (__bridge id)kCGPDFContextOwnerPassword: password};

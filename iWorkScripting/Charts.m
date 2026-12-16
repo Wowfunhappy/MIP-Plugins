@@ -3274,23 +3274,39 @@ static id IWSMakeChartSeries(NSCreateCommand *command, id container)
 // chart, as when it is deleted in Edit Data References (and its custom
 // error bars with it); a chart with data of its own loses the series' rows
 // or columns, as in the Chart Data editor. A chart keeps one series at least.
+static void IWSDeleteSeriesOfChart(id container, id doomed);
+
 static BOOL IWSDeleteChartSeries(NSDeleteCommand *command)
 {
     if (![[[command keySpecifier] key] isEqualToString:@"scriptSeries"]) return NO;
-    id container = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
-    if ([container isKindOfClass:[NSArray class]]) container = [container firstObject];
-    if (![container isKindOfClass:NSClassFromString(@"TMAScriptChartInfoProxy")]) return NO;
-    id doomed = [[command keySpecifier] objectsByEvaluatingWithContainers:container];
-    // No such series: the error is the one getting it gives.
-    if (!doomed) return NO;
-    if (![doomed isKindOfClass:[NSArray class]]) doomed = @[doomed];
+    id containers = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    if (![containers isKindOfClass:[NSArray class]]) containers = containers ? @[containers] : @[];
+    if (![containers count]) return NO;
+    // series 2 of every chart of sheet 1: of each of them, all there first.
+    NSMutableArray *doomedOfEach = [NSMutableArray array];
+    for (id container in containers) {
+        if (![container isKindOfClass:NSClassFromString(@"TMAScriptChartInfoProxy")]) return NO;
+        id doomed = [[command keySpecifier] objectsByEvaluatingWithContainers:container];
+        // No such series: the error is the one getting it gives.
+        if (!doomed) return NO;
+        [doomedOfEach addObject:[doomed isKindOfClass:[NSArray class]] ? doomed : @[doomed]];
+    }
+    [containers enumerateObjectsUsingBlock:^(id container, NSUInteger index, BOOL *stop) {
+        IWSDeleteSeriesOfChart(container, doomedOfEach[index]);
+        if ([command scriptErrorNumber] != noErr) *stop = YES;
+    }];
+    return YES;
+}
+
+static void IWSDeleteSeriesOfChart(id container, id doomed)
+{
     id info = [container info], chart = IWSChartOfInfo(info), root = IWSDocumentRoot(info);
-    if ([container isLocked]) { IWSFail(errAEEventFailed, @"You can't change a locked iWork item."); return YES; }
+    if ([container isLocked]) { IWSFail(errAEEventFailed, @"You can't change a locked iWork item."); return; }
     NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
     for (IWSChartSeries *series in doomed) [indexes addIndex:series.index];
-    if ([indexes count] >= [[chart model] numberOfSeries]) { IWSFail(errAEEventFailed, @"A chart must keep at least one series."); return YES; }
+    if ([indexes count] >= [[chart model] numberOfSeries]) { IWSFail(errAEEventFailed, @"A chart must keep at least one series."); return; }
     BOOL usesCells = IWSChartFormulaMediator(chart) != nil;
-    if (usesCells && !IWSChartLinkedMediator(chart)) { IWSFail(errAEEventFailed, @"This chart has no cells to show yet; set its data to a range of a table first."); return YES; }
+    if (usesCells && !IWSChartLinkedMediator(chart)) { IWSFail(errAEEventFailed, @"This chart has no cells to show yet; set its data to a range of a table first."); return; }
     for (NSUInteger index = [indexes lastIndex]; index != NSNotFound; index = [indexes indexLessThanIndex:index]) {
         if (usesCells) {
             id mediator = IWSChartLinkedMediator(chart);
@@ -3330,7 +3346,6 @@ static BOOL IWSDeleteChartSeries(NSDeleteCommand *command)
             }
         }
     }
-    return YES;
 }
 
 #pragma mark - Fills of parts

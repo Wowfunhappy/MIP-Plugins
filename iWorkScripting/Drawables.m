@@ -2440,7 +2440,9 @@ NSURL *IWSFileForData(id data)
         // (Data that has no digest is written each time.)
         [key setString:[[NSProcessInfo processInfo] globallyUniqueString]];
     }
-    NSString *name = [data filename] ?: @"Image";
+    // The name is the document's to give: only a name, never a path.
+    NSString *name = [[data filename] lastPathComponent];
+    if (![name length] || [name hasPrefix:@"."] || [name rangeOfString:@"/"].location != NSNotFound || [name rangeOfString:@":"].location != NSNotFound) name = @"Image";
     NSURL *url = copies[key][name];
     if (url && [url checkResourceIsReachableAndReturnError:NULL]) return url;
     NSString *folder = [NSString stringWithFormat:@"%@iWork Scripting %d/%@", NSTemporaryDirectory(), getpid(), key];

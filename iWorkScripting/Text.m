@@ -82,10 +82,13 @@ NSArray *IWSTextObjectsFromLast(id value, NSUInteger (^location)(id text))
         NSUInteger a = at(one), b = at(other);
         return a > b ? NSOrderedAscending : a < b ? NSOrderedDescending : NSOrderedSame;
     }];
+    // (The same one may be named twice: a header shared by two sections.)
     NSMutableArray *once = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
     for (id text in texts) {
-        id last = [once lastObject];
-        if (last && [last storage] == [text storage] && at(last) == at(text)) continue;
+        NSString *place = [NSString stringWithFormat:@"%p %lu", (__bridge void *)[text storage], (unsigned long)at(text)];
+        if ([seen containsObject:place]) continue;
+        [seen addObject:place];
         [once addObject:text];
     }
     return once;

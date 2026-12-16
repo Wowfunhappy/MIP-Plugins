@@ -442,39 +442,91 @@ static BOOL IWSIsMissingAlready(id object, id value, NSString *key)
     return YES;
 }
 
-// set properties of … to a record: the properties that can't be set (the
-// class and parent that the properties of another object give), and those
-// that the object doesn't have (an image's, given to a shape), are taken
-// out of it before Cocoa reads it, as it can't read some of them at all.
-- (void)iws_dropPropertiesNotToSet
+// The record of set properties of … to {…}; nil for anything else. (A
+// record with a class comes as a descriptor of that class; a reference, a
+// place and the like are records too, and aren't these.)
+static NSAppleEventDescriptor *IWSPropertiesRecord(NSScriptCommand *command)
 {
-    if (![[[self keySpecifier] key] isEqualToString:@"scriptingProperties"]) return;
-    NSAppleEventDescriptor *value = [[self arguments] objectForKey:@"Value"];
-    // (A record with a class comes as a descriptor of that class; a
-    // reference, a place and the like are records too, and aren't these.)
-    if (![value isKindOfClass:[NSAppleEventDescriptor class]] || !AECheckIsRecord([value aeDesc])) return;
+    if (![[[(NSSetCommand *)command keySpecifier] key] isEqualToString:@"scriptingProperties"]) return nil;
+    NSAppleEventDescriptor *value = [[command arguments] objectForKey:@"Value"];
+    if (![value isKindOfClass:[NSAppleEventDescriptor class]] || !AECheckIsRecord([value aeDesc])) return nil;
     const DescType references[] = { typeObjectSpecifier, typeInsertionLoc, typeRangeDescriptor, typeCompDescriptor, typeLogicalDescriptor, typeWhoseDescriptor, typeWhoseRange };
     for (size_t i = 0; i < sizeof(references) / sizeof(*references); i++) {
-        if ([value descriptorType] == references[i]) return;
+        if ([value descriptorType] == references[i]) return nil;
     }
-    id receiver = [IWSObjectList([self evaluatedReceivers]) firstObject];
-    NSScriptClassDescription *description = (NSScriptClassDescription *)[receiver classDescription];
-    if (![description respondsToSelector:@selector(isReadOnlyKey:)]) return;
+    return value;
+}
+
+// The record without the properties that can't be set (the class and
+// parent that the properties of another object give) and those that this
+// kind of object doesn't have (an image's, given to a shape).
+static NSAppleEventDescriptor *IWSSettablePartOfRecord(NSAppleEventDescriptor *value, NSScriptClassDescription *description, BOOL *dropped)
+{
     NSAppleEventDescriptor *record = [NSAppleEventDescriptor recordDescriptor];
-    BOOL dropped = NO;
     for (NSInteger index = 1; index <= [value numberOfItems]; index++) {
         AEKeyword keyword = [value keywordForDescriptorAtIndex:index];
         NSString *key = [description keyWithAppleEventCode:keyword];
         if (keyword != pClass && keyword != 'usrf' && (!key || [description isReadOnlyKey:key])) {
-            dropped = YES;
+            *dropped = YES;
             continue;
         }
         [record setDescriptor:[value descriptorAtIndex:index] forKeyword:keyword];
     }
+    return record;
+}
+
+static NSArray *IWSDescriptionsOfReceivers(NSScriptCommand *command)
+{
+    NSMutableArray *descriptions = [NSMutableArray array];
+    for (id receiver in IWSObjectList([command evaluatedReceivers])) {
+        NSScriptClassDescription *description = (NSScriptClassDescription *)[receiver classDescription];
+        if (![description respondsToSelector:@selector(isReadOnlyKey:)]) return nil;
+        if (![descriptions containsObject:description]) [descriptions addObject:description];
+    }
+    return descriptions;
+}
+
+// set properties of … to a record, for objects of one kind: what they
+// can't be given is taken out before Cocoa reads it, as it can't read some
+// of it at all.
+- (void)iws_dropPropertiesNotToSet
+{
+    NSAppleEventDescriptor *value = IWSPropertiesRecord(self);
+    NSArray *descriptions = value ? IWSDescriptionsOfReceivers(self) : nil;
+    if ([descriptions count] != 1) return;
+    BOOL dropped = NO;
+    NSAppleEventDescriptor *record = IWSSettablePartOfRecord(value, [descriptions firstObject], &dropped);
     if (!dropped) return;
     NSMutableDictionary *arguments = [[self arguments] mutableCopy];
     [arguments setObject:record forKey:@"Value"];
     [self setArguments:arguments];
+}
+
+// For objects of several kinds (every iWork item of a slide), each is given
+// what it has of the record: Cocoa reads the whole record for each, and
+// fails for one that lacks any of it.
+- (BOOL)iws_setPropertiesOfEachKind
+{
+    NSAppleEventDescriptor *value = IWSPropertiesRecord(self);
+    if (!value || [IWSDescriptionsOfReceivers(self) count] < 2) return NO;
+    for (id receiver in IWSObjectList([self evaluatedReceivers])) {
+        BOOL dropped = NO;
+        NSAppleEventDescriptor *record = IWSSettablePartOfRecord(value, (NSScriptClassDescription *)[receiver classDescription], &dropped);
+        if ([record numberOfItems] == 0) continue;
+        // Set as Cocoa sets the record for one object, with the handlers.
+        NSPropertySpecifier *specifier = [[NSPropertySpecifier alloc] initWithContainerClassDescription:(NSScriptClassDescription *)[receiver classDescription] containerSpecifier:[receiver objectSpecifier] key:@"scriptingProperties"];
+        NSSetCommand *each = [[[self class] alloc] initWithCommandDescription:[self commandDescription]];
+        [each setReceiversSpecifier:specifier];
+        [each setArguments:@{@"Value": record}];
+        [each executeCommand];
+        if ([each scriptErrorNumber] != noErr && [self scriptErrorNumber] == noErr) {
+            [self setScriptErrorNumber:[each scriptErrorNumber]];
+            [self setScriptErrorString:[each scriptErrorString]];
+            [self setScriptErrorOffendingObjectDescriptor:[[receiver objectSpecifier] descriptor]];
+        }
+        if ([self scriptErrorNumber] != noErr) return YES;
+    }
+    return YES;
 }
 
 // The value of another object's property, read (IWSValueOfPropertySet).
@@ -515,6 +567,7 @@ static BOOL IWSIsMissingAlready(id object, id value, NSString *key)
     // A value read from another object goes to the handlers too, and is
     // set as it was read where they leave it.
     if (IWSSetsItemLayout(self)) {
+        if ([self iws_setPropertiesOfEachKind]) return nil;
         if (IWSHandle([NSSetCommand class], self)) return nil;
         if (!value) return ZKOrig(id);
         [self iws_setValue:value];
@@ -522,6 +575,7 @@ static BOOL IWSIsMissingAlready(id object, id value, NSString *key)
     }
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject(receivers), ^{
+        if ([self iws_setPropertiesOfEachKind]) return;
         if (IWSHandle([NSSetCommand class], self)) return;
         if (value) [self iws_setValue:value];
         else result = ZKOrig(id);

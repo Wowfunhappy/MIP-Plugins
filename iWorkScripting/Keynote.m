@@ -1579,8 +1579,9 @@ static BOOL IWSDeleteBuilds(NSDeleteCommand *command)
 {
     if (![[[command keySpecifier] key] isEqualToString:IWSBuildsKey]) return NO;
     id slide = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
-    id builds = [[command keySpecifier] objectsByEvaluatingWithContainers:slide];
-    if (builds && ![builds isKindOfClass:[NSArray class]]) builds = @[builds];
+    // (Of every slide: a list for each slide.)
+    NSMutableArray *builds = [NSMutableArray array];
+    IWSCollectObjects([[command keySpecifier] objectsByEvaluatingWithContainers:slide], builds);
     for (IWSBuild *build in [builds reverseObjectEnumerator]) {
         id remove = [IWSSlide(build.slide) commandToRemoveBuild:build.build];
         if (remove) IWSEnqueue(IWSDocumentRoot(build.build), remove);
@@ -1871,8 +1872,8 @@ static BOOL IWSDeleteSlideComments(NSDeleteCommand *command)
 {
     if (![[[command keySpecifier] key] isEqualToString:IWSSlideCommentsKey]) return NO;
     id slide = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
-    id comments = [[command keySpecifier] objectsByEvaluatingWithContainers:slide];
-    if (comments && ![comments isKindOfClass:[NSArray class]]) comments = @[comments];
+    NSMutableArray *comments = [NSMutableArray array];
+    IWSCollectObjects([[command keySpecifier] objectsByEvaluatingWithContainers:slide], comments);
     for (IWSSlideComment *comment in comments) {
         id node = [comment.slide slideNode], root = IWSDocumentRoot(node);
         // A comment open in its popover is closed first, as its Delete

@@ -88,6 +88,16 @@ on testTypes(theDocument)
 			end repeat
 			my check("charts deleted", count of charts of theSlide, 0)
 
+			-- series 2 of every chart: of each of them.
+			tell theSlide
+				make new chart with properties {row names:{"a", "b", "c"}, column names:{"x", "y"}, data:{{1, 2}, {3, 4}, {5, 6}}}
+				make new chart with properties {row names:{"a", "b", "c"}, column names:{"x", "y"}, data:{{1, 2}, {3, 4}, {5, 6}}}
+				set seriesBefore to count of series of chart 1
+				delete series 2 of every chart
+				my check("series of every chart deleted", {count of series of chart 1, count of series of chart 2}, {seriesBefore - 1, seriesBefore - 1})
+				delete every chart
+			end tell
+
 			tell theSlide to set theChart to make new chart with properties {row names:{"a", "b"}, column names:{"x", "y", "z"}, data:{{1, 2, 3}, {4, 5, 6}}}
 			repeat with aKind in theKinds
 				set chart type of theChart to contents of aKind
