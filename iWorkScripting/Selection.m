@@ -378,19 +378,19 @@ static NSArray *IWSElementsOfProperty(NSScriptObjectSpecifier *specifier)
     // The plugin's duplicate and move answer with the reply itself.
     NSAppleEventDescriptor *reply = [[NSAppleEventManager sharedAppleEventManager] currentReplyAppleEvent];
     NSAppleEventDescriptor *replies = [NSAppleEventDescriptor listDescriptor];
-    IWSOpenGroup(root);
-    for (NSScriptObjectSpecifier *reference in fromLast ? [references reverseObjectEnumerator] : [references objectEnumerator]) {
-        [command setReceiversSpecifier:reference];
-        id result = [command performDefaultImplementation];
-        if ([command scriptErrorNumber] != noErr) break;
-        if (result) [results insertObject:result atIndex:fromLast ? 0 : [results count]];
-        NSAppleEventDescriptor *answer = [reply paramDescriptorForKeyword:keyDirectObject];
-        if (!answer) continue;
-        if ([answer descriptorType] != typeAEList) [replies insertDescriptor:answer atIndex:0];
-        for (NSInteger index = 1; [answer descriptorType] == typeAEList && index <= [answer numberOfItems]; index++) [replies insertDescriptor:[answer descriptorAtIndex:index] atIndex:0];
-        [reply removeParamDescriptorWithKeyword:keyDirectObject];
-    }
-    IWSCloseGroup(root);
+    IWSPerformGrouped(root, ^{
+        for (NSScriptObjectSpecifier *reference in fromLast ? [references reverseObjectEnumerator] : [references objectEnumerator]) {
+            [command setReceiversSpecifier:reference];
+            id result = [command performDefaultImplementation];
+            if ([command scriptErrorNumber] != noErr) break;
+            if (result) [results insertObject:result atIndex:fromLast ? 0 : [results count]];
+            NSAppleEventDescriptor *answer = [reply paramDescriptorForKeyword:keyDirectObject];
+            if (!answer) continue;
+            if ([answer descriptorType] != typeAEList) [replies insertDescriptor:answer atIndex:0];
+            for (NSInteger index = 1; [answer descriptorType] == typeAEList && index <= [answer numberOfItems]; index++) [replies insertDescriptor:[answer descriptorAtIndex:index] atIndex:0];
+            [reply removeParamDescriptorWithKeyword:keyDirectObject];
+        }
+    });
     if ([replies numberOfItems] && ![results count]) [reply setParamDescriptor:replies forKeyword:keyDirectObject];
     return [results count] ? results : nil;
 }
@@ -453,7 +453,8 @@ static NSArray *IWSElementsOfProperty(NSScriptObjectSpecifier *specifier)
         if (![[[command keySpecifier] key] isEqualToString:@"scriptSelection"]) return NO;
         id value = [[(NSScriptCommand *)command arguments] objectForKey:@"Value"];
         BOOL isPlace = [value isKindOfClass:[NSPositionalSpecifier class]] || ([value isKindOfClass:[NSAppleEventDescriptor class]] && [value descriptorType] == typeInsertionLoc);
-        if (!isPlace && !IWSIsPages()) return NO;
+        // (The selection of another document is set as it is read.)
+        if (!isPlace && (!IWSIsPages() || IWSValueOfPropertySet(command))) return NO;
         id document = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
         if (![document isKindOfClass:[NSDocument class]] || ![document respondsToSelector:@selector(setScriptSelection:)]) return NO;
         [document setScriptSelection:value];

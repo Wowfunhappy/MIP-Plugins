@@ -423,6 +423,31 @@ on testItems(theDocument)
 			my check("properties of table", {constrain proportions of theProperties, class of theProperties}, {constrain proportions of theTable, table})
 			set theProperties to properties of theChart
 			my check("properties of chart", class of theProperties, chart)
+			-- The properties of one item, given to another: those that can't be set (class, parent, the file of
+			-- an image) and those that are missing value for both are passed over, a style goes first.
+			set theCopy to make new shape at theSlide
+			set properties of theCopy to properties of theShape
+			my check("properties of another item", {shape type, width, height, position, opacity, object text, background fill type} of theCopy, {shape type, width, height, position, opacity, object text, background fill type} of theShape)
+			delete theCopy
+			set theCopy to make new shape at theSlide
+			set properties of theCopy to (get properties of theShape)
+			my check("properties of another item, as a record", {shape type, width, height, position, opacity, object text, background fill type} of theCopy, {shape type, width, height, position, opacity, object text, background fill type} of theShape)
+			delete theCopy
+			set theProperties to properties of theImage
+			set properties of theImage to theProperties
+			my check("properties of an image, given back", {file name, position, width} of theImage, {file name, position, width} of theProperties)
+			set properties of theLine to properties of theLine
+			my check("properties of a line, given back", stroke type of theLine, round dash)
+			-- The ends of a line that isn't selected, one at a time and both at once.
+			set otherLine to make new line at theSlide with properties {start point:{100, 200}, end point:{300, 400}}
+			set start point of otherLine to {120, 220}
+			set end point of otherLine to {320, 260}
+			my check("ends of a line set", {start point, end point} of otherLine, {{120, 220}, {320, 260}})
+			set properties of otherLine to {start point:{100, 100}, end point:{300, 100}}
+			my check("ends of a line set together", {start point, end point} of otherLine, {{100, 100}, {300, 100}})
+			set properties of otherLine to properties of theLine
+			my check("a line made like another", {start point, end point, stroke type} of otherLine, {start point, end point, stroke type} of theLine)
+			delete otherLine
 			my checkAsItems(theSlide)
 			delete theChart
 			delete theTable

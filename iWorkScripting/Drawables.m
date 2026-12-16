@@ -1267,13 +1267,14 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
 // iWork moves an end by dragging the line's handle, which is there to drag
 // only when the line is on the screen and has been selected for a while. A
 // line on another page than the one the window shows stays as it was, and
-// nothing says so; in Numbers, one on another sheet fails. In Pages, and
-// on a sheet of Numbers, the line is given a new place outright instead.
+// nothing says so; in Numbers, one on another sheet fails; in Keynote, a
+// line that isn't selected stays as it was. On a page, a sheet or a slide
+// the line is given a new place outright instead.
 static BOOL IWSLineEndsInModel(id info)
 {
     id root = IWSDocumentRoot(info);
     BOOL onPage = [root respondsToSelector:@selector(floatingDrawables)] && [[root floatingDrawables] pageIndexForDrawable:info] != NSNotFound;
-    return onPage || [[info parentInfo] isKindOfClass:NSClassFromString(@"TNSheet")];
+    return onPage || [[info parentInfo] isKindOfClass:NSClassFromString(@"TNSheet")] || [[info parentInfo] isKindOfClass:NSClassFromString(@"KNAbstractSlide")];
 }
 
 - (BOOL)iws_setStart:(id)startValue end:(id)endValue
@@ -1349,6 +1350,10 @@ static BOOL IWSLineEndsInModel(id info)
 {
     NSURL *url = [value isKindOfClass:[NSURL class]] ? value : nil;
     if ([value isKindOfClass:[NSString class]] && [value isAbsolutePath]) url = [NSURL fileURLWithPath:value];
+    // The name alone, as "properties" reads it, names no file: in a record
+    // of properties it is passed over, as the image's class is.
+    NSScriptCommand *command = [NSScriptCommand currentCommand];
+    if (!url && [value isKindOfClass:[NSString class]] && [command isKindOfClass:[NSSetCommand class]] && [[[(NSSetCommand *)command keySpecifier] key] isEqualToString:@"scriptingProperties"]) return;
     if (!url) {
         IWSFail(errAECoercionFail, @"The file name of an image is set to a file, whose image replaces it.");
         return;
@@ -1887,6 +1892,15 @@ BOOL IWSSetsWithInspector(id proxy, NSString *key)
 // one alone has them set (Commands.m calls this outside any group then).
 - (void)setScriptingProperties:(NSDictionary *)properties
 {
+    // A line given its ends (as the properties of a line give them) has the
+    // box around them and the angle between them: its width, height,
+    // position and rotation go with the ends, and the 0 that a level line is
+    // high is no height to set.
+    if (properties[@"scriptStartPoint"] || properties[@"scriptEndPoint"]) {
+        NSMutableDictionary *ends = [properties mutableCopy];
+        [ends removeObjectsForKeys:@[@"scriptWidth", @"scriptHeight", @"scriptPosition", @"scriptRotation"]];
+        properties = ends;
+    }
     NSMutableDictionary *grouped = [properties mutableCopy];
     NSMutableArray *afterwards = [NSMutableArray array];
     for (NSString *key in IWSLayoutKeys()) {
@@ -1897,9 +1911,14 @@ BOOL IWSSetsWithInspector(id proxy, NSString *key)
         NSMutableDictionary *others = [grouped mutableCopy];
         [others removeObjectsForKeys:IWSLayoutKeys()];
         if ([others count]) ZKOrig(void, others);
+        // Both ends of a line at once: each alone is set from the other
+        // as it was.
+        BOOL bothEnds = grouped[@"scriptStartPoint"] && grouped[@"scriptEndPoint"] && [self respondsToSelector:@selector(iws_setStart:end:)];
         for (NSString *key in IWSLayoutKeys()) {
             if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) break;
-            if (grouped[key]) ZKOrig(void, @{key: grouped[key]});
+            if (!grouped[key] || (bothEnds && [key isEqualToString:@"scriptEndPoint"])) continue;
+            if (bothEnds && [key isEqualToString:@"scriptStartPoint"]) [(id)self iws_setStart:grouped[@"scriptStartPoint"] end:grouped[@"scriptEndPoint"]];
+            else ZKOrig(void, @{key: grouped[key]});
         }
     });
     for (NSString *key in afterwards) {
@@ -2261,19 +2280,21 @@ static void IWSUngroup(id groupProxy)
         }
         if (![from canExecuteCommand:command]) return nil;
         if (before == [from info] || after == [from info]) before = after = nil;
-        IWSOpenGroup(root);
-        IWSUngroup(from);
     }
-    BOOL moved = IWSMoveInfos(container, infos, ^NSUInteger(NSArray *others, NSArray *siblings, NSArray *moving) {
-        // The item to go before or after may be one of those moved.
-        NSUInteger position = [siblings indexOfObject:before ?: after ?: [siblings lastObject]];
-        if (position == NSNotFound) return [others count];
-        if (!before) position++;
-        NSUInteger skipped = 0;
-        for (id info in moving) if ([siblings indexOfObject:info] < position) skipped++;
-        return position - skipped;
+    __block BOOL moved = NO;
+    // Ungrouping and moving are one step.
+    IWSPerformGrouped(ungroups ? root : nil, ^{
+        if (ungroups) IWSUngroup(from);
+        moved = IWSMoveInfos(container, infos, ^NSUInteger(NSArray *others, NSArray *siblings, NSArray *moving) {
+            // The item to go before or after may be one of those moved.
+            NSUInteger position = [siblings indexOfObject:before ?: after ?: [siblings lastObject]];
+            if (position == NSNotFound) return [others count];
+            if (!before) position++;
+            NSUInteger skipped = 0;
+            for (id info in moving) if ([siblings indexOfObject:info] < position) skipped++;
+            return position - skipped;
+        });
     });
-    if (ungroups) IWSCloseGroup(root);
     if (moved) IWSReplyWithInfos(container, infos);
     return nil;
 }
@@ -2397,20 +2418,37 @@ NSURL *IWSFileURL(id value)
 
 // A copy of a piece of data of the document (an image, a movie) in the
 // app's temporary folder, under the name of the file it came from. It is
-// written the first time it is asked for.
+// written the first time it is asked for, and found again by what is in it
+// (the data's digest), not by where the data object is: once a document is
+// closed, data of another can have the address that its data had.
 NSURL *IWSFileForData(id data)
 {
     static NSMutableDictionary *copies;
     if (!copies) copies = [NSMutableDictionary dictionary];
-    if (!data) return nil;
-    NSString *key = [NSString stringWithFormat:@"%p-%p", [data context], data];
-    NSURL *url = copies[key];
+    if (![data respondsToSelector:@selector(writeToURL:error:)]) return nil;
+    // TSPData's digest is the 20 bytes of a SHA-1, as a C++ std::array.
+    Method method = class_getInstanceMethod([data class], @selector(digest));
+    const char *types = method ? method_getTypeEncoding(method) : NULL;
+    const unsigned char *digest = NULL;
+    if (types && strstr(types, "[20C]") && types[0] == 'r' && types[1] == '^') {
+        digest = ((const unsigned char *(*)(id, SEL))method_getImplementation(method))(data, @selector(digest));
+    }
+    NSMutableString *key = [NSMutableString string];
+    if (digest) {
+        for (NSUInteger i = 0; i < 20; i++) [key appendFormat:@"%02x", digest[i]];
+    } else {
+        // (Data that has no digest is written each time.)
+        [key setString:[[NSProcessInfo processInfo] globallyUniqueString]];
+    }
+    NSString *name = [data filename] ?: @"Image";
+    NSURL *url = copies[key][name];
     if (url && [url checkResourceIsReachableAndReturnError:NULL]) return url;
     NSString *folder = [NSString stringWithFormat:@"%@iWork Scripting %d/%@", NSTemporaryDirectory(), getpid(), key];
     [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
-    url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:[data filename] ?: @"Image"]];
+    url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:name]];
     if (![data writeToURL:url error:NULL]) return nil;
-    copies[key] = url;
+    if (!copies[key]) copies[key] = [NSMutableDictionary dictionary];
+    copies[key][name] = url;
     return url;
 }
 

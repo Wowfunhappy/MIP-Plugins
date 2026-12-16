@@ -13,7 +13,7 @@ The 2013 versions of the iWork apps came with a small scripting dictionary: you 
 - **Keynote**: wide slides (`make new document with properties {document theme:theme "White", width:1920, height:1080}` gets the theme's wide masters); `move` for slides, their indent in the navigator, whether they are collapsed, and their backgrounds, all without changing the slide that shows; a settable current slide and the selection; Shrink Text to Fit, and how small it has made the text; builds with their options and steps, and motion paths; transitions with their options; comments on slides; links on items and to slides; movies and audio clips made from files; master slides, their layout settings and placeholders, and items made on them without leaving the slide; guides; the presentation type, soundtrack and recording; every option of the Export panel.
 - **Numbers**: `make`, `move` and `duplicate` for sheets, without changing the sheet that shows; print setup of a sheet, with headers and footers and their page number and date fields, and a PDF of one sheet laid out as Print lays it out; the selection; items of a sheet that isn't showing read, made and changed without switching to it.
 
-Colors go in and come out as the same numbers (`{65535, 0, 0}` read back was `{64633, 466, 1797}`).
+Colors go in and come out as the same numbers (`{65535, 0, 0}` read back was `{64633, 466, 1797}`). And what `properties` gives can be given back: `set properties of shape 2 to properties of shape 1` makes one item look like another, passing over the class, the parent and whatever doesn't apply.
 
 ## Using it
 

@@ -2039,14 +2039,15 @@ static BOOL IWSMoveToOrFromMaster(NSMoveCommand *command)
     }
     id root = IWSDocumentRoot([infos objectAtIndex:0]);
     if (toMaster) {
-        NSArray *items = infos;
-        IWSOpenGroup(root);
-        if (fromMaster) {
-            // From one master to another: off the first onto a page, and on.
-            items = IWSPutOnPage(infos, [from info], 0);
-        }
-        BOOL put = IWSPutOnMaster(items, [container info]);
-        IWSCloseGroup(root);
+        __block NSArray *items = infos;
+        __block BOOL put = NO;
+        IWSPerformGrouped(root, ^{
+            if (fromMaster) {
+                // From one master to another: off the first onto a page, and on.
+                items = IWSPutOnPage(infos, [from info], 0);
+            }
+            put = IWSPutOnMaster(items, [container info]);
+        });
         if (put) IWSReplyWithItemsIn(container, items);
         return YES;
     }

@@ -198,6 +198,12 @@ static id IWSModelStyleFromScriptValue(id value, id root, Class class)
     [self iwsChangeMap:^(id map) { [map removeValueForProperty:property]; }];
 }
 
+// A style has one value of each property (Text.m).
+- (NSArray *)iwsRunsOfProperties:(NSArray *)properties
+{
+    return @[self];
+}
+
 - (void)iwsChangeMap:(void (^)(id map))change
 {
     if (!_model) {
@@ -491,24 +497,6 @@ static BOOL IWSIsNumber(id value, double minimum, double maximum, NSString *mess
     return NO;
 }
 
-// A copy of an image of the document in the app's temporary folder, under
-// the name of the file it came from, for a script to read.
-static NSURL *IWSFileForImageData(id data)
-{
-    static NSMutableDictionary *copies;
-    if (!copies) copies = [NSMutableDictionary dictionary];
-    if (![data respondsToSelector:@selector(writeToURL:error:)]) return nil;
-    NSString *key = [NSString stringWithFormat:@"%p", data];
-    NSURL *url = copies[key];
-    if (url && [url checkResourceIsReachableAndReturnError:NULL]) return url;
-    NSString *folder = [NSString stringWithFormat:@"%@iWork Scripting %d/%@", NSTemporaryDirectory(), getpid(), key];
-    [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
-    url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:[data filename] ?: @"Image"]];
-    if (![data writeToURL:url error:NULL]) return nil;
-    copies[key] = url;
-    return url;
-}
-
 // What a list style and a list level both have: the list style objects give
 // and set them for every level.
 @interface IWSListLevelProperties : NSObject
@@ -635,7 +623,7 @@ static NSURL *IWSFileForImageData(id data)
 
 - (NSURL *)scriptLabelImage
 {
-    return IWSListValue(self, TSWPListLabelImages, ^id(id value) { return IWSFileForImageData(value); });
+    return IWSListValue(self, TSWPListLabelImages, ^id(id value) { return IWSFileForData(value); });
 }
 
 - (void)setScriptLabelImage:(id)value

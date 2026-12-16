@@ -326,6 +326,11 @@ static id IWSMakeText(NSCreateCommand *command, id subject)
     NSString *new = data ? IWSStringFromScriptValue(data) : @"";
     if (!new) return IWSFail(errAECoercionFail, @"Text can only be made from text.");
     new = IWSNormalizedText(new);
+    // A new paragraph can be empty; a word or a character is its text.
+    if (![new length] && class != 'cpar') {
+        NSString *name = [[command createClassDescription] className];
+        return IWSFail(errAEEventFailed, @"A new %@ needs its text: make new %@ … with data \"…\".", name, name);
+    }
 
     // A paragraph gets the breaks it needs to be one: before it unless it
     // starts the text or follows a break, after it unless it ends the text

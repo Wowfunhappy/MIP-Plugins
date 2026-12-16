@@ -262,6 +262,23 @@ static BOOL IWSIsLayoutKey(NSString *key)
     return [@[@"scriptPosition", @"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptLocked", @"scriptStartPoint", @"scriptEndPoint"] containsObject:key];
 }
 
+// set horizontal guides of slide 2 to horizontal guides of slide 1: a value
+// that is a property of another object comes as a reference to it, which
+// AppleScript leaves for the app to read. Cocoa reads one that is a single
+// value or object, but takes a list or a record to be made of the reference
+// itself, and fails. The value of such a property is read here, to be set as
+// it was read; nil for any other value.
+id IWSValueOfPropertySet(NSScriptCommand *command)
+{
+    id value = [[command arguments] objectForKey:@"Value"];
+    if ([value isKindOfClass:[NSAppleEventDescriptor class]] && [value descriptorType] == typeObjectSpecifier) {
+        value = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:value];
+    }
+    if (![value isKindOfClass:[NSPropertySpecifier class]]) return nil;
+    id read = [value objectsByEvaluatingSpecifier];
+    return [read isKindOfClass:[NSArray class]] || [read isKindOfClass:[NSDictionary class]] ? read : nil;
+}
+
 BOOL IWSSetsItemLayout(NSSetCommand *command)
 {
     NSArray *receivers = IWSObjectList([command evaluatedReceivers]);
@@ -270,7 +287,13 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
     NSString *key = [[command keySpecifier] key];
     NSMutableArray *keys = [NSMutableArray array];
     if (IWSIsLayoutKey(key)) [keys addObject:key];
-    if ([key isEqualToString:@"scriptingProperties"]) {
+    id read = [key isEqualToString:@"scriptingProperties"] ? IWSValueOfPropertySet(command) : nil;
+    if ([read isKindOfClass:[NSDictionary class]]) {
+        // set properties of shape 2 to properties of shape 1
+        for (NSString *each in read) {
+            if (IWSIsLayoutKey(each)) [keys addObject:each];
+        }
+    } else if ([key isEqualToString:@"scriptingProperties"]) {
         id value = [[command arguments] objectForKey:@"Value"];
         NSAppleEventDescriptor *record = [value isKindOfClass:[NSAppleEventDescriptor class]] ? [value coerceToDescriptorType:typeAERecord] : nil;
         NSScriptClassDescription *description = [NSScriptClassDescription classDescriptionForClass:[first class]];
@@ -286,6 +309,101 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
     }
     return NO;
 }
+
+// set properties of shape 2 to properties of shape 1: the record that
+// "properties" gives has every property of the object, those that can't be
+// set (its class and parent, the file of an image) and, as missing value,
+// those that don't apply to it (the corner radius of a plain rectangle, the
+// colors of a gradient it doesn't have). Properties that depend on another
+// (the scale of an image fill, on there being one) come with it in no
+// order. Each property of such a record is set on its own, a style first:
+// one that can't be set is passed over by set (make takes some, the file of
+// a new image among them, as how to make the object); one that is to be
+// missing value and is already is left alone; and those that fail are tried
+// again once the others are set, for as long as that sets more. Only then is
+// the script told why one couldn't be set.
+@interface IWSScriptingProperties : NSObject
+@end
+
+@implementation IWSScriptingProperties
+
+static BOOL IWSIsMissingValue(id value)
+{
+    if (!value || value == [NSNull null]) return YES;
+    return [value isKindOfClass:[NSAppleEventDescriptor class]] && [value descriptorType] == typeType && [value typeCodeValue] == 'msng';
+}
+
+// Missing value, for a property that is missing value now.
+static BOOL IWSIsMissingAlready(id object, id value, NSString *key)
+{
+    if (!IWSIsMissingValue(value)) return NO;
+    @try {
+        return IWSIsMissingValue([object valueForKey:key]);
+    }
+    @catch (NSException *exception) {
+        return YES;
+    }
+}
+
+- (void)setScriptingProperties:(NSDictionary *)properties
+{
+    NSScriptCommand *command = [NSScriptCommand currentCommand];
+    if (!command || [properties count] == 0) {
+        ZKOrig(void, properties);
+        return;
+    }
+    NSScriptClassDescription *description = (NSScriptClassDescription *)[self classDescription];
+    BOOL setting = [command isKindOfClass:[NSSetCommand class]];
+    NSMutableArray *keys = [NSMutableArray array];
+    for (NSString *key in properties) {
+        // (Keys of the plugin's own that aren't in the dictionary are set.)
+        if (setting && [description respondsToSelector:@selector(isReadOnlyKey:)] && [description appleEventCodeForKey:key] && [description isReadOnlyKey:key]) continue;
+        // A style is set before the rest, which it would otherwise undo.
+        if ([key hasSuffix:@"Style"]) [keys insertObject:key atIndex:0];
+        else [keys addObject:key];
+    }
+    NSInteger errorNumber = noErr;
+    NSString *errorString = nil;
+    NSException *raised = nil;
+    while ([keys count]) {
+        NSMutableArray *failed = [NSMutableArray array];
+        errorNumber = noErr;
+        errorString = nil;
+        raised = nil;
+        for (NSString *key in keys) {
+            // (As the others are set, more of these come to be missing.)
+            if (IWSIsMissingAlready(self, [properties objectForKey:key], key)) continue;
+            @try {
+                // The text of another object is set as its characters.
+                id value = [properties objectForKey:key];
+                if (IWSIsText(value)) value = [[value storage] substringWithRange:[value storageRange]];
+                ZKOrig(void, @{key: value});
+            }
+            @catch (NSException *exception) {
+                if (errorNumber == noErr && !raised) raised = exception;
+                [failed addObject:key];
+                continue;
+            }
+            if ([command scriptErrorNumber] == noErr) continue;
+            if (errorNumber == noErr && !raised) {
+                errorNumber = [command scriptErrorNumber];
+                errorString = [command scriptErrorString];
+            }
+            [command setScriptErrorNumber:noErr];
+            [command setScriptErrorString:nil];
+            [failed addObject:key];
+        }
+        if ([failed count] == [keys count]) break;
+        keys = failed;
+    }
+    if (raised) @throw raised;
+    if (errorNumber != noErr) {
+        [command setScriptErrorNumber:(int)errorNumber];
+        [command setScriptErrorString:errorString];
+    }
+}
+
+@end
 
 @interface IWSSetCommand : NSSetCommand
 @end
@@ -317,27 +435,47 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
     return YES;
 }
 
-// set horizontal guides of slide 2 to horizontal guides of slide 1: a value
-// that is a property of another object comes as a reference to it, which
-// AppleScript leaves for the app to read. Cocoa reads one that is a single
-// value or object, but takes a list or a record to be made of the reference
-// itself, and fails. The value of such a property is read here, and set as
-// it was read; nil for any other value.
-- (id)iws_valueOfProperty
+// set properties of … to a record: the properties that can't be set (the
+// class and parent that the properties of another object give) are taken
+// out of it before Cocoa reads it, as some it can't read at all.
+- (void)iws_dropReadOnlyProperties
 {
-    id value = [[self arguments] objectForKey:@"Value"];
-    if ([value isKindOfClass:[NSAppleEventDescriptor class]] && [value descriptorType] == typeObjectSpecifier) {
-        value = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:value];
+    if (![[[self keySpecifier] key] isEqualToString:@"scriptingProperties"]) return;
+    NSAppleEventDescriptor *value = [[self arguments] objectForKey:@"Value"];
+    // (A record with a class comes as a descriptor of that class.)
+    if (![value isKindOfClass:[NSAppleEventDescriptor class]] || !AECheckIsRecord([value aeDesc])) return;
+    id receiver = [IWSObjectList([self evaluatedReceivers]) firstObject];
+    NSScriptClassDescription *description = (NSScriptClassDescription *)[receiver classDescription];
+    if (![description respondsToSelector:@selector(isReadOnlyKey:)]) return;
+    NSAppleEventDescriptor *record = [NSAppleEventDescriptor recordDescriptor];
+    BOOL dropped = NO;
+    for (NSInteger index = 1; index <= [value numberOfItems]; index++) {
+        AEKeyword keyword = [value keywordForDescriptorAtIndex:index];
+        NSString *key = [description keyWithAppleEventCode:keyword];
+        if (key && keyword != pClass && [description isReadOnlyKey:key]) {
+            dropped = YES;
+            continue;
+        }
+        [record setDescriptor:[value descriptorAtIndex:index] forKeyword:keyword];
     }
-    if (![value isKindOfClass:[NSPropertySpecifier class]]) return nil;
-    id read = [value objectsByEvaluatingSpecifier];
-    return [read isKindOfClass:[NSArray class]] || [read isKindOfClass:[NSDictionary class]] ? read : nil;
+    if (!dropped) return;
+    NSMutableDictionary *arguments = [[self arguments] mutableCopy];
+    [arguments setObject:record forKey:@"Value"];
+    [self setArguments:arguments];
 }
 
+// The value of another object's property, read (IWSValueOfPropertySet).
 - (void)iws_setValue:(id)value
 {
     NSString *key = [[self keySpecifier] key];
     for (id receiver in IWSObjectList([self evaluatedReceivers])) {
+        // The properties of another object, as read: each is set as it is
+        // in a record (IWSScriptingProperties).
+        if ([key isEqualToString:@"scriptingProperties"] && [value isKindOfClass:[NSDictionary class]]) {
+            [receiver setScriptingProperties:value];
+            if ([self scriptErrorNumber] != noErr) return;
+            continue;
+        }
         if ([[NSScriptClassDescription classDescriptionForClass:[receiver class]] isReadOnlyKey:key]) {
             [self setScriptErrorNumber:errAEWriteDenied];
             return;
@@ -356,18 +494,24 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
 {
     id receivers = [self evaluatedReceivers];
     if ([self iws_valueIsMissing]) return nil;
-    id value = [self iws_valueOfProperty];
+    [self iws_dropReadOnlyProperties];
+    id value = IWSValueOfPropertySet(self);
     for (id receiver in IWSObjectList(receivers)) {
         if (IWSIsLockedText(receiver)) return IWSFail(errAEEventFailed, @"You can’t change the text of a locked iWork item.");
     }
-    if (IWSSetsItemLayout(self)) return IWSHandle([NSSetCommand class], self) ? nil : ZKOrig(id);
+    // A value read from another object goes to the handlers too, and is
+    // set as it was read where they leave it.
+    if (IWSSetsItemLayout(self)) {
+        if (IWSHandle([NSSetCommand class], self)) return nil;
+        if (!value) return ZKOrig(id);
+        [self iws_setValue:value];
+        return nil;
+    }
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject(receivers), ^{
-        if (value) {
-            [self iws_setValue:value];
-        } else if (!IWSHandle([NSSetCommand class], self)) {
-            result = ZKOrig(id);
-        }
+        if (IWSHandle([NSSetCommand class], self)) return;
+        if (value) [self iws_setValue:value];
+        else result = ZKOrig(id);
     });
     return result;
 }
@@ -591,6 +735,7 @@ static NSString *IWSPropertyName(NSScriptClassDescription *description, NSString
     IWSAddMethods("IWSScriptQuietCanvas", "TSAInteractiveCanvasController");
     IWSAddMethods("IWSScriptQuietCommands", "TSKCommandController");
     IWSAddMethods("IWSDrawableEditorProxy", "TSDDrawableEditorProxy");
+    IWSAddMethods("IWSScriptingProperties", "NSObject");
     IWSAddMethods("IWSSetCommand", "TMAScriptSetCommand");
     IWSAddMethods("IWSDeleteCommand", "TMAScriptDeleteCommand");
     IWSAddMethods("IWSCreateCommand", "TMAScriptCreateCommand");

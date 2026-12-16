@@ -183,6 +183,10 @@ tell application "Numbers"
 			delete page count 1 of left header of S
 			delete date field 1 of right header of S
 			my check("fields deleted", {count page counts of left header of S, count date fields of right header of S, right header of S as text}, {0, 0, ""})
+			-- A date made with its properties.
+			set theDate to make new date field at end of right header of S with properties {field date:my makeDate(2014, 1, 2, 13, 30), date style:short, time style:short}
+			my check("a date made with properties", {right header of S as text, date style of theDate}, {"1/2/14, 1:30 PM", short})
+			delete theDate
 			my check("selection after the fields", name of selection range of table 1 of S, "B2:B2")
 			set active sheet of D to sheet "Last" of D
 			make new page number at end of left footer of S

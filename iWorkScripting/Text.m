@@ -311,6 +311,46 @@ void IWSFormatText(id text, id map)
     IWSFormatText(self, map);
 }
 
+// The stretches of the text over which the properties given (boxed TSWP
+// property numbers) are the same, as text objects, in order: a change that
+// keeps what it doesn't set (superscript turned off where it is on, a
+// border's color changed and each paragraph's width kept) is made to each
+// from what is there. Empty text is one.
+- (NSArray *)iwsRunsOfProperties:(NSArray *)properties
+{
+    id storage = [self storage];
+    NSRange whole = [self storageRange];
+    if (whole.length == 0) return @[self];
+    // A value can change only where the paragraph's or the characters'
+    // style does (the range that the storage gives with a value is that of
+    // something else); neighbors with the same values are one stretch.
+    NSMutableArray *runs = [NSMutableArray array];
+    NSArray *lastValues = nil;
+    NSRange last = NSMakeRange(NSNotFound, 0);
+    for (NSUInteger index = whole.location; index < NSMaxRange(whole); ) {
+        NSRange paragraph = NSMakeRange(NSNotFound, 0), characters = NSMakeRange(NSNotFound, 0);
+        [storage paragraphStyleAtCharIndex:index effectiveRange:&paragraph];
+        [storage characterStyleAtCharIndex:index effectiveRange:&characters];
+        NSUInteger end = NSMaxRange(whole);
+        end = NSLocationInRange(index, paragraph) ? MIN(end, NSMaxRange(paragraph)) : index + 1;
+        end = NSLocationInRange(index, characters) ? MIN(end, NSMaxRange(characters)) : MIN(end, index + 1);
+        NSMutableArray *values = [NSMutableArray array];
+        for (NSNumber *property in properties) {
+            [values addObject:[storage valueForProperty:[property intValue] atCharIndex:index effectiveRange:NULL] ?: [NSNull null]];
+        }
+        if (lastValues && [values isEqualToArray:lastValues]) {
+            last.length = end - last.location;
+        } else {
+            if (lastValues) [runs addObject:IWSTextRange(self, last)];
+            last = NSMakeRange(index, end - index);
+            lastValues = values;
+        }
+        index = end;
+    }
+    if (lastValues) [runs addObject:IWSTextRange(self, last)];
+    return runs;
+}
+
 - (id)iwsDocumentRoot
 {
     return IWSDocumentRoot([self storage]);
@@ -437,14 +477,14 @@ static NSUInteger IWSAttributeEnd(NSUInteger location, NSUInteger end, id (^attr
         IWSFail(errAEEventFailed, @"A link needs some text.");
         return;
     }
-    IWSOpenGroup(root);
-    Class removeClass = NSClassFromString(@"TSWPRemoveHyperlinkCommand");
-    IWSEnqueue(root, [[[removeClass appSpecificRemoveHyperlinkCommandClass] alloc] initWithStorage:storage range:range]);
-    if (url) {
-        Class createClass = NSClassFromString(@"TSWPCreateHyperlinkCommand");
-        IWSEnqueue(root, [[[createClass appSpecificCreateHyperlinkCommandClass] alloc] initWithStorage:storage range:range URL:url]);
-    }
-    IWSCloseGroup(root);
+    IWSPerformGrouped(root, ^{
+        Class removeClass = NSClassFromString(@"TSWPRemoveHyperlinkCommand");
+        IWSEnqueue(root, [[[removeClass appSpecificRemoveHyperlinkCommandClass] alloc] initWithStorage:storage range:range]);
+        if (url) {
+            Class createClass = NSClassFromString(@"TSWPCreateHyperlinkCommand");
+            IWSEnqueue(root, [[[createClass appSpecificCreateHyperlinkCommandClass] alloc] initWithStorage:storage range:range URL:url]);
+        }
+    });
 }
 
 + (void)load
@@ -550,17 +590,26 @@ IWS_ENUMERATION(Ligatures, TSWPLigatures, 1, 'dflt', 0, 'noLG', 2, 'alll')
 IWS_REAL(BaselineShift, TSWPBaselineShift)
 IWS_COLOR(CharacterBackgroundColor, TSWPTextBackground)
 
-- (BOOL)scriptSuperscript { return [[self iwsValueForProperty:TSWPSuperscript] intValue] == 1; }
-- (void)setScriptSuperscript:(BOOL)flag
+// Superscript and subscript are one property: turning one off leaves the
+// other where it is.
+static void IWSSetBaselinePosition(id text, int position, BOOL flag)
 {
-    if (flag || [self scriptSuperscript]) [self iwsSetValue:@(flag ? 1 : 0) forProperty:TSWPSuperscript];
+    if (flag) {
+        [text iwsSetValue:@(position) forProperty:TSWPSuperscript];
+        return;
+    }
+    IWSPerformGrouped([text iwsDocumentRoot], ^{
+        for (id run in [text iwsRunsOfProperties:@[@(TSWPSuperscript)]]) {
+            if ([[run iwsValueForProperty:TSWPSuperscript] intValue] == position) [run iwsSetValue:@0 forProperty:TSWPSuperscript];
+        }
+    });
 }
 
+- (BOOL)scriptSuperscript { return [[self iwsValueForProperty:TSWPSuperscript] intValue] == 1; }
+- (void)setScriptSuperscript:(BOOL)flag { IWSSetBaselinePosition(self, 1, flag); }
+
 - (BOOL)scriptSubscript { return [[self iwsValueForProperty:TSWPSuperscript] intValue] == 2; }
-- (void)setScriptSubscript:(BOOL)flag
-{
-    if (flag || [self scriptSubscript]) [self iwsSetValue:@(flag ? 2 : 0) forProperty:TSWPSuperscript];
-}
+- (void)setScriptSubscript:(BOOL)flag { IWSSetBaselinePosition(self, 2, flag); }
 
 // The model has a fraction of the font size; the inspector's Character
 // Spacing, and this, a percentage.
@@ -718,14 +767,21 @@ static id IWSParagraphBorderStroke(id current, FourCharCode kind, id color, doub
     return [NSClassFromString(@"TSDStroke") strokeWithColor:color width:width cap:(kind == 'IWrd' ? kCGLineCapRound : kCGLineCapButt) join:kCGLineJoinMiter pattern:pattern];
 }
 
-// A paragraph that gets a border has it below, unless it had a position.
-- (void)iws_setParagraphBorder:(id)stroke
+// Each stretch of paragraphs that have the same border gets a new one made
+// from it (nil for none); nil from the block takes the border away. A
+// paragraph that gets a border has it below, unless it had a position.
+- (void)iws_changeParagraphBorders:(id (^)(id current))change
 {
     IWSPerformGrouped([self iwsDocumentRoot], ^{
-        int position = [[self iwsValueForProperty:TSWPParagraphBorderType] intValue];
-        if (stroke && position == 0) [self iwsSetValue:@2 forProperty:TSWPParagraphBorderType];
-        if (!stroke && position != 0) [self iwsSetValue:@0 forProperty:TSWPParagraphBorderType];
-        [self iwsSetValue:stroke forProperty:TSWPParagraphStroke];
+        for (id run in [self iwsRunsOfProperties:@[@(TSWPParagraphStroke), @(TSWPParagraphBorderType)]]) {
+            id current = IWSParagraphBorder(run);
+            id stroke = change(current);
+            if (!stroke && !current) continue;
+            int position = [[run iwsValueForProperty:TSWPParagraphBorderType] intValue];
+            if (stroke && position == 0) [run iwsSetValue:@2 forProperty:TSWPParagraphBorderType];
+            if (!stroke && position != 0) [run iwsSetValue:@0 forProperty:TSWPParagraphBorderType];
+            [run iwsSetValue:stroke forProperty:TSWPParagraphStroke];
+        }
     });
 }
 
@@ -737,13 +793,11 @@ static id IWSParagraphBorderStroke(id current, FourCharCode kind, id color, doub
 
 - (void)setScriptParagraphBorderType:(FourCharCode)kind
 {
-    id current = IWSParagraphBorder(self);
-    if (kind == 'noST') {
-        if (current) [self iws_setParagraphBorder:nil];
-        return;
-    }
-    id stroke = IWSParagraphBorderStroke(current, kind, nil, 0);
-    if (stroke) [self iws_setParagraphBorder:stroke];
+    // (Fails for a kind of line that a border can't be.)
+    if (kind != 'noST' && !IWSParagraphBorderStroke(nil, kind, nil, 0)) return;
+    [self iws_changeParagraphBorders:^id(id current) {
+        return kind == 'noST' ? nil : IWSParagraphBorderStroke(current, kind, nil, 0);
+    }];
 }
 
 - (id)scriptParagraphBorderColor
@@ -755,13 +809,10 @@ static id IWSParagraphBorderStroke(id current, FourCharCode kind, id color, doub
 - (void)setScriptParagraphBorderColor:(id)color
 {
     if (!IWSIsColorOrNone(color)) return;
-    id current = IWSParagraphBorder(self);
-    if (![color isKindOfClass:[NSColor class]]) {
-        if (current) [self iws_setParagraphBorder:nil];
-        return;
-    }
-    id stroke = IWSParagraphBorderStroke(current, current ? IWSParagraphBorderKind(current) : 'sold', IWSModelColor([color colorWithAlphaComponent:1]), 0);
-    if (stroke) [self iws_setParagraphBorder:stroke];
+    id modelColor = [color isKindOfClass:[NSColor class]] ? IWSModelColor([color colorWithAlphaComponent:1]) : nil;
+    [self iws_changeParagraphBorders:^id(id current) {
+        return modelColor ? IWSParagraphBorderStroke(current, current ? IWSParagraphBorderKind(current) : 'sold', modelColor, 0) : nil;
+    }];
 }
 
 - (double)scriptParagraphBorderWidth
@@ -776,13 +827,9 @@ static id IWSParagraphBorderStroke(id current, FourCharCode kind, id color, doub
         IWSFail(errAECoercionFail, @"The width of a border is from 0 to 100 points.");
         return;
     }
-    id current = IWSParagraphBorder(self);
-    if (width == 0) {
-        if (current) [self iws_setParagraphBorder:nil];
-        return;
-    }
-    id stroke = IWSParagraphBorderStroke(current, current ? IWSParagraphBorderKind(current) : 'sold', nil, width);
-    if (stroke) [self iws_setParagraphBorder:stroke];
+    [self iws_changeParagraphBorders:^id(id current) {
+        return width > 0 ? IWSParagraphBorderStroke(current, current ? IWSParagraphBorderKind(current) : 'sold', nil, width) : nil;
+    }];
 }
 
 - (id)scriptParagraphBorderPosition
@@ -800,10 +847,13 @@ static id IWSParagraphBorderStroke(id current, FourCharCode kind, id color, doub
         IWSFail(errAECoercionFail, @"A border is above, below, above and below, or around the paragraph.");
         return;
     }
-    id current = IWSParagraphBorder(self);
+    // The paragraphs without a border get one.
+    NSArray *runs = [self iwsRunsOfProperties:@[@(TSWPParagraphStroke)]];
     IWSPerformGrouped([self iwsDocumentRoot], ^{
         [self iwsSetValue:@(position) forProperty:TSWPParagraphBorderType];
-        if (!current) [self iwsSetValue:IWSParagraphBorderStroke(nil, 'sold', nil, 0) forProperty:TSWPParagraphStroke];
+        for (id run in runs) {
+            if (!IWSParagraphBorder(run)) [run iwsSetValue:IWSParagraphBorderStroke(nil, 'sold', nil, 0) forProperty:TSWPParagraphStroke];
+        }
     });
 }
 
@@ -835,12 +885,17 @@ static const unsigned int IWSLineSpacingModes[] = { 0, 'rltv', 1, 'smin', 2, 'sE
 - (void)setScriptLineSpacingType:(FourCharCode)code
 {
     int mode = IWSValueForCode(IWSLineSpacingModes, 8, code);
-    id <TSWPLineSpacing> spacing = [self iwsValueForProperty:TSWPLineSpacing];
-    if (spacing && [spacing mode] == mode) return;
     // A multiple and a number of points don't convert; start each from a
-    // sensible amount, as the inspector does.
+    // sensible amount, as the inspector does. Paragraphs that have the
+    // kind already keep their amount.
     double amount = mode == 0 ? 1 : (mode == 3 ? 0 : 12);
-    [self iwsSetValue:[[NSClassFromString(@"TSWPLineSpacing") alloc] initWithMode:mode amount:amount] forProperty:TSWPLineSpacing];
+    IWSPerformGrouped([self iwsDocumentRoot], ^{
+        for (id run in [self iwsRunsOfProperties:@[@(TSWPLineSpacing)]]) {
+            id <TSWPLineSpacing> spacing = [run iwsValueForProperty:TSWPLineSpacing];
+            if (spacing && [spacing mode] == mode) continue;
+            [run iwsSetValue:[[NSClassFromString(@"TSWPLineSpacing") alloc] initWithMode:mode amount:amount] forProperty:TSWPLineSpacing];
+        }
+    });
 }
 
 - (double)scriptLineSpacing
@@ -854,8 +909,13 @@ static const unsigned int IWSLineSpacingModes[] = { 0, 'rltv', 1, 'smin', 2, 'sE
         IWSFail(errAECoercionFail, @"Line spacing can’t be negative.");
         return;
     }
-    int mode = [(id <TSWPLineSpacing>)[self iwsValueForProperty:TSWPLineSpacing] mode];
-    [self iwsSetValue:[[NSClassFromString(@"TSWPLineSpacing") alloc] initWithMode:mode amount:amount] forProperty:TSWPLineSpacing];
+    // Each paragraph keeps its kind of spacing.
+    IWSPerformGrouped([self iwsDocumentRoot], ^{
+        for (id run in [self iwsRunsOfProperties:@[@(TSWPLineSpacing)]]) {
+            int mode = [(id <TSWPLineSpacing>)[run iwsValueForProperty:TSWPLineSpacing] mode];
+            [run iwsSetValue:[[NSClassFromString(@"TSWPLineSpacing") alloc] initWithMode:mode amount:amount] forProperty:TSWPLineSpacing];
+        }
+    });
 }
 
 // Tab stops are one value too, a TSWPTabs of TSWPTab objects: how far from

@@ -89,6 +89,9 @@ id IWSCommandSubject(NSScriptCommand *command);
 // in the model (Drawables.m); IWSSetsWithInspector says which it doesn't.
 BOOL IWSSetsItemLayout(NSSetCommand *command);
 BOOL IWSSetsWithInspector(id item, NSString *key);
+// The value of a set that is a list or a record read from another object's
+// property (set properties of shape 2 to properties of shape 1); else nil.
+id IWSValueOfPropertySet(NSScriptCommand *command);
 
 // Pages: whether an item (a model object) moves with the body text; and
 // changing one (a scripting object) in the block as dragging it would:

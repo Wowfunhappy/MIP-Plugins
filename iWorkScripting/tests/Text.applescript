@@ -140,6 +140,13 @@ on testCharacters(D)
 				my check("superscript off leaves subscript", subscript of word 2, true)
 				set subscript of word 2 to false
 				my check("subscript off", {superscript of word 2, subscript of word 2}, {false, false})
+				-- Over text that isn't the same throughout: off where it is on, and the rest left alone.
+				set superscript of word 4 to true
+				set subscript of word 2 to true
+				set superscript of paragraph 1 to false
+				my check("superscript off over mixed text", {superscript of word 4, subscript of word 2}, {false, true})
+				set subscript of paragraph 1 to false
+				my check("subscript off over mixed text", subscript of word 2, false)
 				set baseline shift of word 2 to 3.5
 				my near("baseline shift", baseline shift of word 2, 3.5)
 				set baseline shift of word 2 to -2
@@ -290,6 +297,28 @@ on testParagraphs(D)
 				my check("alignment of a range", alignment of every paragraph, {auto align, right, right})
 				set space after of every paragraph to 3
 				my check("space after of every paragraph", space after of every paragraph, {3.0, 3.0, 3.0})
+
+				-- Paragraphs that differ keep what a change doesn't set.
+				set paragraph border type of every paragraph to no stroke
+				set paragraph border type of paragraph 2 to medium dash
+				set paragraph border width of paragraph 2 to 3
+				set paragraph border color of paragraphs 2 thru 3 to {0, 0, 65535}
+				my check("border color over mixed paragraphs", {paragraph border type of paragraph 2, paragraph border width of paragraph 2, paragraph border type of paragraph 3, paragraph border color of paragraph 3}, {medium dash, 3.0, solid, {0, 0, 65535}})
+				set paragraph border type of paragraph 1 to solid
+				set paragraph border type of paragraph 2 to no stroke
+				set paragraph border width of paragraphs 1 thru 3 to 0
+				my check("no border over mixed paragraphs", paragraph border type of every paragraph, {no stroke, no stroke, no stroke})
+				set line spacing type of every paragraph to relative
+				set line spacing of paragraph 1 to 1.5
+				set line spacing type of paragraph 2 to exactly
+				set line spacing type of paragraphs 1 thru 2 to relative
+				my check("line spacing type over mixed paragraphs", {line spacing of paragraph 1, line spacing type of paragraph 2, line spacing of paragraph 2}, {1.5, relative, 1.0})
+				set line spacing type of paragraph 2 to exactly
+				set line spacing of paragraph 2 to 20
+				set line spacing of paragraphs 1 thru 2 to 2
+				my check("line spacing over mixed paragraphs", {line spacing type of paragraph 1, line spacing of paragraph 1, line spacing type of paragraph 2, line spacing of paragraph 2}, {relative, 2.0, exactly, 2.0})
+				set line spacing type of every paragraph to relative
+				set line spacing of every paragraph to 1
 
 				-- Everything at once.
 				set p to properties of paragraph 2
@@ -580,6 +609,16 @@ on testMaking(D)
 			my check("attribute run at end", {r as text, last paragraph of body text of D as text, count of paragraphs of body text of D, bold of last word of body text of D, bold of word 1 of last paragraph of body text of D}, {" and more", " outside and more", n, true, false})
 			make new attribute run at before paragraph 1 of body text of D with data "Run: "
 			my check("attribute run at the beginning", {(paragraph 1 of body text of D as text) starts with "Run: ", word 1 of body text of D as text, count of paragraphs of body text of D}, {true, "Run", n})
+			-- A word or a run is its text: one without any is refused, and nothing is made.
+			set textBefore to body text of D as text
+			try
+				make new word at end of body text of D
+				my refused("a word without text")
+			on error message number n
+				if n is 9999 then error message
+				my check("refusal names what to give", message contains "with data", true)
+			end try
+			my check("nothing made", body text of D as text, textBefore)
 		end using terms from
 	end tell
 end testMaking
@@ -998,6 +1037,13 @@ on testComments(D)
 				my check("highlighted text is text of the document", {character offset of highlighted text of comment 1, length of highlighted text of comment 1}, {7, 9})
 				set bold of highlighted text of comment 1 to true
 				my check("formatting what a comment is about", {bold of word 2, bold of word 4}, {true, false})
+				-- The comments of several paragraphs: a list of them for each.
+				set saved to {text of every comment, highlighted text of every comment}
+				delete every comment of paragraphs 2 thru 3
+				my check("comments of several paragraphs deleted", {count of comments, text of every comment}, {1, {"Is this right?"}})
+				make new comment at paragraph 3 with properties {text:"Second comment", author:"Alice"}
+				make new comment at characters 1 thru 6 of paragraph 2 with properties {text:"Third comment"}
+				my check("comments back", {text of every comment, highlighted text of every comment}, saved)
 				my check("comments of a paragraph", {count of comments of paragraph 1, count of comments of paragraph 2, text of comment 1 of paragraph 3}, {1, 1, "Second comment"})
 				set p to properties of comment 3
 				my check("properties of a comment", {class of p, author of p, highlighted text of p, class of creation date of p, (p as list) contains "Second comment"}, {comment, "Alice", "Third one", date, true})

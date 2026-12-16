@@ -472,21 +472,38 @@ static id IWSMakeComment(NSCreateCommand *command, id container)
     return IWSFail(errAEEventFailed, @"The comment couldn’t be made.");
 }
 
+// The comments that a delete names, each once: "every comment of every
+// paragraph of …" gives a list for each paragraph, and a comment on two
+// paragraphs is in both.
+static void IWSAddComments(id value, NSMutableArray *comments)
+{
+    if ([value isKindOfClass:[NSArray class]]) {
+        for (id each in value) IWSAddComments(each, comments);
+        return;
+    }
+    if (![value isKindOfClass:[IWSComment class]]) return;
+    for (IWSComment *other in comments) {
+        if (other.highlight == [(IWSComment *)value highlight]) return;
+    }
+    [comments addObject:value];
+}
+
 static BOOL IWSDeleteComments(NSDeleteCommand *command)
 {
     if (![[[command keySpecifier] key] isEqualToString:IWSCommentsKey]) return NO;
     id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
-    id comments = [[command keySpecifier] objectsByEvaluatingWithContainers:text];
+    id found = [[command keySpecifier] objectsByEvaluatingWithContainers:text];
     // No such comment: the error is the one getting it gives (Commands.m).
-    if (!comments) return NO;
-    if (![comments isKindOfClass:[NSArray class]]) comments = @[comments];
-    if (!IWSIsText(text)) {
-        // The comment of an item.
-        for (IWSComment *comment in comments) IWSEnqueue([comment iwsDocumentRoot], [comment.highlight commandForDeletingComment]);
-        return YES;
-    }
-    id storage = [text storage];
+    if (!found) return NO;
+    NSMutableArray *comments = [NSMutableArray array];
+    IWSAddComments(found, comments);
     for (IWSComment *comment in [comments reverseObjectEnumerator]) {
+        if (!IWSIsText(comment.text)) {
+            // The comment of an item.
+            IWSEnqueue([comment iwsDocumentRoot], [comment.highlight commandForDeletingComment]);
+            continue;
+        }
+        id storage = [comment.text storage];
         id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:[storage rangeForHighlight:comment.highlight]];
         IWSEnqueue(IWSDocumentRoot(storage), [[NSClassFromString(@"TSWPApplyHighlightTextCommand") alloc] initWithStorage:storage removeHighlightSelection:selection]);
     }

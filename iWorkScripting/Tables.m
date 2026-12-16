@@ -1167,19 +1167,7 @@ static id IWSGradientOfFill(id fill)
 // as the file it came from; it is written the first time it is asked for.
 static NSURL *IWSFileOfImageFill(id fill)
 {
-    static NSMutableDictionary *copies;
-    id data = [fill isKindOfClass:NSClassFromString(@"TSDImageFill")] ? [fill imageData] : nil;
-    if (!data) return nil;
-    if (!copies) copies = [NSMutableDictionary dictionary];
-    NSString *key = [NSString stringWithFormat:@"%p-%p", [data context], data];
-    NSURL *url = copies[key];
-    if (url && [url checkResourceIsReachableAndReturnError:NULL]) return url;
-    NSString *folder = [NSString stringWithFormat:@"%@iWork Scripting %d/%@", NSTemporaryDirectory(), getpid(), key];
-    [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
-    url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:[data filename] ?: @"Image"]];
-    if (![data writeToURL:url error:NULL]) return nil;
-    copies[key] = url;
-    return url;
+    return [fill isKindOfClass:NSClassFromString(@"TSDImageFill")] ? IWSFileForData([fill imageData]) : nil;
 }
 
 id IWSFillProperty(id fill, NSString *key)
@@ -2971,19 +2959,19 @@ static void IWSAddCustomFormat(NSDocument *document, IWSCustomFormat *object)
     id current = cell ? IWSFields(cell)->commentStorage : nil;
     if (remove && !current) return;
     id documentRoot = IWSDocumentRoot(tableInfo);
-    IWSOpenGroup(documentRoot);
-    id storage = nil;
-    if (!remove) {
-        // A comment that is changed keeps its author, as it does when it is
-        // changed by hand.
-        id author = [current author] ?: IWSCurrentAuthor(documentRoot, nil);
-        // A line of a comment ends in a line feed, as one typed does.
-        storage = [[NSClassFromString(@"TSDCommentStorage") alloc] initWithContext:[tableInfo context] text:IWSNormalizedText(text) creationDate:[NSDate date] author:author];
-        // Shown by its marker, without opening the comment's popover.
-        IWSNoteScriptAnnotation(storage);
-    }
-    IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandApplyCellComment") alloc] initWithTableInfo:tableInfo cellID:[self cellRange].origin commentStorage:storage]);
-    IWSCloseGroup(documentRoot);
+    IWSPerformGrouped(documentRoot, ^{
+        id storage = nil;
+        if (!remove) {
+            // A comment that is changed keeps its author, as it does when it
+            // is changed by hand.
+            id author = [current author] ?: IWSCurrentAuthor(documentRoot, nil);
+            // A line of a comment ends in a line feed, as one typed does.
+            storage = [[NSClassFromString(@"TSDCommentStorage") alloc] initWithContext:[tableInfo context] text:IWSNormalizedText(text) creationDate:[NSDate date] author:author];
+            // Shown by its marker, without opening the comment's popover.
+            IWSNoteScriptAnnotation(storage);
+        }
+        IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandApplyCellComment") alloc] initWithTableInfo:tableInfo cellID:[self cellRange].origin commentStorage:storage]);
+    });
 }
 
 + (void)load
@@ -4402,21 +4390,22 @@ static void IWSResize(id rowOrColumn, int direction, double size)
     }
     NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
     id data = [[command evaluatedArguments] objectForKey:@"ObjectData"];
-    IWSOpenGroup(documentRoot);
-    BOOL made = NO;
-    id result = [self iwsMakeInBody:(NSCreateCommand *)command made:&made];
-    if (!made) result = ZKOrig(id, command);
-    id created = [result isKindOfClass:[NSScriptObjectSpecifier class]] ? [result objectsByEvaluatingSpecifier] : nil;
-    if ([created isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")]) {
-        if (data) [created setScriptValue:data];
-        @try {
-            for (NSString *key in properties) [created setValue:[properties objectForKey:key] forKey:key];
+    __block id result = nil;
+    IWSPerformGrouped(documentRoot, ^{
+        BOOL made = NO;
+        result = [self iwsMakeInBody:(NSCreateCommand *)command made:&made];
+        if (!made) result = ZKOrig(id, command);
+        id created = [result isKindOfClass:[NSScriptObjectSpecifier class]] ? [result objectsByEvaluatingSpecifier] : nil;
+        if ([created isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")]) {
+            if (data) [created setScriptValue:data];
+            @try {
+                for (NSString *key in properties) [created setValue:[properties objectForKey:key] forKey:key];
+            }
+            @catch (NSException *exception) {
+                IWSFail(errAEEventFailed, @"Some of the properties can't be set.");
+            }
         }
-        @catch (NSException *exception) {
-            IWSFail(errAEEventFailed, @"Some of the properties can't be set.");
-        }
-    }
-    IWSCloseGroup(documentRoot);
+    });
     return result;
 }
 

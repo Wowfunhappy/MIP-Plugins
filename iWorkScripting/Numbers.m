@@ -398,10 +398,13 @@ static id IWSMakeTextField(NSCreateCommand *command, id subject, NSString *key)
         id attachment = [[NSClassFromString(class) alloc] initWithContext:[root context]];
         IWSEnqueueKeepingSelection(root, [[NSClassFromString(@"TSWPInsertAttachmentCommand") alloc] initWithStorage:storage selection:selection attachment:attachment dolcContext:nil]);
     }
+    // With the properties given: a date, its styles, its font.
     for (id field in IWSFieldsOfText(text, key)) {
-        if ([field storageRange].location == location) return [field objectSpecifier];
+        if ([field storageRange].location != location) continue;
+        IWSApplyProperties(command, field);
+        return [command scriptErrorNumber] == noErr ? [field objectSpecifier] : nil;
     }
-    return nil;
+    return IWSFail(errAEEventFailed, @"The field couldn’t be made there.");
 }
 
 // delete page number 1 of center footer of sheet 1: its text is deleted.
@@ -803,31 +806,6 @@ static NSArray *IWSSelectedRanges(id tableProxy, id region)
     return wrappers;
 }
 
-// "characters 7 thru 11 of object text of text item 1 of sheet 1": the
-// selected text of a shape or text item. The model counts in UTF-16 units,
-// scripts in characters.
-static NSScriptObjectSpecifier *IWSSelectedTextSpecifier(id itemProxy, NSString *string, NSRange range)
-{
-    if (![itemProxy respondsToSelector:@selector(scriptObjectText)] || NSMaxRange(range) > [string length] || range.length == 0) return nil;
-    __block NSInteger first = 0, count = 0;
-    NSStringEnumerationOptions options = NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired;
-    [string enumerateSubstringsInRange:NSMakeRange(0, NSMaxRange(range)) options:options usingBlock:^(NSString *substring, NSRange character, NSRange enclosing, BOOL *stop) {
-        if (character.location < range.location) first++;
-        else count++;
-    }];
-    if (count == 0) return nil;
-    NSScriptClassDescription *itemClass = [NSScriptClassDescription classDescriptionForClass:[itemProxy class]];
-    NSScriptClassDescription *textClass = [NSScriptClassDescription classDescriptionForClass:NSClassFromString(@"TMAScriptTextStorage")];
-    NSScriptObjectSpecifier *text = [[NSPropertySpecifier alloc] initWithContainerClassDescription:itemClass containerSpecifier:[itemProxy objectSpecifier] key:@"scriptObjectText"];
-    if (count == 1) return [[NSIndexSpecifier alloc] initWithContainerClassDescription:textClass containerSpecifier:text key:@"characters" index:first];
-    // The ends are given in full ("character 7 of object text of shape 1"),
-    // not relative to the text: AppleScript can't send back a range that it
-    // was given with relative ends.
-    NSIndexSpecifier *start = [[NSIndexSpecifier alloc] initWithContainerClassDescription:textClass containerSpecifier:text key:@"characters" index:first];
-    NSIndexSpecifier *end = [[NSIndexSpecifier alloc] initWithContainerClassDescription:textClass containerSpecifier:text key:@"characters" index:first + count - 1];
-    return [[NSRangeSpecifier alloc] initWithContainerClassDescription:textClass containerSpecifier:text key:@"characters" startSpecifier:start endSpecifier:end];
-}
-
 static NSAppleEventDescriptor *IWSSelectionDescriptor(NSArray *objects, BOOL asList)
 {
     NSAppleEventDescriptor *list = [NSAppleEventDescriptor listDescriptor];
@@ -878,10 +856,9 @@ static NSAppleEventDescriptor *IWSSelectionDescriptor(NSArray *objects, BOOL asL
     id textEditor = [editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSWPEditingController")];
     id storage = [textEditor storage];
     if (storage && [storage parentInfo] == [item info]) {
+        // Characters of its object text, counted as the text's elements are.
         NSRange range = [[textEditor selection] range];
-        NSScriptObjectSpecifier *text = IWSSelectedTextSpecifier(item, [storage string], range);
-        if (text) return [text descriptor];
-        id whole = range.length == 0 && [item respondsToSelector:@selector(scriptObjectText)] ? [item scriptObjectText] : nil;
+        id whole = [item respondsToSelector:@selector(scriptObjectText)] ? [item scriptObjectText] : nil;
         if (IWSIsText(whole) && [whole storage] == storage) return IWSTextSelectionDescriptor(whole, range);
     }
     id tableSelection = [item isKindOfClass:NSClassFromString(@"TMAScriptTableInfoProxy")] ? [[editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSTTableEditor")] selection] : nil;

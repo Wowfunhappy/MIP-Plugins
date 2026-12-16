@@ -2115,6 +2115,7 @@ typedef struct {
 - (NSValue *)iwsRangeValue;
 - (id)iwsValueForProperty:(int)property;
 - (void)iwsSetValue:(id)value forProperty:(int)property;
+- (NSArray *)iwsRunsOfProperties:(NSArray *)properties;
 @end
 
 @protocol TSDStroke
