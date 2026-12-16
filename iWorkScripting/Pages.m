@@ -2,8 +2,8 @@
 //  Pages.m
 //  What is particular to Pages: the page and its margins, sections with
 //  their headers and footers, the columns of the text, breaks, page number
-//  fields, tables of contents, and items made at, or moved to, a place in
-//  the text.
+//  fields, tables of contents, items made at, or moved to, a place in the
+//  text, and the page that some text is on.
 //
 //  A Pages document has one page size and one set of margins (TPDocumentRoot)
 //  and one or more sections (TPSection, which is also the object scripts see
@@ -181,18 +181,27 @@ static id IWSDocumentForRoot(id root)
     return nil;
 }
 
+// The controller of the document's window, and the editor of the text that
+// is being edited in it, if any.
+static id IWSWindowCanvas(id document, id *textEditor)
+{
+    id page = [[document scriptAllPages] firstObject];
+    id controller = page ? [document interactiveCanvasControllerForInfoProxy:page] : nil;
+    *textEditor = nil;
+    for (id editor in [[controller editorController] currentEditors]) {
+        if ([editor isKindOfClass:NSClassFromString(@"TSWPEditingController")]) *textEditor = editor;
+    }
+    return controller;
+}
+
 // Some of iWork's commands leave what they changed selected, as they do
 // when they come from a menu. What was selected before is selected again
 // after them: the items, or the text, which moves along if the block puts
 // text into the same storage before it, at location.
 static void IWSKeepingSelection(id document, id storage, NSUInteger location, void (^block)(void))
 {
-    id page = [[document scriptAllPages] firstObject];
-    id controller = page ? [document interactiveCanvasControllerForInfoProxy:page] : nil;
     id textEditor = nil;
-    for (id editor in [[controller editorController] currentEditors]) {
-        if ([editor isKindOfClass:NSClassFromString(@"TSWPEditingController")]) textEditor = editor;
-    }
+    id controller = IWSWindowCanvas(document, &textEditor);
     // The canvas editor edits the body text too; its selection is a text
     // selection with no range when items, or nothing, are selected.
     id editedStorage = [textEditor storage], textSelection = [textEditor selection];
@@ -632,9 +641,46 @@ static double IWSColumnWidthAtCharIndex(id root, NSUInteger index)
     return width;
 }
 
-// An item made to move with the text sits in the column of its anchor, at
-// the top of its line, as Insert puts it: in the middle of the column, or
-// across from where a position given put it, but not past the column's sides.
+// Insert, with the insertion point in the body text, puts an item that moves
+// with the text in the middle of the insertion point's column, 12 points
+// below the top of its line whatever the size of the text, and then anchors
+// it as Move with Text does: to the end of the line above it, so that the
+// line of the insertion point goes below it. This is that line's page, and
+// the top of the line and the sides of the column on the page.
+static const double IWSInsertedItemDrop = 12;
+
+static BOOL IWSInsertionLine(id root, NSUInteger index, NSUInteger *pageIndex, double *top, double *left, double *width)
+{
+    id pages = [root paginatedPageController];
+    NSUInteger page = [pages pageIndexForCharIndex:index forceLayout:YES];
+    if (page == NSNotFound || page >= [pages pageCount]) return NO;
+    __block BOOL found = NO;
+    [pages withPageLayoutAtIndex:page executeBlock:^(id pageLayout) {
+        id body = [pageLayout bodyLayout];
+        NSArray *columns = [(id <TSWPLayout>)body columns];
+        if (![columns count]) return;
+        id column = [columns lastObject];
+        for (id each in columns) {
+            if (NSLocationInRange(index, [each anchoredRange])) { column = each; break; }
+        }
+        id insertion = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:NSMakeRange(index, 0)];
+        CGRect caret = [NSClassFromString(@"TSWPColumn") caretRectForInsertionPoint:insertion withColumns:columns];
+        if (CGRectIsNull(caret) || CGRectIsInfinite(caret)) return;
+        CGAffineTransform toRoot = [body transformInRoot], origin = [pageLayout transformInRoot];
+        caret = CGRectApplyAffineTransform(caret, toRoot);
+        CGRect frame = CGRectApplyAffineTransform([column frameBounds], toRoot);
+        *top = caret.origin.y - origin.ty;
+        *left = frame.origin.x - origin.tx;
+        *width = frame.size.width;
+        found = YES;
+    }];
+    *pageIndex = page;
+    return found;
+}
+
+// An item put in the text to move with it sits in the column of its anchor,
+// at the top of its line: across from where a position given put it, or in
+// the middle of the column, but not past the column's sides.
 static void IWSFitInColumn(id proxy, BOOL centred)
 {
     id info = [proxy info], attachment = [info owningAttachmentNoRecurse];
@@ -647,6 +693,67 @@ static void IWSFitInColumn(id proxy, BOOL centred)
     offset = MAX(offset, 0);
     if ([attachment hOffsetType] == 0 && fabs(offset - [attachment hOffset]) < 0.01 && [attachment vOffsetType] == 0 && [attachment vOffset] == IWSAnchoredItemDrop) return;
     IWSAnchorAttachment(attachment, index, 0, offset, 0, IWSAnchoredItemDrop);
+}
+
+#pragma mark - Items that move with the text
+
+// iWork sets the position and rotation of an item that moves with the text
+// as the Arrange inspector does, which selects the item. The plugin moves
+// and turns it as dragging it does instead: the item comes out of the text
+// onto its page, changes there, and is anchored again to the text at its
+// new place, as when it is dropped there. Nothing else is selected; text
+// that was selected stays selected, though its anchor character may have
+// gone from before it to after it, or the other way.
+
+BOOL IWSMovesWithText(id info)
+{
+    if (![info respondsToSelector:@selector(owningAttachmentNoRecurse)]) return NO;
+    id attachment = [info owningAttachmentNoRecurse], root = IWSDocumentRoot(info);
+    if (![attachment isKindOfClass:NSClassFromString(@"TSWPDrawableAttachment")] || ![attachment isAnchored] || [info isInlineWithText]) return NO;
+    return [root respondsToSelector:@selector(bodyStorage)] && [attachment parentStorage] == [root bodyStorage];
+}
+
+// Where a place in the text is after the character at from has moved to
+// to (counted in the text as it is after the move). The end of a range, or
+// an insertion point, stays before the character that comes to it, and the
+// start of a range goes after it.
+static NSUInteger IWSPlaceAfterMove(NSUInteger place, NSUInteger from, NSUInteger to, BOOL isEnd)
+{
+    if (place > from) place--;
+    if (place > to || (place == to && !isEnd)) place++;
+    return place;
+}
+
+BOOL IWSChangeMovingItem(id proxy, void (^change)(void))
+{
+    id info = [proxy info];
+    if (!IWSMovesWithText(info)) return NO;
+    id root = IWSDocumentRoot(info), pages = [root paginatedPageController], storage = [root bodyStorage];
+    NSUInteger from = [[info owningAttachmentNoRecurse] findCharIndex];
+    NSUInteger pageIndex = from == NSNotFound ? NSNotFound : [pages pageIndexForAnchoredCharIndex:from forceLayout:YES];
+    if (pageIndex == NSNotFound || ![pages okToAnchorDrawable:info toPageIndex:pageIndex]) {
+        IWSFail(errAEEventFailed, @"This item can’t be moved from its place in the text.");
+        return YES;
+    }
+    id textEditor = nil;
+    id controller = IWSWindowCanvas(IWSDocumentForRoot(root), &textEditor);
+    id selection = [textEditor storage] == storage ? [textEditor selection] : nil;
+    NSSet *infos = [NSSet setWithObject:info];
+    IWSPerformGrouped(root, ^{
+        IWSEnqueue(root, [[NSClassFromString(@"TPMoveDrawablesFloatingCommand") alloc] initWithDocumentRoot:root pageController:pages drawables:infos changeSelection:NO]);
+        change();
+        // Back into the text, whether or not the change could be made.
+        IWSEnqueue(root, [[NSClassFromString(@"TPMoveDrawablesAttachedCommand") alloc] initWithDocumentRoot:root pageController:pages drawables:infos changeSelection:NO]);
+    });
+    NSUInteger to = [[info owningAttachmentNoRecurse] findCharIndex];
+    if (![selection respondsToSelector:@selector(range)] || [selection range].location == NSNotFound || to == NSNotFound || to == from) return YES;
+    NSRange range = [selection range];
+    NSUInteger start = IWSPlaceAfterMove(range.location, from, to, range.length == 0);
+    NSUInteger end = range.length ? IWSPlaceAfterMove(NSMaxRange(range), from, to, YES) : start;
+    if (start != range.location || end != NSMaxRange(range)) {
+        [controller setSelection:[[NSClassFromString(@"TSWPSelection") alloc] initWithRange:NSMakeRange(start, end - start)] onModel:storage withFlags:0];
+    }
+    return YES;
 }
 
 // Brings a chart to a frame as the Arrange inspector resizes one: its body
@@ -695,6 +802,8 @@ static void IWSFitAsInserted(id proxy, BOOL sized)
 // make new table at after paragraph 12 of body text of document 1
 // The item is made on the page where that place is, by iWork's own "make",
 // and then put in the text there: inline, unless its placement is given.
+// One that moves with the text, given no position, is anchored where Insert
+// anchors it for an insertion point at that place (IWSInsertionLine).
 // (Not in one group of commands: iWork sets the size of a new item as the
 // Arrange inspector would, which an open group gets in the way of. Undo
 // takes the item out of the text first, and then takes it away.)
@@ -725,6 +834,13 @@ static BOOL IWSMakeItemInText(NSCreateCommand *command)
         IWSFail(errAEEventFailed, @"An item can’t be put there.");
         return YES;
     }
+    // One that moves with the text, with no position, goes where Insert
+    // puts it for an insertion point there, before the item takes room.
+    NSDictionary *keys = [command resolvedKeyDictionary];
+    BOOL positioned = keys[@"scriptPosition"] != nil, sized = keys[@"scriptWidth"] || keys[@"scriptHeight"];
+    NSUInteger linePage = NSNotFound;
+    double lineTop = 0, columnLeft = 0, columnWidth = 0;
+    BOOL asInserted = placement == IWSPlacementMoving && !positioned && IWSInsertionLine(root, location, &linePage, &lineTop, &columnLeft, &columnWidth) && linePage == pageIndex;
     id made = nil;
     IWSPlacementDeferred = YES;
     @try {
@@ -736,8 +852,6 @@ static BOOL IWSMakeItemInText(NSCreateCommand *command)
     id proxy = [made isKindOfClass:[NSScriptObjectSpecifier class]] ? [made objectsByEvaluatingSpecifier] : nil;
     if (![proxy isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] || [command scriptErrorNumber] != noErr) return YES;
     id info = [proxy info];
-    NSDictionary *keys = [command resolvedKeyDictionary];
-    BOOL positioned = keys[@"scriptPosition"] != nil, sized = keys[@"scriptWidth"] || keys[@"scriptHeight"];
     if (placement != IWSPlacementFixed) {
         id editor = IWSPagesCanvasEditor(proxy);
         IWSPerformGrouped(root, ^{
@@ -746,6 +860,26 @@ static BOOL IWSMakeItemInText(NSCreateCommand *command)
             // the item is in the text.
             NSInteger wrap = [editor textWrapTypeForInfos:@[info]];
             if (wrap != IWSWrapNone) [editor setTextWrapType:IWSWrapNone forInfos:@[info]];
+            if (asInserted) {
+                // On the page where Insert puts it, and then moving with the text.
+                IWSFitAsInserted(proxy, sized);
+                double width = [[proxy valueForKey:@"scriptWidth"] doubleValue];
+                CGPoint position = CGPointMake(columnLeft + MAX(round((columnWidth - width) / 2), 0), lineTop + IWSInsertedItemDrop);
+                [proxy setValue:[NSClassFromString(@"TMAScriptUtilities") scriptValueForPoint:position] forKey:@"scriptPosition"];
+                // A script's point is in whole points, and the top of a line
+                // needn't be (below a line with an inline item, say); short
+                // of it, the item would be anchored a line too high.
+                CGPoint whole = CGPointMake(round(position.x), round(position.y));
+                if (!CGPointEqualToPoint(whole, position)) {
+                    id geometry = [[info geometry] mutableCopy];
+                    CGPoint origin = [(id <TSDInfoGeometry>)geometry position];
+                    [geometry setPosition:CGPointMake(origin.x + position.x - whole.x, origin.y + position.y - whole.y)];
+                    IWSEnqueue(root, [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:info newGeometry:geometry context:[info context]]);
+                }
+                [proxy setScriptPlacement:IWSPlacementMoving];
+                if (wrap != IWSWrapNone) [editor setTextWrapType:(int)wrap forInfos:@[info]];
+                return;
+            }
             NSUInteger index = IWSPlaceItem(proxy, location, placement);
             if (wrap != IWSWrapNone && (index == NSNotFound || placement == IWSPlacementMoving)) [editor setTextWrapType:(int)wrap forInfos:@[info]];
             if (index == NSNotFound) return;
@@ -1478,33 +1612,126 @@ static BOOL IWSDeletePages(NSDeleteCommand *command)
     return YES;
 }
 
-// Several items of a page deleted at once (delete every shape of page 1).
-// The items of a page that are anchored in the text aren't counted among
-// its items from the moment the text changes until it is laid out again, as
-// when the first of them goes; iWork then looks for the others at places in
-// a list that has got shorter. Each is looked up afresh here.
-static BOOL IWSDeletePageItems(NSDeleteCommand *command)
+#pragma mark - Where text is
+
+// The page that some text begins on, and where on it: the left of its first
+// character and the top and height of the line that is in, in points from
+// the top left corner of the page, as the caret would be put there. Body
+// text is where the pages are laid out to have it; the text of a shape or
+// text box is where its shape is, on whatever page. The text of a table
+// cell is laid out only while it is being edited, and is given by its cell:
+// the cell's top left corner, on the page that the cell's row is on.
+// Text in a header or footer, or in an item of a section master, is on
+// every page of its section, and has no one page.
+
+static BOOL IWSCaretLine(NSArray *columns, id layout, NSUInteger index, CGPoint pageOrigin, CGRect *line)
 {
-    id page = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
-    if (![page isKindOfClass:NSClassFromString(@"TPPageScriptInfoProxy")] || [page isLocked]) return NO;
-    NSString *key = [[command keySpecifier] key];
-    id items = [[command keySpecifier] objectsByEvaluatingWithContainers:page];
-    if (![items isKindOfClass:[NSArray class]] || [items count] < 2) return NO;
-    for (id item in items) {
-        if (![item isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return NO;
-    }
-    id root = IWSDocumentRootForScriptObject(page);
-    for (id info in [[items valueForKey:@"info"] reverseObjectEnumerator]) {
-        [[root paginatedPageController] layoutThroughPageIndex:NSIntegerMax];
-        NSArray *now = [page valueForKey:key];
-        for (NSUInteger index = 0; index < [now count]; index++) {
-            if ([[now objectAtIndex:index] info] != info) continue;
-            [page removeValueAtIndex:index fromPropertyWithKey:key];
-            break;
-        }
-    }
+    if (![columns count]) return NO;
+    id insertion = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:NSMakeRange(index, 0)];
+    CGRect caret = [NSClassFromString(@"TSWPColumn") caretRectForInsertionPoint:insertion withColumns:columns];
+    if (CGRectIsNull(caret) || CGRectIsInfinite(caret) || caret.size.height <= 0) return NO;
+    caret = CGRectApplyAffineTransform(caret, [layout transformInRoot]);
+    *line = CGRectOffset(caret, -pageOrigin.x, -pageOrigin.y);
     return YES;
 }
+
+// isCell is YES if line is the frame of a cell.
+static BOOL IWSLocateText(id text, NSUInteger *pageIndex, CGRect *line, BOOL *isCell)
+{
+    id storage = [text storage], root = IWSDocumentRoot(storage);
+    if (![root respondsToSelector:@selector(paginatedPageController)]) return NO;
+    NSUInteger index = [text storageRange].location;
+    *isCell = NO;
+    if (storage == [root bodyStorage]) {
+        id pages = [root paginatedPageController];
+        NSUInteger page = [pages pageIndexForCharIndex:index forceLayout:YES];
+        if (page == NSNotFound || page >= [pages pageCount]) return NO;
+        __block BOOL found = NO;
+        [pages withPageLayoutAtIndex:page executeBlock:^(id pageLayout) {
+            id body = [pageLayout bodyLayout];
+            CGAffineTransform origin = [pageLayout transformInRoot];
+            found = body && IWSCaretLine([(id <TSWPLayout>)body columns], body, index, CGPointMake(origin.tx, origin.ty), line);
+        }];
+        *pageIndex = page;
+        return found;
+    }
+    id owner = [storage parentInfo];
+    if ([owner isKindOfClass:NSClassFromString(@"TSWPShapeInfo")]) {
+        return IWSWithPageLayouts(owner, ^BOOL(id layout, NSUInteger page, CGPoint pageOrigin) {
+            id contained = [layout respondsToSelector:@selector(containedLayout)] ? [layout containedLayout] : nil;
+            *pageIndex = page;
+            return contained && IWSCaretLine([(id <TSWPLayout>)contained columns], contained, index, pageOrigin, line);
+        });
+    }
+    id cell = text;
+    while (cell && ![cell isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")]) cell = [cell respondsToSelector:@selector(container)] ? [cell container] : nil;
+    id table = [cell tableInfoProxy], tableInfo = [table info], model = [tableInfo tableModel];
+    if (!tableInfo) return NO;
+    IWSCellID origin = [cell cellRange].origin;
+    *isCell = YES;
+    return IWSWithPageLayouts(tableInfo, ^BOOL(id layout, NSUInteger page, CGPoint pageOrigin) {
+        // Each page has the rows of the table that it shows, after the
+        // header rows again when they repeat.
+        NSUInteger first = 0;
+        id hint = [layout layoutHint];
+        if (hint) {
+            IWSCellRange rows = [hint cellRange];
+            if (origin.row < rows.origin.row || origin.row >= rows.origin.row + rows.size.rows) return NO;
+            first = rows.origin.row;
+        }
+        CGRect frame;
+        if (!IWSGetTableFrame(layout, &frame)) return NO;
+        // Across the columns and down the rows before the cell, as wide and
+        // as high as a script has them.
+        CGPoint corner = CGPointMake(frame.origin.x - pageOrigin.x, frame.origin.y - pageOrigin.y);
+        for (NSUInteger column = 0; column < origin.column; column++) {
+            if (![model hidingStateForColumn:(unsigned char)column]) corner.x += [[[table objectInScriptColumnsAtIndex:column] valueForKey:@"scriptWidth"] doubleValue];
+        }
+        NSUInteger headers = first > 0 && [model repeatingHeaderRowsEnabled] ? MIN([model numberOfHeaderRows], first) : 0;
+        for (NSUInteger row = 0; row < origin.row; row++) {
+            if ((row >= headers && row < first) || [model hidingStateForRow:(unsigned short)row]) continue;
+            corner.y += [[[table objectInScriptRowsAtIndex:row] valueForKey:@"scriptHeight"] doubleValue];
+        }
+        *line = (CGRect){ corner, CGSizeZero };
+        *pageIndex = page;
+        return YES;
+    });
+}
+
+@interface IWSTextOnPage : NSObject
+@end
+
+@implementation IWSTextOnPage
+
+- (id)scriptContainingPage
+{
+    NSUInteger page = NSNotFound;
+    CGRect line;
+    BOOL isCell;
+    if (!IWSLocateText(self, &page, &line, &isCell)) return nil;
+    NSArray *pages = [IWSDocumentForRoot(IWSDocumentRoot([(id)self storage])) scriptAllPages];
+    return page < [pages count] ? [pages objectAtIndex:page] : nil;
+}
+
+- (id)scriptPosition
+{
+    NSUInteger page = NSNotFound;
+    CGRect line;
+    BOOL isCell;
+    if (!IWSLocateText(self, &page, &line, &isCell)) return nil;
+    return [NSClassFromString(@"TMAScriptUtilities") scriptValueForPoint:line.origin];
+}
+
+- (id)scriptLineHeight
+{
+    NSUInteger page = NSNotFound;
+    CGRect line;
+    BOOL isCell;
+    if (!IWSLocateText(self, &page, &line, &isCell) || isCell) return nil;
+    return @(round(line.size.height * 100) / 100);
+}
+
+@end
 
 #pragma mark - Section masters
 
@@ -2159,11 +2386,12 @@ static BOOL IWSDeleteTablesOfContents(NSDeleteCommand *command)
     IWSRegisterCreator('cDtF', ^id(NSCreateCommand *command, id container) { return IWSMakeDateField(command, container); });
     IWSRegisterCreator('cSec', ^id(NSCreateCommand *command, id container) { return IWSMakeSection(command, container); });
     IWSCopyMethods("IWSTextFields", "TMAScriptTextStorage");
+    IWSCopyMethods("IWSTextOnPage", "TMAScriptTextStorage");
     IWSCopyMethods("IWSTextPlaceholders", "TMAScriptTextStorage");
     IWSCopyMethods("IWSTextColumns", "TMAScriptTextStorage");
     IWSCopyMethods("IWSPagesTablesOfContents", "TPMacDocument");
     IWSRegisterCreator('cTOC', ^id(NSCreateCommand *command, id container) { return IWSMakeTableOfContents(command, container); });
-    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteSections(command) || IWSDeletePages(command) || IWSDeletePageItems(command) || IWSDeleteFields(command) || IWSDeleteTablesOfContents(command) || IWSDeleteSectionMasterItems(command); });
+    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteSections(command) || IWSDeletePages(command) || IWSDeleteFields(command) || IWSDeleteTablesOfContents(command) || IWSDeleteSectionMasterItems(command); });
     IWSRegisterCreator('cPag', ^id(NSCreateCommand *command, id container) { return IWSMakePage(command, container); });
     IWSRegisterCommandHandler([NSCreateCommand class], ^BOOL(id command) { return IWSMakeItemInText(command); });
     IWSRegisterCommandHandler([NSMoveCommand class], ^BOOL(id command) { return IWSMoveInText(command) || IWSMoveToOrFromMaster(command); });

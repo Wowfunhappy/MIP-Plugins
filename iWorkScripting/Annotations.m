@@ -393,6 +393,9 @@ static id IWSMakeItemComment(NSCreateCommand *command, id item)
 {
     id info = [item info], root = IWSDocumentRoot(info);
     BOOL refused = IWSIsPages() ? [root pageMasterOwningModel:info] != nil : [info isKindOfClass:NSClassFromString(@"KNObjectPlaceholderInfo")];
+    if ([info isKindOfClass:NSClassFromString(@"TSTTableInfo")]) {
+        return IWSFail(errAEEventFailed, @"A table’s comments are on its cells: set the comment of a cell instead.");
+    }
     if (![info supportsAttachedComments] || refused) return IWSFail(errAEEventFailed, @"That item can’t have a comment.");
     if ([info comment]) return IWSFail(errAEEventFailed, @"The item has a comment already; an item has one at most.");
     NSDictionary *properties = [command resolvedKeyDictionary];
@@ -413,6 +416,10 @@ static id IWSMakeComment(NSCreateCommand *command, id container)
     // Keynote's slides and Numbers' sheets are info proxies too; their
     // comments are made there.
     if ([container isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] && [[container info] isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]) return IWSMakeItemComment(command, container);
+    // A cell's comment is text it has, not an object to make.
+    if ([container isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")]) {
+        return IWSFail(errAEEventFailed, @"A cell’s comment is a property of the cell: set the comment of the cell instead.");
+    }
     if (container && !IWSIsText(container)) return nil;
     // The text commented on is all of what `at` names.
     id location = [[command arguments] objectForKey:@"Location"];

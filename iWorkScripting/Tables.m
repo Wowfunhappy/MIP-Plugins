@@ -4822,6 +4822,18 @@ static id IWSFitToContent(id receiver, NSScriptCommand *command, int direction)
 // that is a list is counted as one that stands for several objects. And an
 // item of the list is taken from the list (Cocoa would count the list as
 // one item).
+
+// The type of such a property: a list, or one of two kinds of list that it
+// can be set to ("list of paragraph style | list of text", for the included
+// styles of a table of contents), of which it answers with the first.
+static id IWSListType(id type)
+{
+    if ([type isList]) return type;
+    if (![type respondsToSelector:@selector(alternativeTypeDescriptions)]) return nil;
+    id first = [[type alternativeTypeDescriptions] firstObject];
+    return [first isList] ? first : nil;
+}
+
 @interface IWSScriptListTypeDescription : NSObject
 @end
 
@@ -4846,8 +4858,8 @@ static id IWSFitToContent(id receiver, NSScriptCommand *command, int direction)
 
 - (id)_moreCompleteVariantOfTypeDescription:(id)type
 {
-    id ownType = [self _typeDescription];
-    if ([ownType isList] && type != ownType) type = [[NSClassFromString(@"NSScriptListTypeDescription") alloc] initWithElementTypeDescription:type];
+    id ownType = [self _typeDescription], listType = IWSListType(ownType);
+    if (listType && type != ownType && type != listType) type = [[NSClassFromString(@"NSScriptListTypeDescription") alloc] initWithElementTypeDescription:type];
     return ZKOrig(id, type);
 }
 
@@ -4866,7 +4878,7 @@ static id IWSFitToContent(id receiver, NSScriptCommand *command, int direction)
 static BOOL IWSIsItemOfListProperty(NSScriptObjectSpecifier *specifier)
 {
     NSScriptObjectSpecifier *container = [specifier containerSpecifier];
-    return ![[specifier key] length] && [container isKindOfClass:[NSPropertySpecifier class]] && [[container _typeDescription] isList];
+    return ![[specifier key] length] && [container isKindOfClass:[NSPropertySpecifier class]] && IWSListType([container _typeDescription]);
 }
 
 - (id)objectsByEvaluatingWithContainers:(id)containers
@@ -4889,7 +4901,7 @@ static BOOL IWSIsItemOfListProperty(NSScriptObjectSpecifier *specifier)
 {
     NSScriptObjectSpecifier *specifier = (NSScriptObjectSpecifier *)self;
     if (!IWSIsItemOfListProperty(specifier)) return ZKOrig(id);
-    return [[[specifier containerSpecifier] _typeDescription] elementTypeDescription];
+    return [IWSListType([[specifier containerSpecifier] _typeDescription]) elementTypeDescription];
 }
 
 - (id)_moreCompleteVariantOfTypeDescription:(id)type

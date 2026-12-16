@@ -113,6 +113,22 @@ on testQuiet(theDocument, imagePath)
 			duplicate theShape
 			my check("selection kept: changes", selection of theDocument, theSelection)
 			my check("changed", {width, height, rotation, position} of theShape, {100, 70, 0, {100, 300}})
+			-- Deleting items leaves the selection as it was, of text or of items; a deleted item that was selected is
+			-- just no longer selected.
+			delete last chart of page 1 of theDocument
+			delete every line of page 1 of theDocument
+			my check("selection kept: deleting", selection of theDocument, theSelection)
+			tell page 1 of theDocument
+				set kept to make new shape with properties {position:{400, 100}}
+				set gone to make new shape with properties {position:{450, 150}}
+			end tell
+			set selection of theDocument to {kept, gone}
+			delete last table of page 1 of theDocument
+			my check("selection kept: deleting another item", selection of theDocument, {kept, gone})
+			delete gone
+			my check("selection kept: deleting a selected item", selection of theDocument, {kept})
+			delete kept
+			set selection of theDocument to theSelection
 			-- Properties of the selected items, directly.
 			set selection of theDocument to {theShape, shape 2 of page 1 of theDocument}
 			set opacity of (selection of theDocument) to 40

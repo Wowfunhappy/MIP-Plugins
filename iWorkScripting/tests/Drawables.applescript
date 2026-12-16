@@ -1,9 +1,9 @@
 -- Exercises the terminology of Drawables.sdef in Keynote: fill, stroke,
 -- shadow, shape types, line ends, text layout, stacking order, groups,
 -- duplicate, images; adjustments, masks and Instant Alpha, media
--- placeholders, text overflow, connection lines, shape operations, item
--- styles, the default text box and comments on items. Makes its own
--- document and closes it without saving.
+-- placeholders, text overflow and Shrink Text to Fit, connection lines, shape
+-- operations, item styles, the default text box and comments on items. Makes
+-- its own document and closes it without saving.
 -- Returns "OK", or raises an error that names the check that failed.
 
 -- A small picture to place, made from one of the system's.
@@ -88,6 +88,21 @@ on testQuiet(theDocument, imagePath)
 				my check("selection kept: changes", {selection of theDocument, current slide of theDocument}, {theSelection, theSlide})
 				my check("changed", {width, height, rotation, position} of theShape, {100, 70, 0, {100, 300}})
 			end repeat
+
+			-- Deleting items, on the slide shown or another, leaves the current slide and the selection as they were;
+			-- a deleted item that was selected is just no longer selected.
+			tell theSlide
+				set kept to make new shape with properties {position:{500, 100}}
+				set gone to make new shape with properties {position:{600, 100}}
+			end tell
+			set selection of theDocument to {kept, gone}
+			delete last shape of other
+			delete every line of base slide of other
+			my check("selection kept: deleting elsewhere", {selection of theDocument, current slide of theDocument}, {{kept, gone}, theSlide})
+			delete gone
+			my check("selection kept: deleting", {selection of theDocument, current slide of theDocument}, {{kept}, theSlide})
+			delete kept
+			my check("selection kept: deleting what is selected", current slide of theDocument, theSlide)
 		end using terms from
 	end tell
 end testQuiet
@@ -520,6 +535,25 @@ on testMoreItems(theDocument)
 			my check("mask", {mask frame, position, width, height} of theImage, {{20.0, 10.0, 100.0, 40.0}, {120, 110}, 100, 40})
 			set mask shape of theImage to oval
 			my check("mask shape", mask shape of theImage, oval)
+			-- The corners of a rounded rectangle mask, as the handle at its corner sets them while the mask is edited.
+			my check("no corner radius for an oval", mask corner radius of theImage, missing value)
+			try
+				set mask corner radius of theImage to 5
+				error "Drawables test failed: corner radius of an oval mask" number 9999
+			on error message number errorNumber
+				if errorNumber is 9999 then error message
+			end try
+			set mask shape of theImage to rounded rectangle
+			my check("corner radius of a rounded mask", class of (get mask corner radius of theImage), real)
+			set mask corner radius of theImage to 12
+			my check("corner radius", {mask corner radius, mask shape, mask frame} of theImage, {12.0, rounded rectangle, {20.0, 10.0, 100.0, 40.0}})
+			try
+				set mask corner radius of theImage to 500
+				error "Drawables test failed: corner radius past the middle of the mask" number 9999
+			on error message number errorNumber
+				if errorNumber is 9999 then error message
+				my check("corner radius past the middle refused", message contains "between 0 and", true)
+			end try
 			set mask frame of theImage to missing value
 			my check("unmask", {mask frame, position, width, height} of theImage, {missing value, {100, 100}, imageWidth, imageHeight})
 
@@ -609,6 +643,17 @@ on testMoreItems(theDocument)
 			on error message number errorNumber
 				if errorNumber is not -1728 then error message number errorNumber
 			end try
+
+			-- Shrink Text to Fit, on for the title and body of a slide, and how small it shows the text.
+			set box to make new shape at theSlide with properties {position:{100, 100}, width:120, height:40, object text:"Words that go on and on and on and on and on and on and on"}
+			my check("text not shrunk", {shrinking text to fit, text scale} of box, {false, 100.0})
+			set shrinking text to fit of box to true
+			my check("text shrunk to fit", {shrinking text to fit of box, text scale of box < 100}, {true, true})
+			set shrinking text to fit of box to false
+			my check("text no longer shrunk", {shrinking text to fit, text scale} of box, {false, 100.0})
+			set titleSlide to make new slide at end of slides of theDocument with properties {base slide:master slide "Title & Bullets" of theDocument}
+			my check("a title shrinks its text", {shrinking text to fit, text scale} of default title item of titleSlide, {true, 100.0})
+			delete titleSlide
 			delete theSlide
 		end using terms from
 	end tell

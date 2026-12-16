@@ -154,6 +154,57 @@ id IWSCommandSubject(NSScriptCommand *command)
 
 @end
 
+// The commands that the app's editors make go with a "selection behavior"
+// (TSKCommandSelectionBehavior): what the window is to select and show once
+// the command is done, and again when it is undone, such as the copies of
+// slides that Duplicate has made. Where iWork's own scripting goes through
+// those editors, a script's command would select and show what it changed.
+// It is enqueued without one: the window stays as the user left it, and so
+// it does after Undo. A command that takes away what the window shows keeps
+// its behavior, for the window to move on as it does under the user; the
+// groups it is in carry that behavior out when they close, and keep theirs
+// too.
+static BOOL IWSWindowFollows;
+
+void IWSWithWindowFollowing(id documentRoot, void (^block)(void))
+{
+    IWSWindowFollows = YES;
+    @try {
+        block();
+    }
+    @finally {
+        if ([[documentRoot commandController] groupingLevel] == 0) IWSWindowFollows = NO;
+    }
+}
+
+static BOOL IWSScriptKeepsWindow(void)
+{
+    return [NSScriptCommand currentCommand] && !IWSWindowFollows;
+}
+
+@interface IWSScriptQuietCommands : NSObject
+@end
+
+@implementation IWSScriptQuietCommands
+
+- (void)enqueueCommand:(id)command withSelectionBehavior:(id)behavior
+{
+    ZKOrig(void, command, IWSScriptKeepsWindow() ? nil : behavior);
+}
+
+- (void)openGroupWithSelectionBehavior:(id)behavior
+{
+    ZKOrig(void, IWSScriptKeepsWindow() ? nil : behavior);
+}
+
+- (void)closeGroupWithSelectionBehavior:(id)behavior
+{
+    ZKOrig(void, IWSScriptKeepsWindow() ? nil : behavior);
+    if ([(id)self groupingLevel] == 0) IWSWindowFollows = NO;
+}
+
+@end
+
 // What the inspector shows of a selected item, a chart, a table or a shape, it
 // reads from a proxy of the item's editor (TSDDrawableEditorProxy), which
 // asks the editor for its canvas when it goes. The editor doesn't keep its
@@ -363,26 +414,35 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
     return YES;
 }
 
-// delete shape 1 of sheet 2: the objects are iWork items, which iWork
-// deletes in the window, on the sheet it shows. A handler that puts the
-// window back must find the item deleted and the group closed; it is offered
-// these deletes before the group opens, and performs the command again.
-- (BOOL)iws_deletesItems
+// delete shape 1 of slide 2: iWork selects each item and deletes it as the
+// Delete key does, on the slide or sheet that the window then shows. The
+// items a delete names (none of them a slide, sheet or page) are deleted in
+// the model instead (Drawables.m), once no handler has taken the command.
+- (NSArray *)iws_items
 {
     NSScriptObjectSpecifier *key = [self keySpecifier];
     id containers = [self evaluatedReceivers];
-    if (!key || !containers) return NO;
-    id first = [IWSObjectList([key objectsByEvaluatingWithContainers:containers]) firstObject];
-    return [first isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")];
+    if (!key || !containers) return nil;
+    NSArray *objects = IWSObjectList([key objectsByEvaluatingWithContainers:containers]);
+    for (id object in objects) {
+        if (![object isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return nil;
+        if ([object isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")] && ![object isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")]) return nil;
+    }
+    return [objects count] ? objects : nil;
 }
 
 - (id)performDefaultImplementation
 {
     if ([self iws_refusesLockedObjects]) return nil;
-    if ([self iws_deletesItems] && IWSHandle([NSDeleteCommand class], self)) return IWSCommandResult(self);
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject([self evaluatedReceivers]), ^{
-        if (!IWSHandle([NSDeleteCommand class], self) && ![self iws_findsNothing]) result = ZKOrig(id);
+        if (IWSHandle([NSDeleteCommand class], self) || [self iws_findsNothing]) return;
+        NSArray *items = [self iws_items];
+        if (items) {
+            IWSDeleteItems(items);
+        } else {
+            result = ZKOrig(id);
+        }
     });
     return result;
 }
@@ -455,6 +515,7 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
     IWSAddMethods("IWSFindReplaceController", "TSKFindReplaceController");
     IWSAddMethods("IWSClosingDocument", "TMADocument");
     IWSAddMethods("IWSScriptQuietCanvas", "TSAInteractiveCanvasController");
+    IWSAddMethods("IWSScriptQuietCommands", "TSKCommandController");
     IWSAddMethods("IWSDrawableEditorProxy", "TSDDrawableEditorProxy");
     IWSAddMethods("IWSSetCommand", "TMAScriptSetCommand");
     IWSAddMethods("IWSDeleteCommand", "TMAScriptDeleteCommand");

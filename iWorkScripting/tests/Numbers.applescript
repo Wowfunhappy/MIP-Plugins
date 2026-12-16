@@ -73,6 +73,24 @@ tell application "Numbers"
 			my check("delete", name of sheet 1 of D, "First")
 			set active sheet of D to sheet "Last" of D
 			my check("active sheet", name of active sheet of D, "Last")
+
+			-- Sheets made, duplicated, moved and deleted leave the sheet shown and the selection as they were. The
+			-- sheet shown, deleted, is followed by the one before it, as when the user deletes it.
+			set sheetCount to count of sheets of D
+			set active sheet of D to sheet "One" of D
+			set selection range of table 1 of sheet "One" of D to range "B2:C3" of table 1 of sheet "One" of D
+			make new sheet at end of sheets of D with properties {name:"Kept"}
+			duplicate sheet "Two" of D to beginning of sheets of D with properties {name:"Kept too"}
+			move sheet "Kept" of D to after sheet "First" of D
+			my check("the sheet shown kept: making, duplicating, moving", {name of active sheet of D, name of selection range of table 1 of sheet "One" of D}, {"One", "B2:C3"})
+			delete sheet "Kept" of D
+			delete sheet "Kept too" of D
+			my check("the sheet shown kept: deleting", {name of active sheet of D, name of selection range of table 1 of sheet "One" of D, count of sheets of D}, {"One", "B2:C3", sheetCount})
+			make new sheet at after sheet "One" of D with properties {name:"Gone"}
+			set active sheet of D to sheet "Gone" of D
+			delete sheet "Gone" of D
+			my check("the sheet shown, deleted", {name of active sheet of D, count of sheets of D}, {"One", sheetCount})
+			set active sheet of D to sheet "Last" of D
 			
 			-- page settings
 			set S to sheet "One" of D

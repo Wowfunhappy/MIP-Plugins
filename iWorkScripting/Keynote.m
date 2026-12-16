@@ -288,9 +288,13 @@ static id IWSPlaceholderProxy(id slideProxy, id proxy, NSString *identifier)
 
 // The disclosure triangle of the navigator. A collapsed slide hides the
 // slides indented under it there, and takes them with it when it is moved.
+// A slide with none has no triangle, and isn't collapsed, whatever its node
+// says (a slide of a PowerPoint file can come in marked collapsed).
 - (id)scriptCollapsed
 {
-    return IWSIsSlideProxy(self) ? @([[self slideNode] isCollapsed]) : nil;
+    if (!IWSIsSlideProxy(self)) return nil;
+    id node = [self slideNode];
+    return @([node isCollapsed] && [node hasChildren]);
 }
 
 - (void)setScriptCollapsed:(id)value
@@ -302,10 +306,12 @@ static id IWSPlaceholderProxy(id slideProxy, id proxy, NSString *identifier)
         return;
     }
     BOOL flag = [value boolValue];
-    if (!IWSIsSlideProxy(self) || ![node hasChildren]) {
+    if (!IWSIsSlideProxy(self) || (flag && ![node hasChildren])) {
         IWSFail(errAEEventFailed, @"Only a slide with slides indented under it can be collapsed.");
         return;
     }
+    // A slide with none isn't collapsed to start with.
+    if (![node hasChildren]) return;
     if (!editor) {
         IWSFail(errAEEventFailed, @"The slide can be collapsed in the window of its document.");
         return;
@@ -2753,6 +2759,25 @@ static id IWSPrintPDF(NSDocument *document, NSURL *url, NSDictionary *options)
         }
     }
     IWSEnqueue(root, [[NSClassFromString(@"KNCommandShowInsertSlide") alloc] initWithShow:show slideNode:node parent:parent childIndex:childIndex]);
+}
+
+// delete slide 3: the window keeps showing its slide, unless that is the
+// slide deleted (or one indented under it, which goes with it): then the
+// window shows the slide that Delete in the navigator would leave it on.
+- (void)removeObjectFromOrderedSlidesAtIndex:(NSUInteger)index
+{
+    id root = [self documentRoot];
+    NSArray *nodes = IWSSlideNodes(root);
+    id removed = index < [nodes count] ? nodes[index] : nil;
+    BOOL shownGoes = NO;
+    for (id node = [[IWSWindowController(root) slideTreeEditor] slideNodeToEdit]; node && removed; node = [node parent]) {
+        if (node == removed) shownGoes = YES;
+    }
+    if (shownGoes) {
+        IWSWithWindowFollowing(root, ^{ ZKOrig(void, index); });
+    } else {
+        ZKOrig(void, index);
+    }
 }
 
 #pragma mark Slide size and theme

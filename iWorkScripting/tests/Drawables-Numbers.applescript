@@ -783,12 +783,22 @@ on testLinesAndStyles(theDocument)
 				if n is 9999 then error message
 			end try
 			set theTable to make new table at theSheet with properties {row count:2, column count:2, position:{600, 600}}
+			-- The refusal says where a table's comments are: on its cells.
 			try
 				make new comment at theTable with properties {text:"Table"}
 				error "Drawables test failed: a comment on a table" number 9999
 			on error message number n
 				if n is 9999 then error message
+				my check("a table's comments are on its cells", message contains "cells", true)
 			end try
+			try
+				make new comment at cell "B2" of theTable with properties {text:"Cell"}
+				error "Drawables test failed: a comment made at a cell" number 9999
+			on error message number n
+				if n is 9999 then error message
+				my check("a cell's comment is set", message contains "comment of the cell", true)
+			end try
+			my check("no comment made", comment of cell "B2" of theTable, missing value)
 			delete comment 1 of S2
 			my check("comment deleted", count comments of S2, 0)
 			delete theSheet

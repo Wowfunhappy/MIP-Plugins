@@ -397,6 +397,24 @@
             </element>
         </class-extension>
 
+        <class-extension extends="shape" description="Whether the text of the shape is made smaller to fit it.">
+            <property name="shrinking text to fit" code="IWsT" type="boolean" description="Is the text made smaller when there is more of it than the shape holds (Shrink Text to Fit, in the Text inspector of a title or body)? The title and body of a slide have it on.">
+                <cocoa key="scriptShrinkingTextToFit"/>
+            </property>
+            <property name="text scale" code="IWtS" type="real" access="r" description="The size the text is shown at, as a percentage of its own size: less than 100 if it has been made smaller to fit, otherwise 100.">
+                <cocoa key="scriptTextScale"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="text item" description="Whether the text of the text item is made smaller to fit it.">
+            <property name="shrinking text to fit" code="IWsT" type="boolean" description="Is the text made smaller when there is more of it than the text item holds? (The Text inspector shows this as Shrink Text to Fit for a title or body.)">
+                <cocoa key="scriptShrinkingTextToFit"/>
+            </property>
+            <property name="text scale" code="IWtS" type="real" access="r" description="The size the text is shown at, as a percentage of its own size: less than 100 if it has been made smaller to fit, otherwise 100.">
+                <cocoa key="scriptTextScale"/>
+            </property>
+        </class-extension>
+
         <class-extension extends="movie" description="A movie is made from a file, like an image: make new movie at slide 1 with properties {file:POSIX file &quot;…&quot;}.">
             <property name="file" code="file" type="file" access="r" description="The movie file: a copy, in a temporary folder, of the movie inside the document.">
                 <cocoa key="sourceURL"/>

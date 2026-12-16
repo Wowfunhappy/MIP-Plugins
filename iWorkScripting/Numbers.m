@@ -16,10 +16,12 @@
 //  the Quick Filter makes them), changed, switched on and off and deleted,
 //  and a row tells whether the filter hides it.
 //
-//  Sheets come and go through the tab bar's controller
-//  (TNMacTabNavigatorViewController), as they do for Numbers' own scripting;
-//  the order of the sheets is changed with the command that dragging a tab
-//  uses.
+//  Sheets are made and duplicated with the command that pastes a sheet at a
+//  place, and moved with the one that dragging a tab uses; Numbers' own
+//  scripting deletes them, through the tab bar's controller
+//  (TNMacTabNavigatorViewController). The tab bar shows a sheet that has
+//  been put in or moved; when a script did it, the window keeps showing the
+//  sheet it showed.
 //
 
 #import "Tables.h"
@@ -30,18 +32,44 @@ static NSArray *IWSSheets(id document)
     return [[document documentRoot] sheets];
 }
 
-static NSScriptObjectSpecifier *IWSSheetSpecifier(id document, id sheet)
+// The tab bar hears of each sheet that is put in, pasted or moved as the
+// command is done, and shows that sheet, as is right when the user has
+// clicked + or dragged a tab. While it does that for a script's command,
+// the window keeps the sheet it shows, unless that sheet has gone.
+static BOOL IWSTabBarCatchingUp;
+
+@interface IWSNumbersTabBar : NSObject
+@end
+
+@implementation IWSNumbersTabBar
+
+- (void)asyncProcessChanges:(NSArray *)changes forChangeSource:(id)source
 {
-    NSUInteger index = [IWSSheets(document) indexOfObject:sheet];
-    if (index == NSNotFound) return nil;
-    return [[[document scriptAllSheets] objectAtIndex:index] objectSpecifier];
+    BOOL catchingUp = IWSTabBarCatchingUp;
+    IWSTabBarCatchingUp = [NSScriptCommand currentCommand] != nil;
+    @try {
+        ZKOrig(void, changes, source);
+    }
+    @finally {
+        IWSTabBarCatchingUp = catchingUp;
+    }
 }
 
-static id IWSNewSheet(id document, NSArray *sheetsBefore)
+@end
+
+@interface IWSNumbersWindow : NSObject
+@end
+
+@implementation IWSNumbersWindow
+
+- (void)setActiveSheet:(id)sheet
 {
-    for (id sheet in IWSSheets(document)) if (![sheetsBefore containsObject:sheet]) return sheet;
-    return nil;
+    id shown = [self activeSheet];
+    if (IWSTabBarCatchingUp && shown && [[[[(NSWindowController *)self document] documentRoot] sheets] containsObject:shown]) return;
+    ZKOrig(void, sheet);
 }
+
+@end
 
 // index is where the sheet would be inserted if it weren't there already.
 static void IWSMoveSheet(id document, id sheet, NSUInteger index)
@@ -502,32 +530,62 @@ static BOOL IWSDateFieldStyle(id value, long long *style)
     return [NSScriptClassDescription classDescriptionForClass:[self class]];
 }
 
-// make new sheet [at …]
-// Numbers puts a new sheet after the active one, and makes it the active
-// one. So to make it at a place, the sheet before that place is made active
-// first. A new first sheet is made second, and the first moved behind it:
-// moving the new sheet itself would be simpler, but the tab bar can't follow
-// when the two are undone together.
+// make new sheet [at …] [with properties {name:…}]
+// New Sheet (the + of the tab bar) makes a sheet with a table in its top
+// left corner, puts it after the sheet that the window shows, and shows it.
+// A script's sheet is made the same way and goes where "at" says (after the
+// sheet that is showing, without one), but in the model, with the command
+// that pastes a sheet at a place: the window goes on showing the sheet and
+// the selection it had, and the new sheet goes with one Undo.
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command
 {
-    NSArray *before = [IWSSheets(self) copy];
-    NSPositionalSpecifier *location = [[command evaluatedArguments] objectForKey:@"Location"];
-    NSUInteger index = NSNotFound;
-    if ([location isKindOfClass:[NSPositionalSpecifier class]] && [before count]) {
-        [location setInsertionClassDescription:[(NSCreateCommand *)command createClassDescription]];
-        [location evaluate];
-        if ([location insertionContainer] == self && [location insertionIndex] >= 0) {
-            index = MIN((NSUInteger)[location insertionIndex], [before count]);
-            [self setScriptActiveSheet:[[self scriptAllSheets] objectAtIndex:index ? index - 1 : 0]];
-        }
+    NSCreateCommand *create = (NSCreateCommand *)command;
+    Class madeClass = NSClassFromString([[create createClassDescription] implementationClassName]);
+    if (![madeClass isSubclassOfClass:NSClassFromString(@"TNSheetScriptInfoProxy")]) return ZKOrig(id, command);
+    id root = [self documentRoot];
+    NSArray *sheets = IWSSheets(self);
+    NSMutableDictionary *properties = [[create resolvedKeyDictionary] mutableCopy];
+    NSString *name = [properties objectForKey:@"scriptName"];
+    if (name && (![name isKindOfClass:[NSString class]] || ![root validNameForNewSheet:name])) {
+        return IWSFail(errAEEventFailed, @"The name “%@” can't be used for the sheet.", name);
     }
-    id documentRoot = [self documentRoot];
-    IWSOpenGroup(documentRoot);
-    id result = ZKOrig(id, command);
-    id created = IWSNewSheet(self, before);
-    if (created && index == 0 && [IWSSheets(self) indexOfObject:created] == 1) IWSMoveSheet(self, [before objectAtIndex:0], 2);
-    IWSCloseGroup(documentRoot);
-    return created && index != NSNotFound ? IWSSheetSpecifier(self, created) : result;
+    [properties removeObjectForKey:@"scriptName"];
+    NSUInteger index = [sheets indexOfObject:[[self p_scriptingDocumentWindowController] activeSheet]];
+    index = index == NSNotFound ? [sheets count] : index + 1;
+    NSPositionalSpecifier *location = [[command evaluatedArguments] objectForKey:@"Location"];
+    if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
+        [location setInsertionClassDescription:[create createClassDescription]];
+        [location evaluate];
+        if ([location insertionContainer] == self && [location insertionIndex] >= 0) index = MIN((NSUInteger)[location insertionIndex], [sheets count]);
+    }
+
+    id sheet = [[NSClassFromString(@"TNSheet") alloc] initWithContext:[root context]];
+    if (name) [(id <TNSheet>)sheet setName:name];
+    id table = [[root drawableFactory] tableInfoWithPrototypeIndex:0 stylePreset:[[root theme] presetOfKind:@"TSSTableStylePresetKind" index:0]];
+    [[table tableModel] setTableNameEnabled:NO];
+    // Where New Sheet puts it, on a sheet with nothing else: two points in
+    // from the top left corner.
+    id geometry = [[table geometry] mutableCopy];
+    [geometry setPosition:CGPointMake(2, 2)];
+    [table setGeometry:geometry];
+    [sheet addChildInfo:table];
+
+    __block id result = nil;
+    IWSPerformGrouped(root, ^{
+        IWSEnqueue(root, [[NSClassFromString(@"TNCommandPasteSheet") alloc] initWithDocumentRoot:root sheet:sheet sheetUIState:nil styleMapper:[[root pasteboardController] makeStyleMapper] atIndex:index]);
+        NSUInteger position = [IWSSheets(self) indexOfObject:sheet];
+        if (position == NSNotFound) {
+            IWSFail(errAEEventFailed, @"The sheet can't be made.");
+            return;
+        }
+        id proxy = [[self scriptAllSheets] objectAtIndex:position];
+        for (NSString *key in properties) {
+            if ([command scriptErrorNumber] != noErr) return;
+            [proxy setValue:[proxy coerceValue:[properties objectForKey:key] forKey:key] forKey:key];
+        }
+        result = [proxy objectSpecifier];
+    });
+    return [command scriptErrorNumber] == noErr ? result : nil;
 }
 
 // duplicate sheet 1 [to end of sheets] [with properties {name:"Copy"}]
@@ -1043,21 +1101,6 @@ static BOOL IWSSetOffTheActiveSheet(NSSetCommand *command)
     return IWSPerformOffTheShownSheet(command, IWSSheetOfItem(item));
 }
 
-// delete chart 1 of sheet 2 of document 1, while the window shows another
-// sheet: iWork deletes an item as the Delete key does, so it shows the
-// item's sheet first. The window is put back as it was. (Commands.m offers
-// deletes of items before it opens the group that the command is undone in.)
-static BOOL IWSDeleteOffTheActiveSheet(NSDeleteCommand *command)
-{
-    NSScriptObjectSpecifier *key = [command keySpecifier];
-    id containers = [command evaluatedReceivers];
-    if (!key || !containers) return NO;
-    id items = [key objectsByEvaluatingWithContainers:containers];
-    id item = [items isKindOfClass:[NSArray class]] ? [items firstObject] : items;
-    if (![item isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return NO;
-    return IWSPerformOffTheShownSheet(command, IWSSheetOfItem(item));
-}
-
 // update date fields document 1 [to date]
 // Update All in the pop-over of a date: every date of the document, in any
 // text, gets the date, in its own styles, in one step. (The pop-over gives
@@ -1101,11 +1144,10 @@ static BOOL IWSDeleteOffTheActiveSheet(NSDeleteCommand *command)
 {
     if (!IWSIsNumbers()) return;
     IWSAddMethods("IWSNumbersDocument", "TNMacDocument");
+    IWSAddMethods("IWSNumbersTabBar", "TNMacTabNavigatorViewController");
+    IWSAddMethods("IWSNumbersWindow", "TNMacDocumentWindowController");
     IWSRegisterCommandHandler([NSSetCommand class], ^BOOL (id command) {
         return IWSSetOffTheActiveSheet(command);
-    });
-    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL (id command) {
-        return IWSDeleteOffTheActiveSheet(command);
     });
 }
 

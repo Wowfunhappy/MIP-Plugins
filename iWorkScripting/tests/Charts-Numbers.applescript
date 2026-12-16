@@ -316,6 +316,29 @@ on testData(theDocument)
 				if errorNumber is not -10000 then error message number errorNumber
 			end try
 
+			-- A header row and a footer row give a chart no values (the Chart menu makes a chart of sample data of
+			-- them): no chart is made of them. A footer row by itself is charted, as in the window.
+			set footer row count of theTable to 1
+			set chartCount to count of charts of theSheet
+			try
+				tell theSheet to make new chart with data {range "A1:D1" of theTable, range "A5:D5" of theTable}
+				error "Charts test failed: a chart of a header and a footer row made" number 9999
+			on error message number errorNumber
+				if errorNumber is 9999 then error message
+				my check("a header and a footer row refused", {errorNumber, message contains "no values", count of charts of theSheet}, {-10000, true, chartCount})
+			end try
+			try
+				set data of theChart to {range "A1:D1" of theTable, range "A5:D5" of theTable}
+				error "Charts test failed: a header and a footer row charted" number 9999
+			on error message number errorNumber
+				if errorNumber is 9999 then error message
+			end try
+			set data of theChart to range "A5:D5" of theTable
+			set group by of theChart to chart row
+			my check("a footer row charted", {name of every series of theChart, values of series 1 of theChart}, {{"West"}, {10, 11, 12}})
+			set group by of theChart to chart column
+			set footer row count of theTable to 0
+
 			-- A hidden row isn't charted, and then the data can't be set here.
 			set data of theChart to range "A1:D5" of theTable
 			set hidden of row 3 of theTable to true

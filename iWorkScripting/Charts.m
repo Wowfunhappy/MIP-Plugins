@@ -574,6 +574,15 @@ static id IWSChartFormulaForScriptValue(id value, BOOL forValues)
     return [wrapper chartFormulaForCellRegion:region inTable:[tableInfo tableModel]];
 }
 
+// Numbers charts the body cells of a selection, with the header cells as
+// names; a footer row is charted only when it is all that is selected. Cells
+// that give no values make, from the Chart menu, a chart of sample data,
+// which a script would take for a chart of the cells.
+static id IWSChartFailNoValues(void)
+{
+    return IWSFail(errAEEventFailed, @"Those cells give the chart no values: header cells only name them, and a footer row is charted only when it is given by itself (its names then come from the header row).");
+}
+
 // The ranges, of one table, as a selection of that table: what a chart is
 // made from. nil, with the error set, if they are of several tables.
 static id IWSChartSelectionForRanges(NSArray *ranges, id *tableInfo)
@@ -3573,7 +3582,8 @@ static id IWSMakeTableForChart(id container, NSArray *rows, NSArray *rowNames, N
 // In Numbers the Chart menu makes a chart of the cells that are selected in
 // a table, and "with data" names the cells: with data range "A1:D5" of
 // table 1. Without cells the menu makes a chart that shows sample data until
-// it is given some, and so does this.
+// it is given some, and so does this; cells that give the chart no values
+// are an error here, not a chart of sample data.
 static id IWSMakeChart(NSCreateCommand *command, id container)
 {
     if ([container isLocked]) return IWSFail(errAEEventFailed, @"You can't make a new item in a locked iWork item.");
@@ -3623,6 +3633,7 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
         info = nil;
     }
     if (!info) return IWSFail(errAEEventFailed, @"The chart couldn't be made.");
+    if ([ranges count] && !IWSChartLinkedMediator(IWSChartOfInfo(info))) return IWSChartFailNoValues();
 
     CGRect frame = CGRectZero;
     BOOL hasFrame = properties[@"scriptPosition"] || properties[@"scriptWidth"] || properties[@"scriptHeight"];
@@ -3818,7 +3829,8 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
     @catch (NSException *exception) {
         storage = nil;
     }
-    if (!storage || ![[storage formulaListForType:IWSFormulasData] count]) { IWSFail(errAEEventFailed, @"The chart can't show those cells."); return; }
+    if (!storage) { IWSFail(errAEEventFailed, @"The chart can't show those cells."); return; }
+    if (![[storage formulaListForType:IWSFormulasData] count]) { IWSChartFailNoValues(); return; }
     IWSChartSetFormulas(info, storage);
 }
 

@@ -174,7 +174,7 @@ typedef struct {
 
 // The frame of a table is that of its cells, without its name. The layout
 // keeps it in its coordinate space, which has no method for it.
-static BOOL IWSGetTableFrame(id layout, CGRect *frame)
+BOOL IWSGetTableFrame(id layout, CGRect *frame)
 {
     id space = [[layout spaceBundle] space];
     Ivar ivar = class_getInstanceVariable([space class], "mCachedFrame");
@@ -220,19 +220,33 @@ static BOOL IWSGetLayoutGeometry(id proxy, BOOL forRotation, IWSItemGeometry *ge
 // item of another slide or sheet, or of a master slide, whose geometry the
 // model doesn't have is laid out on a canvas made for the purpose, which
 // shows nothing: with its slide in Keynote, and by itself (or with the
-// group it is in) in Numbers, where nothing on a sheet depends on what else
-// is there.
+// group it is in) in Numbers, where little on a sheet depends on what else
+// is there; a connection line goes from one item to another, and is laid
+// out with them.
+static id IWSOutermostInfo(id info)
+{
+    while ([[info parentInfo] isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]) info = [info parentInfo];
+    return info;
+}
+
 static BOOL IWSWithTemporaryLayout(id info, BOOL (^block)(id layout))
 {
-    id outermost = info, slide = [info parentInfo];
-    while ([slide isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]) {
-        outermost = slide;
-        slide = [slide parentInfo];
-    }
+    id outermost = IWSOutermostInfo(info), slide = [outermost parentInfo];
     NSArray *infos = nil;
-    if ([slide isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) infos = [slide infosToDisplay];
-    else if ([slide isKindOfClass:NSClassFromString(@"TNSheet")]) infos = @[outermost];
-    else return NO;
+    if ([slide isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) {
+        infos = [slide infosToDisplay];
+    } else if ([slide isKindOfClass:NSClassFromString(@"TNSheet")]) {
+        NSMutableArray *laidOut = [NSMutableArray arrayWithObject:outermost];
+        if ([info isKindOfClass:NSClassFromString(@"TSDConnectionLineInfo")]) {
+            for (id end in @[[info connectedFrom] ?: [NSNull null], [info connectedTo] ?: [NSNull null]]) {
+                id item = end == [NSNull null] ? nil : IWSOutermostInfo(end);
+                if (item && [item parentInfo] == slide && ![laidOut containsObject:item]) [laidOut insertObject:item atIndex:0];
+            }
+        }
+        infos = laidOut;
+    } else {
+        return NO;
+    }
     id canvas = [[NSClassFromString(@"TSDCanvas") alloc] initForTemporaryLayout];
     BOOL found = NO;
     // A canvas has to be torn down before it goes, whatever happens.
@@ -325,9 +339,12 @@ static BOOL IWSGetModelGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geo
     geometry->containerTransform = transform;
     id infoGeometry = [info geometry];
     if ([info isKindOfClass:NSClassFromString(@"TSTTableInfo")]) {
+        // The size first: getting it brings the table's own layout up to
+        // date, and with it the height of the name (of a table just copied,
+        // say).
+        CGSize size = IWSTableSize(proxy);
         CGPoint origin = [(id <TSDInfoGeometry>)infoGeometry position];
         if ([[info tableModel] tableNameEnabled]) origin.y += [[info masterLayout] tableNameHeight];
-        CGSize size = IWSTableSize(proxy);
         geometry->frame = CGRectApplyAffineTransform(CGRectMake(origin.x, origin.y, size.width, size.height), transform);
         geometry->size = geometry->frame.size;
         geometry->angle = 0;
@@ -382,26 +399,41 @@ static id IWSLayoutOfInfo(id layout, id info)
     return nil;
 }
 
-// Hands a block the layout of an item of a Pages document, and where on the
-// canvas the item's page begins. NO if the item has no layout on a page.
-BOOL IWSWithPageLayout(id info, void (^block)(id layout, CGPoint pageOrigin))
+// Hands a block the layout of an item of a Pages document on each page that
+// the item is on (a table can run on from one page to the next), with the
+// index of the page and where on the canvas it begins, until the block
+// answers YES. NO if it never does.
+BOOL IWSWithPageLayouts(id info, BOOL (^block)(id layout, NSUInteger pageIndex, CGPoint pageOrigin))
 {
     id root = IWSDocumentRoot(info);
     if (![root respondsToSelector:@selector(paginatedPageController)]) return NO;
     id pages = [root paginatedPageController];
     NSUInteger index = IWSPageIndexOfInfo(root, info);
     if (index == NSNotFound) return NO;
-    [pages layoutThroughPageIndex:index];
-    if (index >= [pages pageCount]) return NO;
-    __block BOOL found = NO;
-    [pages withPageLayoutAtIndex:index executeBlock:^(id pageLayout) {
-        id layout = IWSLayoutOfInfo(pageLayout, info);
-        if (!layout) return;
-        CGAffineTransform page = [pageLayout transformInRoot];
-        block(layout, CGPointMake(page.tx, page.ty));
-        found = YES;
-    }];
+    __block BOOL found = NO, onPage = YES;
+    for (; !found && onPage; index++) {
+        [pages layoutThroughPageIndex:index];
+        if (index >= [pages pageCount]) break;
+        onPage = NO;
+        NSUInteger pageIndex = index;
+        [pages withPageLayoutAtIndex:pageIndex executeBlock:^(id pageLayout) {
+            id layout = IWSLayoutOfInfo(pageLayout, info);
+            if (!layout) return;
+            onPage = YES;
+            CGAffineTransform page = [pageLayout transformInRoot];
+            found = block(layout, pageIndex, CGPointMake(page.tx, page.ty));
+        }];
+    }
     return found;
+}
+
+// The same for the first page the item is on.
+BOOL IWSWithPageLayout(id info, void (^block)(id layout, CGPoint pageOrigin))
+{
+    return IWSWithPageLayouts(info, ^BOOL(id layout, NSUInteger pageIndex, CGPoint pageOrigin) {
+        block(layout, pageOrigin);
+        return YES;
+    });
 }
 
 static BOOL IWSGetPageGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
@@ -476,6 +508,11 @@ static BOOL IWSRotatesInModel(id info)
 static BOOL IWSRotateItem(id proxy, long long degrees)
 {
     id info = [proxy info];
+    // One that moves with the text is turned off it.
+    BOOL moving = IWSChangeMovingItem(proxy, ^{
+        if (!IWSRotateItem(proxy, degrees)) IWSFail(errAEEventFailed, @"This item can’t be rotated.");
+    });
+    if (moving) return YES;
     if (!IWSRotatesInModel(info)) return NO;
     double angle = degrees;
     for (id parent = [info parentInfo]; [parent isKindOfClass:NSClassFromString(@"TSDGroupInfo")]; parent = [parent parentInfo]) angle -= [[parent geometry] angle];
@@ -1401,6 +1438,33 @@ static void IWSSetMask(id info, CGRect frame, CGFloat angle, id pathSource)
     IWSSetMask(info, CGRectMake(position.x, position.y, size.width, size.height), [geometry angle], source);
 }
 
+// While the mask of an image is edited, a rounded rectangle has a handle
+// for the radius of its corners, as the shape has; dragging it changes the
+// outline of the mask, which is all that changes here.
+- (id)scriptMaskCornerRadius
+{
+    id source = [[[self info] maskInfo] pathSource];
+    return IWSShapeType(source) == IWSShapeRoundedRectangle ? @([source scalar]) : nil;
+}
+
+- (void)setScriptMaskCornerRadius:(id)radius
+{
+    id mask = [[self info] maskInfo];
+    id source = [[mask pathSource] copy];
+    if (IWSShapeType(source) != IWSShapeRoundedRectangle) {
+        IWSFail(errAEEventFailed, @"Only a mask that is a rounded rectangle has a corner radius.");
+        return;
+    }
+    CGFloat maximum = [source maxScalar];
+    if (!IWSNumberInRange(radius, 0, maximum)) {
+        IWSFail(errAEEventFailed, @"The corner radius of this mask must be a number between 0 and %g.", maximum);
+        return;
+    }
+    if ([radius doubleValue] == [source scalar]) return;
+    [source setScalar:[radius doubleValue]];
+    IWSEnqueue(IWSDocumentRoot(mask), [[NSClassFromString(@"TSDDrawablePathSourceCommand") alloc] initWithInfo:mask newPathSource:source]);
+}
+
 #pragma mark Instant Alpha
 
 // Instant Alpha makes the parts of a picture it is dragged over
@@ -1675,15 +1739,16 @@ static BOOL IWSResizeItem(id proxy, CGFloat width, CGFloat height)
 // groups of commands of its own that close when the event is over: one
 // can't be set in another group of commands (Commands.m sets it outside).
 // The plugin sets them in the model, with the commands that the inspector
-// makes, but for an item anchored in text, which is placed in the text.
+// makes, but for an item in the text, which is placed by the text; one that
+// moves with the body text is moved and turned off it (IWSChangeMovingItem).
 BOOL IWSSetsWithInspector(id proxy, NSString *key)
 {
     if (![proxy isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return NO;
     id info = [proxy info];
-    if ([key isEqualToString:@"scriptPosition"]) return [info owningAttachmentNoRecurse] && ![info isInlineWithText];
+    if ([key isEqualToString:@"scriptPosition"]) return [info owningAttachmentNoRecurse] && ![info isInlineWithText] && !IWSMovesWithText(info);
     if ([key isEqualToString:@"scriptRotation"]) {
         BOOL rotatable = [proxy isKindOfClass:NSClassFromString(@"TMAScriptStyledInfoProxy")] || [proxy isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")];
-        return !rotatable || !IWSRotatesInModel(info);
+        return !rotatable || (!IWSRotatesInModel(info) && !IWSMovesWithText(info));
     }
     if ([key isEqualToString:@"scriptWidth"] || [key isEqualToString:@"scriptHeight"]) {
         return ![proxy isKindOfClass:NSClassFromString(@"TMAScriptChartInfoProxy")] && ![proxy isKindOfClass:NSClassFromString(@"TMAScriptTableInfoProxy")] && !IWSResizesInModel(info);
@@ -1708,8 +1773,8 @@ BOOL IWSSetsWithInspector(id proxy, NSString *key)
 // does, first across and then down. Inside a group of commands, where every
 // set is performed (Commands.m), the second drag starts from where the item
 // was before the first, and the item ends up somewhere else. A drag ends in
-// the command that is made here. Items that are anchored in text are placed
-// by other means, and stay with iWork's setter.
+// the command that is made here. An item that moves with the text is taken
+// out of it to be moved, and anchored again where it ends up.
 - (void)setScriptPosition:(id)value
 {
     CGPoint position;
@@ -1718,7 +1783,9 @@ BOOL IWSSetsWithInspector(id proxy, NSString *key)
         IWSFail(errAEEventFailed, @"An inline item is where its place in the text puts it.");
         return;
     }
-    if (![NSClassFromString(@"TMAScriptUtilities") getPoint:&position forScriptValue:value] || [info owningAttachmentNoRecurse]) {
+    BOOL isPoint = [NSClassFromString(@"TMAScriptUtilities") getPoint:&position forScriptValue:value];
+    if (isPoint && IWSChangeMovingItem(self, ^{ [self setScriptPosition:value]; })) return;
+    if (!isPoint || [info owningAttachmentNoRecurse]) {
         ZKOrig(void, value);
         return;
     }
@@ -2513,6 +2580,108 @@ id IWSImportMedia(NSURL *url, id root, NSError **error)
 
 @end
 
+#pragma mark - Deleting
+
+// "delete shape 1 of slide 3", "delete every image of page 2". iWork
+// selected each item and deleted it as the Delete key does, which shows
+// the item's slide or sheet and leaves nothing selected there. The items
+// are taken out here with the commands that the Delete key ends up with,
+// made for their own slide, sheet, page or group. The window keeps what it
+// shows and what else is selected; a deleted item that was selected is
+// just no longer part of the selection, as when the user deletes it.
+
+// The canvas of a document's window: in Keynote, of the slide it shows; in
+// Numbers, of the sheet.
+static id IWSShownCanvas(id root)
+{
+    for (NSDocument *document in [[NSDocumentController sharedDocumentController] documents]) {
+        if (![document respondsToSelector:@selector(documentRoot)] || [(id)document documentRoot] != root) continue;
+        for (id controller in [document windowControllers]) {
+            if ([controller respondsToSelector:@selector(interactiveCanvasController)] && [controller interactiveCanvasController]) return [controller interactiveCanvasController];
+        }
+    }
+    return nil;
+}
+
+// YES if a model object is one of some others, or inside one of them.
+static BOOL IWSIsOrIsInside(id info, NSSet *infos)
+{
+    for (id each = info; each; each = [each respondsToSelector:@selector(parentInfo)] ? [each parentInfo] : nil) {
+        if ([infos containsObject:each]) return YES;
+    }
+    return NO;
+}
+
+// The command that takes some model objects, all with the same parent, out
+// of it: a group, a slide, a sheet, or in Pages the page or the text they
+// are on (an item anchored in text goes with its place in the text).
+static id IWSCommandForDeletingInfos(id item, NSSet *infos)
+{
+    id parent = [[infos anyObject] parentInfo];
+    if ([parent isKindOfClass:NSClassFromString(@"TSDGroupInfo")]) {
+        return [[NSClassFromString(@"TSDContainerRemoveChildrenCommand") alloc] initWithContainer:parent removingChildren:[infos allObjects] objectContext:[parent context]];
+    }
+    if ([parent isKindOfClass:NSClassFromString(@"KNAbstractSlide")] || [parent isKindOfClass:NSClassFromString(@"TNSheet")]) {
+        IWSContainerSubcommands *provider = [IWSContainerSubcommands new];
+        provider.container = parent;
+        return [provider commandForDeletingDrawables:infos];
+    }
+    // The Pages canvas editor makes the command for any page, and for the
+    // text, without going by the selection.
+    id editor = [[[item container] interactiveCanvasControllerForInfoProxy:item] canvasEditor];
+    if (![editor respondsToSelector:@selector(commandForDeletingDrawables:withTextCommands:forSelectionRange:doNotSelect:selectionBehavior:)]) return nil;
+    return [editor commandForDeletingDrawables:infos withTextCommands:[NSMutableArray array] forSelectionRange:NSMakeRange(NSNotFound, 0) doNotSelect:YES selectionBehavior:NULL];
+}
+
+void IWSDeleteItems(NSArray *items)
+{
+    if (![items count]) return;
+    NSMutableSet *infos = [NSMutableSet setWithArray:[items valueForKey:@"info"]];
+    // A group all of whose items are deleted is deleted, as in the window.
+    Class groupClass = NSClassFromString(@"TSDGroupInfo");
+    for (BOOL changed = YES; changed;) {
+        changed = NO;
+        for (id info in [infos allObjects]) {
+            id group = [info parentInfo];
+            NSSet *children = [group isKindOfClass:groupClass] ? [NSSet setWithArray:[group childInfos]] : nil;
+            if (!children || [infos containsObject:group] || ![children isSubsetOfSet:infos]) continue;
+            [infos minusSet:children];
+            [infos addObject:group];
+            changed = YES;
+        }
+    }
+    // What is inside a group that goes, goes with it.
+    for (id info in [infos allObjects]) {
+        NSMutableSet *others = [infos mutableCopy];
+        [others removeObject:info];
+        if (IWSIsOrIsInside([info parentInfo], others)) [infos removeObject:info];
+    }
+    id root = IWSDocumentRoot([items[0] info]);
+    id editor = [IWSShownCanvas(root) canvasEditor];
+    NSSet *selected = [[editor canvasSelection] infos];
+    NSMutableSet *kept = [NSMutableSet set];
+    for (id info in selected) {
+        if (!IWSIsOrIsInside(info, infos)) [kept addObject:info];
+    }
+    if ([kept count] != [selected count]) [editor setSelection:[editor canvasSelectionWithInfos:kept]];
+
+    NSMapTable *byParent = [NSMapTable strongToStrongObjectsMapTable];
+    for (id info in infos) {
+        id parent = [info parentInfo] ?: [NSNull null];
+        NSMutableSet *siblings = [byParent objectForKey:parent];
+        if (!siblings) [byParent setObject:(siblings = [NSMutableSet set]) forKey:parent];
+        [siblings addObject:info];
+    }
+    for (id parent in byParent) {
+        id command = IWSCommandForDeletingInfos(items[0], [byParent objectForKey:parent]);
+        if (!command) {
+            IWSFail(errAEEventFailed, @"The iWork item can’t be deleted.");
+            return;
+        }
+        IWSEnqueue(root, command);
+    }
+}
+
 #pragma mark - Media placeholders
 
 // Format > Advanced > Define as Media Placeholder (Pages and Numbers): an
@@ -2769,19 +2938,22 @@ static id IWSLaidOutPath(id proxy)
     }
     id target = sorted[0];
     id root = IWSDocumentRoot(target);
-    id editor = [[container interactiveCanvasControllerForInfoProxy:IWSProxyForInfo(container, target)] canvasEditor];
-    NSMutableSet *deleted = [NSMutableSet setWithArray:sorted];
     BOOL kept = [result elementCount] >= 2;
+    // The shapes that go are deleted where they are, as by "delete": on a
+    // sheet or slide the window isn't showing too.
+    NSMutableArray *deleted = [NSMutableArray array];
+    for (id info in sorted) {
+        if (!kept || info != target) [deleted addObject:IWSProxyForInfo(container, info)];
+    }
     IWSPerformGrouped(root, ^{
         if (kept) {
-            [deleted removeObject:target];
             CGRect bounds = [result bounds];
             id source = [NSClassFromString(@"TSDBezierPathSource") pathSourceWithBezierPath:result];
             IWSEnqueue(root, [[NSClassFromString(@"TSDDrawablePathSourceCommand") alloc] initWithInfo:target newPathSource:source]);
             id geometry = [[NSClassFromString(@"TSDInfoGeometry") alloc] initWithPosition:bounds.origin size:bounds.size];
             IWSEnqueue(root, [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:target newGeometry:geometry context:[root context]]);
         }
-        IWSEnqueue(root, [editor commandForDeletingDrawables:deleted]);
+        IWSDeleteItems(deleted);
     });
     return kept ? IWSProxyForInfo(container, target) : nil;
 }
@@ -3071,6 +3243,64 @@ static void IWSCommitConnectionGeometry(id line, id root)
 + (void)load
 {
     IWSAddMethods("IWSConnectionLineMaking", "TMAScriptDrawableContainerInfoProxy");
+}
+
+@end
+
+#pragma mark - Text shrunk to fit
+
+// Keynote's Shrink Text to Fit, of the Text inspector, is a setting of the
+// style of a shape (TSWPShrinkTextToFit), which title and body placeholders
+// have on. The text of a shape that has it is laid out smaller, in steps,
+// until it fits; how much smaller is worked out at each layout and not kept
+// in the document, and is read here from the layout of the shape's text.
+// The inspector offers the setting for placeholders; it works the same for
+// any shape or text box.
+
+@interface IWSShrinkingText : NSObject
+@end
+
+@implementation IWSShrinkingText
+
+- (id)scriptShrinkingTextToFit
+{
+    id info = [self info];
+    return [info respondsToSelector:@selector(shrinkTextToFit)] ? @([info shrinkTextToFit]) : nil;
+}
+
+- (void)setScriptShrinkingTextToFit:(id)value
+{
+    id info = [self info];
+    if (![info respondsToSelector:@selector(shrinkTextToFit)] || ![info containedStorage]) {
+        IWSFail(errAEEventFailed, @"This item has no text to shrink.");
+        return;
+    }
+    if (![value isKindOfClass:[NSNumber class]]) {
+        IWSFail(errAECoercionFail, @"Shrinking text to fit is true or false.");
+        return;
+    }
+    BOOL flag = [value boolValue];
+    if (flag == [info shrinkTextToFit]) return;
+    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDShapeStyleSetValueCommand") alloc] initWithShape:info property:TSWPShrinkTextToFit boxedValue:@(flag)]);
+}
+
+- (id)scriptTextScale
+{
+    id info = [self info];
+    if (![info respondsToSelector:@selector(containedStorage)] || ![info containedStorage]) return nil;
+    __block id scale = nil;
+    IWSWithItemLayout(self, ^(id layout) {
+        id text = [layout respondsToSelector:@selector(containedLayout)] ? [layout containedLayout] : nil;
+        id column = [[(id <TSWPLayout>)text columns] firstObject];
+        if ([column respondsToSelector:@selector(scaleTextPercent)]) scale = @([column scaleTextPercent]);
+    });
+    // Text that isn't laid out yet, or not at all, is at its own size.
+    return scale ?: @100;
+}
+
++ (void)load
+{
+    IWSCopyMethods("IWSShrinkingText", "TMAScriptShapeInfoProxy");
 }
 
 @end

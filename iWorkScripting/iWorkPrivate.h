@@ -392,6 +392,7 @@ typedef struct {
 - (void)openGroup;
 - (void)enableProgressiveEnqueuingInCurrentGroup;
 - (void)closeGroup;
+- (long long)groupingLevel;
 // TSKCommand
 - (BOOL)process;
 - (void)commit;
@@ -668,6 +669,9 @@ typedef struct {
 // TSWPShapeLayout, TSWPLayout, TSWPColumn: the text of a shape as laid out
 - (id)containedLayout;
 - (int)layoutResultFlags;
++ (CGRect)caretRectForInsertionPoint:(id)selection withColumns:(NSArray *)columns;
+// TSTLayout, TSTLayoutHint: the part of a table on one page, and its rows
+- (id)layoutHint;
 // TSDLayoutGeometry
 - (id)initWithInfoGeometry:(id)geometry;
 - (id)geometryByTransformingBy:(CGAffineTransform)transform;
@@ -820,6 +824,11 @@ typedef struct {
 - (id)initWithConnectionLine:(id)line connectingFrom:(id)from to:(id)to context:(id)context;
 // TSDShapeSetLineEndCommand
 - (id)initWithShape:(id)shape lineEnd:(id)lineEnd isHeadLineEnd:(BOOL)head;
+// TSDShapeStyleSetValueCommand: one property of the style of a shape
+- (id)initWithShape:(id)shape property:(int)property boxedValue:(id)value;
+// TSWPShapeInfo, TSWPColumn: Shrink Text to Fit, and how small it made the text
+- (BOOL)shrinkTextToFit;
+- (unsigned long long)scaleTextPercent;
 // TSDInfoGeometryCommand
 - (id)initWithInfo:(id)info newGeometry:(id)geometry context:(id)context;
 // TSDDrawableAspectRatioLockedCommand
@@ -828,6 +837,8 @@ typedef struct {
 - (id)initWithDrawableInfo:(id)info lock:(BOOL)lock;
 // TSDContainerReorderChildrenCommand
 - (id)initWithContainer:(id)container movingChildren:(NSArray *)children toIndexes:(NSIndexSet *)indexes coalesceable:(BOOL)coalesceable objectContext:(id)context;
+// TSDContainerRemoveChildrenCommand
+- (id)initWithContainer:(id)container removingChildren:(NSArray *)children objectContext:(id)context;
 // TSDGroupDrawablesCommand, TSDUngroupGroupCommand
 - (id)initWithDrawables:(NSArray *)drawables subcommandProvider:(id)provider objectContext:(id)context;
 - (id)initWithGroup:(id)group subcommandProvider:(id)provider objectContext:(id)context;
@@ -1185,6 +1196,7 @@ typedef struct {
 - (int)hidingStateForRow:(unsigned short)row;
 - (int)hidingStateForColumn:(unsigned char)column;
 - (BOOL)tableNameEnabled;
+- (void)setTableNameEnabled:(BOOL)flag;
 - (BOOL)hasAlternatingRows;
 - (id)calcEngine;
 - (CFUUIDRef)tableID;
@@ -1423,6 +1435,7 @@ typedef struct {
 - (NSArray *)tableInfos;
 - (NSArray *)headerStorages;
 - (NSArray *)footerStorages;
+- (void)addChildInfo:(id)info;
 // TSUMacPrintUtilities
 + (NSString *)paperNameWithPrinterID:(NSString *)printerID paperID:(NSString *)paperID;
 + (NSString *)paperIDForPageSize:(CGSize)size printerID:(NSString *)printerID;
@@ -1442,6 +1455,9 @@ typedef struct {
 - (id)uiState;
 - (id)uiStateForSheet:(id)sheet;
 - (id)activeSheet;
+- (void)setActiveSheet:(id)sheet;
+// TNMacTabNavigatorViewController: the tab bar
+- (id)dwc;
 - (id)interactiveCanvasController;
 - (id)editorController;
 - (void)setSelection:(id)selection onModel:(id)model withFlags:(NSUInteger)flags;
@@ -1525,6 +1541,7 @@ typedef struct {
 - (NSUInteger)pageIndexForCharIndex:(NSUInteger)index forceLayout:(BOOL)force;
 - (NSUInteger)pageIndexForAnchoredCharIndex:(NSUInteger)index forceLayout:(BOOL)force;
 - (void)withPageLayoutAtIndex:(NSUInteger)index executeBlock:(void (^)(id pageLayout))block;
+- (BOOL)okToAnchorDrawable:(id)info toPageIndex:(NSUInteger)index;
 // TPPageLayout, TSWPColumn: the columns of the body text of a page
 - (id)bodyLayout;
 - (NSRange)anchoredRange;
@@ -1534,6 +1551,7 @@ typedef struct {
 - (BOOL)supportsColumnStyles;
 - (double)bodyWidth;
 // TPCanvasEditor
+- (id)commandForDeletingDrawables:(NSSet *)infos withTextCommands:(NSMutableArray *)textCommands forSelectionRange:(NSRange)range doNotSelect:(BOOL)doNotSelect selectionBehavior:(id *)behavior;
 - (BOOL)canSetObjectPlacementType:(int)type forInfos:(NSArray *)infos;
 - (void)setObjectPlacementType:(int)type forInfos:(NSArray *)infos;
 - (BOOL)canSetTextWrapType:(int)type forInfos:(NSArray *)infos;
@@ -1613,6 +1631,7 @@ typedef struct {
 - (id)initWithStorage:(id)storage selection:(id)selection replaceParagraphBreak:(BOOL)replace;
 - (id)initWithDocumentRoot:(id)root sectionIndex:(NSUInteger)index;
 // TPPauseChangeTrackingCommand, TPMoveDrawablesFloatingCommand,
+// TPMoveDrawablesAttachedCommand,
 // TPConvertBodyTextForPageLayoutCommand, TPDocumentHasBodyCommand,
 // TPMoveSectionCommand, TPMoveDrawablesPageIndexCommand
 - (id)initWithContext:(id)context paused:(BOOL)paused;
@@ -1912,6 +1931,8 @@ typedef struct {
 - (BOOL)isList;
 - (id)initWithElementTypeDescription:(id)type;
 - (id)elementTypeDescription;
+// NSScriptComplexTypeDescription: a type that is any of several
+- (NSArray *)alternativeTypeDescriptions;
 - (id)_typeDescription;
 - (id)_moreCompleteVariantOfTypeDescription:(id)type;
 // Cocoa Scripting: NSScriptSuiteRegistry, NSScriptDeclaredRecordTypeDescription

@@ -608,6 +608,11 @@
                 <type type="missing value"/>
                 <cocoa key="scriptMaskShape"/>
             </property>
+            <property name="mask corner radius" code="IWmR" description="The radius of the corners of the mask, in points, if its shape is a rounded rectangle (the handle at its corner while the mask is edited); otherwise missing value.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMaskCornerRadius"/>
+            </property>
             <property name="exposure" code="IWaE" type="real" description="How much lighter (above 0) or darker (below 0) the picture is made, in percent from -100 to 100 (Exposure).">
                 <cocoa key="scriptExposure"/>
             </property>

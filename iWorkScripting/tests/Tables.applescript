@@ -897,6 +897,24 @@ tell application "Numbers"
 					if n is 9999 then error message
 				end try
 			end repeat
+			-- As Sort Descending in the column's menu: charts and formulas keep the cells they refer to, which show
+			-- the rows now there; a cell's comment goes with its row.
+			delete S
+			tell sheet 1 of D to make new table with properties {name:"Sorted", row count:4, column count:3, header row count:1, header column count:1}
+			set S to table "Sorted" of sheet 1 of D
+			set format of row 1 of S to text
+			set value of range "A1:C4" of S to {{"Item", "Jan", "Feb"}, {"Alpha", 1, 2}, {"Beta", 5, 6}, {"Gamma", 9, 10}}
+			set comment of cell "B2" of S to "on Alpha"
+			tell sheet 1 of D to set sortChart to make new chart with data (range "A2:C2" of S) with properties {chart type:line chart}
+			tell sheet 1 of D to set refTable to make new table with properties {name:"Refers", row count:2, column count:2, header row count:0, header column count:0}
+			set value of cell "A1" of refTable to "=Sorted::A2"
+			sort S by column 2 of S direction descending
+			my check("sorted", value of column 1 of S, {"Item", "Gamma", "Beta", "Alpha"})
+			my check("a chart keeps its cells", {values reference of series 1 of sortChart, name of series 1 of sortChart, values of series 1 of sortChart}, {get range "B2:C2" of S, "Gamma", {9, 10}})
+			my check("a formula keeps its cell", {formula of cell "A1" of refTable, value of cell "A1" of refTable}, {"=Sorted::A2", "Gamma"})
+			my check("a comment goes with its row", {comment of cell "B4" of S, comment of cell "B2" of S}, {"on Alpha", missing value})
+			delete sortChart
+			delete refTable
 			
 			-- A row made at the end or the beginning is a row of the body.
 			delete S

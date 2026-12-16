@@ -55,6 +55,12 @@ void IWSOpenGroup(id documentRoot);
 void IWSCloseGroup(id documentRoot);
 void IWSPerformGrouped(id documentRoot, void (^block)(void));
 
+// Under a script, the commands enqueued leave the window showing and selecting
+// what it did. Those enqueued inside this block, and the groups they are in,
+// move it on as they do for the user: for a change that takes away what the
+// window shows.
+void IWSWithWindowFollowing(id documentRoot, void (^block)(void));
+
 // Commands.m wraps iWork's set, delete and make so that each is one step for
 // Undo. A handler registered for NSSetCommand or NSDeleteCommand is offered
 // every such command before iWork, and returns YES if it has dealt with it.
@@ -84,6 +90,13 @@ id IWSCommandSubject(NSScriptCommand *command);
 BOOL IWSSetsItemLayout(NSSetCommand *command);
 BOOL IWSSetsWithInspector(id item, NSString *key);
 
+// Pages: whether an item (a model object) moves with the body text; and
+// changing one (a scripting object) in the block as dragging it would:
+// off the text, changed, and anchored again at its new place (Pages.m).
+// IWSChangeMovingItem is NO, and does nothing, for any other item.
+BOOL IWSMovesWithText(id info);
+BOOL IWSChangeMovingItem(id item, void (^change)(void));
+
 // New items (Drawables.m). IWSPlaceNewItems gives model objects the place
 // Insert would give them; IWSInsertItems puts them into a slide, sheet or
 // page with the container's own command, selecting nothing. The others: the
@@ -91,6 +104,9 @@ BOOL IWSSetsWithInspector(id item, NSString *key);
 // the model object Insert ▸ Choose makes from a file.
 void IWSPlaceNewItems(id container, NSArray *infos);
 void IWSInsertItems(id container, NSArray *infos);
+// Deletes items (scripting objects) of any slides, sheets, pages or groups
+// in the model, as the Delete key would, without showing or selecting them.
+void IWSDeleteItems(NSArray *items);
 NSURL *IWSFileURL(id value);
 NSURL *IWSFileForData(id data);
 id IWSImportMedia(NSURL *url, id root, NSError **error);
@@ -120,8 +136,14 @@ void IWSNoteScriptAnnotation(id annotation);
 // Hands a block the layout of an item of a Pages document, laid out on its
 // page whether the window shows the page or not, and where on the canvas
 // the page begins. NO if the item has no layout on a page (in Keynote and
-// Numbers, none has).
+// Numbers, none has). IWSWithPageLayouts goes on to each page the item is
+// on, with the page's index, until the block answers YES.
 BOOL IWSWithPageLayout(id info, void (^block)(id layout, CGPoint pageOrigin));
+BOOL IWSWithPageLayouts(id info, BOOL (^block)(id layout, NSUInteger pageIndex, CGPoint pageOrigin));
+
+// The frame of the cells of a table's layout (TSTLayout), without the
+// table's name, on the canvas. NO if it hasn't been laid out.
+BOOL IWSGetTableFrame(id layout, CGRect *frame);
 
 // Colors. Scripts see NSColor (a list of three 16-bit components, as
 // elsewhere in iWork); the model has TSUColor. A script's components are

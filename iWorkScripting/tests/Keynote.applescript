@@ -55,6 +55,7 @@ on run
 		try
 			my testPlaceholders(theDocument)
 			my testSlides(theDocument)
+			my testSlidesInView(theDocument)
 			my testBackgrounds(theDocument)
 			my testMasters(theDocument)
 			my testLayout(theDocument)
@@ -325,6 +326,72 @@ on testSlides(theDocument)
 		end using terms from
 	end tell
 end testSlides
+
+-- Making, duplicating, moving, deleting, skipping, indenting and collapsing slides leaves the slide shown and the slides
+-- selected as they were (the Quote and Blank slides here, whatever their places), unless the slide shown is deleted:
+-- the window then shows the slide that Delete in the navigator leaves it on. A slide with no slides under it isn't
+-- collapsed.
+on testSlidesInView(theDocument)
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			my check("slides to start with", name of base slide of every slide of theDocument, {"Title & Bullets", "Quote", "Blank", "Photo"})
+			set selection of theDocument to {slide 2 of theDocument, slide 3 of theDocument}
+			my checkInView("selected", theDocument)
+			make new slide at end of slides of theDocument with properties {base slide:master slide "Photo" of theDocument}
+			my checkInView("making a slide", theDocument)
+			make new slide at after slide 1 of theDocument with properties {base slide:master slide "Title & Bullets" of theDocument}
+			my checkInView("making a slide before them", theDocument)
+			duplicate slide 1 of theDocument to end of slides of theDocument
+			my checkInView("duplicating a slide", theDocument)
+			move slide 1 of theDocument to end of slides of theDocument
+			my checkInView("moving a slide", theDocument)
+			move slide 7 of theDocument to beginning of slides of theDocument
+			my check("slides made", name of base slide of every slide of theDocument, {"Title & Bullets", "Title & Bullets", "Quote", "Blank", "Photo", "Photo", "Title & Bullets"})
+			set skipped of slide 7 of theDocument to true
+			my checkInView("skipping a slide", theDocument)
+			set skipped of slide 7 of theDocument to false
+			set indent level of slide 7 of theDocument to 2
+			my checkInView("indenting a slide", theDocument)
+			set collapsed of slide 6 of theDocument to true
+			my checkInView("collapsing a slide", theDocument)
+			set collapsed of slide 6 of theDocument to false
+			my checkInView("expanding a slide", theDocument)
+			-- The slide under a collapsed one deleted: nothing is under it, and nothing collapsed.
+			set collapsed of slide 6 of theDocument to true
+			delete slide 7 of theDocument
+			my check("no slides under it, not collapsed", {count of slides of theDocument, collapsed of slide 6 of theDocument}, {6, false})
+			set collapsed of slide 6 of theDocument to false
+			my checkInView("deleting a slide", theDocument)
+			delete slide 6 of theDocument
+			delete slide 2 of theDocument
+			my checkInView("deleting slides", theDocument)
+			my check("slides back", name of base slide of every slide of theDocument, {"Title & Bullets", "Quote", "Blank", "Photo"})
+
+			-- The slide shown, deleted: the next slide is shown, or the one before the last.
+			make new slide at end of slides of theDocument with properties {base slide:master slide "Blank" of theDocument}
+			set current slide of theDocument to slide 5 of theDocument
+			delete slide 5 of theDocument
+			my check("the last slide shown, deleted", {count of slides of theDocument, current slide of theDocument}, {4, slide 4 of theDocument})
+			make new slide at after slide 1 of theDocument with properties {base slide:master slide "Blank" of theDocument}
+			set current slide of theDocument to slide 2 of theDocument
+			delete slide 2 of theDocument
+			my check("a slide shown, deleted", {count of slides of theDocument, current slide of theDocument}, {4, slide 2 of theDocument})
+			set current slide of theDocument to slide 1 of theDocument
+		end using terms from
+	end tell
+end testSlidesInView
+
+on checkInView(what, theDocument)
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			set selected to {}
+			repeat with theSlide in (get selection of theDocument)
+				set end of selected to name of base slide of theSlide
+			end repeat
+			my check("slides kept in view: " & what, {selected, name of base slide of current slide of theDocument}, {{"Quote", "Blank"}, "Blank"})
+		end using terms from
+	end tell
+end checkInView
 
 on testBackgrounds(theDocument)
 	tell application "Keynote"
@@ -919,6 +986,7 @@ on testComments(theDocument)
 				error "Keynote test failed: comment on a table"
 			on error message number errorNumber
 				my checkFailed("comment on a table", errorNumber)
+				my check("a table's comments are on its cells", message contains "cells", true)
 			end try
 			delete theTable
 			tell base slide of theSlide to set masterShape to make new shape

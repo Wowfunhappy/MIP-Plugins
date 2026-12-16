@@ -291,6 +291,21 @@
             <property name="deleted" code="pDlt" type="boolean" access="r" description="Is the text a tracked deletion? Text removed while changes are tracked stays in the text, and in what a script reads, until the change is accepted. Attribute runs end where tracked changes do.">
                 <cocoa key="scriptDeleted"/>
             </property>
+            <property name="containing page" code="pPag" access="r" description="The page on which the text starts: for body text the page it is laid out on, for the text of a shape or text box the page of its shape, for the text of a table cell the page of the cell. Missing value for text that is on no one page (that of a header, a footer or a section master item, which is on every page of its section).">
+                <type type="page"/>
+                <type type="missing value"/>
+                <cocoa key="scriptContainingPage"/>
+            </property>
+            <property name="position" code="sipo" access="r" description="Where the text starts on its containing page, in points from the top left corner of the page, as for an item: the left edge of its first character and the top of that character’s line. For the text of a table cell, the top left corner of the cell. Missing value if the text has no containing page.">
+                <type type="point"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPosition"/>
+            </property>
+            <property name="line height" code="IWlH" access="r" description="The height of the line the text starts in, in points (the position is at its top). Missing value for the text of a table cell, and for text that has no containing page.">
+                <type type="real"/>
+                <type type="missing value"/>
+                <cocoa key="scriptLineHeight"/>
+            </property>
         </class-extension>
 
         <class-extension extends="document" description="The pages of the document, and its tables of contents.">

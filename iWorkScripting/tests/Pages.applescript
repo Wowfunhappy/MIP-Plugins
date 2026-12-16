@@ -679,18 +679,38 @@ on testItemsInText(D)
 			set n to length of body text of D
 			my check("two pages of text", count of pages of D, 2)
 
+			-- Where text is: the page it begins on, and the top left of its first line there, with the line's height.
+			set lh to line height of paragraph 1 of body text of D
+			my check("where the text begins", {position of paragraph 1 of body text of D, lh > 10 and lh < 20}, {{72, 72}, true})
+			set {x, y} to position of paragraph 2 of body text of D
+			my check("the line below", {x, (y - 72 - lh) ^ 2 < 0.25}, {72, true})
+			set {x, y} to position of word 3 of paragraph 1 of body text of D
+			my check("a word along the line", {x > 100, y}, {true, 72})
+			my check("the pages of paragraphs", {containing page of paragraph 1 of body text of D, containing page of paragraph 60 of body text of D}, {page 1 of D, page 2 of D})
+			my check("text in a header", {containing page, position, line height} of center header of section 1 of D, {missing value, missing value, missing value})
+			tell page 2 of D to set box to make new shape with properties {position:{300, 400}, width:200, height:100, object text:"Inside"}
+			set {x, y} to position of object text of box
+			my check("text of a shape", {containing page of object text of box, x > 300 and x < 500, y > 400 and y < 500, line height of object text of box > 10}, {page 2 of D, true, true, true})
+			delete box
+
 			-- Inline at the place, unless the placement says otherwise.
 			set tb to make new table at after paragraph 12 of body text of D with properties {row count:2, column count:2, name:"In text"}
 			my check("table made in the text", {class of tb, placement of tb, name of tb, count of tables of D, length of body text of D}, {table, inline, "In text", 1, n + 1})
 			my check("table after paragraph 12", (character offset of tb) + 2, character offset of paragraph 13 of body text of D)
+			-- The text of a cell is where its cell is: the top left corner of the cell.
+			set value of cell "A1" of tb to "Cell"
+			my check("text of a cell", {containing page, position, line height} of object text of cell "A1" of tb, {page 1 of D, position of tb, missing value})
 			set sh to make new shape at before paragraph 3 of body text of D with properties {width:30, height:20}
 			my check("shape made in the text", {class of sh, placement of sh, width of sh, height of sh}, {shape, inline, 30, 20})
 			my check("shape before paragraph 3", character offset of sh, character offset of paragraph 3 of body text of D)
+			-- As Insert puts it with the insertion point at the end of paragraph 50: in the middle of the column (72 to
+			-- 540), 12 points below the top of that line, which goes below it, and anchored to the end of the line above.
+			set lineTop to item 2 of (get position of paragraph 50 of body text of D)
 			set ti to make new text item at after paragraph 50 of body text of D with properties {object text:"Box", width:100, placement:moving}
 			my check("text item anchored in the text", {class of ti, placement of ti, object text of ti as text}, {text item, moving, "Box"})
-			my check("text item after paragraph 50", (character offset of ti) + 2, character offset of paragraph 51 of body text of D)
-			-- As Insert puts it: in the middle of the column (72 to 540), at the top of the line.
-			my check("text item in the middle of the column", item 1 of (get position of ti), 72 + (468 - 100) / 2)
+			my check("text item above the line of paragraph 50", (character offset of ti) + 2, character offset of paragraph 50 of body text of D)
+			set {x, y} to position of ti
+			my check("text item where Insert puts it", {x, (y - (lineTop + 12)) ^ 2 < 1}, {72 + (468 - 100) / 2, true})
 			set ch to make new chart at end of body text of D with properties {width:240, height:160}
 			my check("chart made in the text", {class of ch, placement of ch, character offset of ch, width of ch, height of ch}, {chart, inline, length of body text of D, 240, 160})
 			set ln to make new line at after word 2 of paragraph 5 of body text of D
@@ -806,8 +826,24 @@ on testItemsInText(D)
 				if errorNumber is 9999 then error message
 				my check("text fit of an inline image refused", message contains "inline", true)
 			end try
+			-- As Insert puts it for an insertion point there: in the middle of the column, 12 points below the top of
+			-- the line, and anchored to the end of the line above it (here the end of paragraph 6).
+			set lineTop to item 2 of (get position of paragraph 7 of body text of D)
 			set img to make new image at before paragraph 7 of body text of D with properties {file:theImage, width:50, placement:moving}
-			my check("image anchored in the text", {class of img, placement of img, character offset of img, count of images of D}, {image, moving, character offset of paragraph 7 of body text of D, 2})
+			my check("image anchored in the text", {class of img, placement of img, (character offset of img) + 2, count of images of D}, {image, moving, character offset of paragraph 7 of body text of D, 2})
+			set {x, y} to position of img
+			my check("where Insert puts it", {x, (y - (lineTop + 12)) ^ 2 < 1}, {72 + (468 - 50) / 2, true})
+			-- Moved, it is anchored again where it ends up, as when it is dragged there; the text selected stays selected.
+			set selection of D to word 2 of paragraph 30 of body text of D
+			set lineTop to item 2 of (get position of paragraph 12 of body text of D)
+			set position of img to {300, lineTop}
+			set o to character offset of img
+			my check("moved image", {placement of img, position of img, (selection of D) as text}, {moving, {300, lineTop}, "30"})
+			-- (As when it is dropped there: anchored to the text above it, here the end of paragraph 10.)
+			my check("anchored at its new place", o ≥ (character offset of paragraph 10 of body text of D) and o < (character offset of paragraph 12 of body text of D), true)
+			set rotation of img to 10
+			my check("turned image", {placement of img, rotation of img, (selection of D) as text}, {moving, 10, "30"})
+			set rotation of img to 0
 			delete every image of D
 			my check("images deleted", {count of images of D, length of body text of D}, {0, n})
 			-- The Alpha of a picture whose outline the text follows.
@@ -1006,6 +1042,13 @@ on testTablesOfContents(D)
 			set theStyles to included styles of toc
 			my check("styles chosen", {name of item 1 of theStyles, name of item 2 of theStyles, count of theStyles}, {"Heading", "Heading 2", 2})
 			my check("their entries", entries of toc, {"Chapter One", "Chapter Two", "Chapter Three", "Chapter Four"})
+			-- A repeat over the list, and its items, without getting the list first.
+			set theNames to {}
+			repeat with s in included styles of table of contents 1 of D
+				set end of theNames to name of s
+			end repeat
+			my check("a repeat over the included styles", theNames, {"Heading", "Heading 2"})
+			my check("items of the included styles", {name of item 2 of included styles of toc, name of last item of included styles of toc, count of included styles of toc}, {"Heading 2", "Heading 2", 2})
 			set included styles of toc to {"Heading"}
 			my check("one style", entries of toc, {"Chapter One", "Chapter Two", "Chapter Four"})
 			my check("entry styles", {name of every entry style of toc, name of paragraph style of entry style 1 of toc}, {{"Heading"}, "Heading"})
@@ -1221,12 +1264,22 @@ on testItemComments(D)
 			on error message number n
 				if n is 9999 then error message
 			end try
+			-- A table's comments are on its cells, each the comment of its cell; the refusals say so.
 			try
 				make new comment at tb with properties {text:"On a table"}
 				my refused("a comment on a table")
 			on error message number n
 				if n is 9999 then error message
+				my check("refusal of a comment on a table", message contains "cells", true)
 			end try
+			try
+				make new comment at cell "B2" of tb with properties {text:"On a cell"}
+				my refused("a comment made at a cell")
+			on error message number n
+				if n is 9999 then error message
+				my check("refusal of a comment made at a cell", message contains "comment of the cell", true)
+			end try
+			my check("no comment on the cell", comment of cell "B2" of tb, missing value)
 			tell section master 1 of section 1 of D to make new shape with properties {position:{400, 650}, width:40, height:40}
 			try
 				make new comment at shape 1 of section master 1 of section 1 of D with properties {text:"On the master"}
