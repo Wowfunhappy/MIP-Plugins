@@ -232,7 +232,9 @@
             </property>
         </record-type>
         <record-type name="border" code="TbBd" description="A line at an edge of a cell.">
-            <property name="stroke color" code="pSKC" type="color" description="The color of the line.">
+            <property name="stroke color" code="pSKC" description="The color of the line. When setting a border, missing value takes the line away, as missing value for the border does.">
+                <type type="color"/>
+                <type type="missing value"/>
                 <cocoa key="strokeColor"/>
             </property>
             <property name="stroke width" code="pSKW" type="real" description="The width of the line, in points.">

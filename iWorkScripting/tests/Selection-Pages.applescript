@@ -140,6 +140,47 @@ tell application "Pages"
 			unite shapes {A, B}
 			my check("the selection after the plugin's commands", {my joined(selection of D), character offset of (get selection of D)}, theSelection)
 
+			-- The selection follows its text when a script changes the text before it or in it, and stays when the change is after it.
+			set body text of D to "One two three." & linefeed & "Four five six." & linefeed & "Seven eight nine."
+			set selection of D to word 2 of paragraph 2 of body text of D
+			make new footnote at end of paragraph 1 of body text of D with data "A note."
+			my check("selection after a footnote before it", my joined(selection of D), "five")
+			make new page number at end of paragraph 1 of body text of D
+			my check("selection after a page number before it", my joined(selection of D), "five")
+			make new page count at end of paragraph 1 of body text of D
+			my check("selection after a page count before it", my joined(selection of D), "five")
+			make new date field at end of paragraph 1 of body text of D
+			my check("selection after a date before it", my joined(selection of D), "five")
+			make new paragraph at before paragraph 1 of body text of D with data "Zero."
+			my check("selection after a paragraph made before it", my joined(selection of D), "five")
+			set word 1 of paragraph 2 of body text of D to "Uno, dos"
+			my check("selection after a word set before it", my joined(selection of D), "five")
+			make new word at end of paragraph 2 of body text of D with data " more"
+			my check("selection after a word made before it", my joined(selection of D), "five")
+			delete word 1 of paragraph 1 of body text of D
+			my check("selection after a word deleted before it", my joined(selection of D), "five")
+			make new section at before paragraph 3 of body text of D
+			my check("selection after a section break before it", my joined(selection of D), "five")
+			set word 1 of paragraph 4 of body text of D to "Seventy"
+			my check("selection after a change after it", {my joined(selection of D), paragraph 3 of body text of D as text}, {"five", "Four five six."})
+			set selection of D to words 2 thru 3 of paragraph 3 of body text of D
+			set word 2 of paragraph 3 of body text of D to "FIVE!"
+			my check("selection with a word in it changed", my joined(selection of D), "FIVE! six")
+			set selection of D to word 3 of paragraph 3 of body text of D
+			set word 3 of paragraph 3 of body text of D to "sixty"
+			my check("selection set to other text", my joined(selection of D), "sixty")
+			set selectedText to selection of D
+			set contents of selectedText to "6 and 60"
+			my check("selection set through the selection", {my joined(selection of D), paragraph 3 of body text of D as text}, {"6 and 60", "Four FIVE! 6 and 60."})
+			set selection of D to before word 2 of paragraph 3 of body text of D
+			set word 1 of paragraph 3 of body text of D to "Quatre"
+			set thePlace to selection of D
+			make new character at thePlace with data "|"
+			my check("insertion point after a word set before it", paragraph 3 of body text of D as text, "Quatre |FIVE! 6 and 60.")
+			set selection of D to word 2 of object text of shape 1 of D
+			set word 1 of object text of shape 1 of D to "Shape's"
+			my check("selection in a shape after a word set before it", my joined(selection of D), "text")
+
 			-- None of this has brought Pages forward.
 			my check("Pages in the background", frontmost, false)
 		on error message number n

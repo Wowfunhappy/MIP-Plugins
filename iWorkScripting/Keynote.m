@@ -49,6 +49,8 @@ enum { IWSDirectionClockwise = 31, IWSDirectionCounterclockwise = 32 };
 #define IWSPulseScaleAttribute          @"KNActionBuildCustomAttributesScale"
 #define IWSIntensityAttribute           @"KNActionBuildCustomAttributesJiggleIntensity"
 #define IWSChartRotationAttribute       @"TSCH3DBuildAttributesRotation"
+// The effect of the Move action.
+#define IWSMoveEffect                   @"apple:action-motion-path"
 // TSDImageFillTechnique: the image covers the slide, keeping its proportions.
 enum { IWSImageFillScaleToFill = 3 };
 // TSTTableSelection's type when the table is selected as an item, not its cells.
@@ -353,6 +355,84 @@ static id IWSPlaceholderProxy(id slideProxy, id proxy, NSString *identifier)
     if (command) IWSEnqueue(IWSDocumentRoot(slide), command);
 }
 
+#pragma mark Guides
+
+// The alignment guides of a slide or master slide, those dragged out of the
+// rulers (Slide > Copy Guides and Paste Guides, View > Guides > Clear All
+// Guides on Slide): a horizontal guide is some distance down from the top of
+// the slide, a vertical one some distance from its left.
+enum { IWSHorizontalGuide = 0, IWSVerticalGuide = 1 };
+
+// What TSDGuideCommand does with the guides it is given.
+enum { IWSGuideAdded = 1, IWSGuideRemoved = 3 };
+
+static NSArray *IWSGuides(id slide, int type)
+{
+    NSMutableArray *guides = [NSMutableArray array];
+    for (id guide in [[slide userDefinedGuideStorage] guides]) {
+        if ([guide guideType] == type) [guides addObject:guide];
+    }
+    return guides;
+}
+
+static NSArray *IWSGuidePositions(id proxy, int type)
+{
+    NSMutableArray *positions = [NSMutableArray array];
+    for (id guide in IWSGuides(IWSSlide(proxy), type)) [positions addObject:@([(id <TSDUserDefinedGuide>)guide position])];
+    return [positions sortedArrayUsingSelector:@selector(compare:)];
+}
+
+// The guides of the other direction stay as they are. Those that are at the
+// positions given stay too; the others go, and the missing ones are added,
+// in one step for Undo.
+static void IWSSetGuidePositions(id proxy, id value, int type)
+{
+    id slide = IWSSlide(proxy), storage = [slide userDefinedGuideStorage], root = IWSDocumentRoot(slide);
+    NSMutableArray *wanted = [NSMutableArray array];
+    for (id position in [value isKindOfClass:[NSArray class]] ? value : @[value ?: [NSNull null]]) {
+        if (![position isKindOfClass:[NSNumber class]]) {
+            IWSFail(errAECoercionFail, @"The %@ guides of a slide are a list of distances in points: {120, 453}.", type == IWSHorizontalGuide ? @"horizontal" : @"vertical");
+            return;
+        }
+        [wanted addObject:position];
+    }
+    if (!storage) {
+        IWSFail(errAEEventFailed, @"This slide can’t have guides.");
+        return;
+    }
+    NSMutableArray *removed = [NSMutableArray array];
+    for (id guide in IWSGuides(slide, type)) {
+        NSUInteger index = [wanted indexOfObjectPassingTest:^BOOL(NSNumber *position, NSUInteger index, BOOL *stop) {
+            return fabs([position doubleValue] - [(id <TSDUserDefinedGuide>)guide position]) < 0.001;
+        }];
+        if (index == NSNotFound) [removed addObject:guide];
+        else [wanted removeObjectAtIndex:index];
+    }
+    Class commandClass = NSClassFromString(@"TSDGuideCommand"), guideClass = NSClassFromString(@"TSDUserDefinedGuide");
+    NSMutableSet *added = [NSMutableSet set];
+    IWSPerformGrouped(root, ^{
+        for (id guide in removed) {
+            IWSEnqueue(root, [[commandClass alloc] initWithGuideStorage:nil oldStorage:storage mode:IWSGuideRemoved oldGuide:guide newGuide:nil]);
+        }
+        for (NSNumber *position in wanted) {
+            if ([added containsObject:position]) continue;
+            [added addObject:position];
+            id guide = [[guideClass alloc] initWithPosition:[position doubleValue] type:type];
+            IWSEnqueue(root, [[commandClass alloc] initWithGuideStorage:storage oldStorage:storage mode:IWSGuideAdded oldGuide:nil newGuide:guide]);
+        }
+    });
+}
+
+- (NSArray *)scriptHorizontalGuides { return IWSGuidePositions(self, IWSHorizontalGuide); }
+- (NSArray *)scriptVerticalGuides { return IWSGuidePositions(self, IWSVerticalGuide); }
+- (void)setScriptHorizontalGuides:(id)positions { IWSSetGuidePositions(self, positions, IWSHorizontalGuide); }
+- (void)setScriptVerticalGuides:(id)positions { IWSSetGuidePositions(self, positions, IWSVerticalGuide); }
+
+- (id)handleReapplyMasterScriptCommand:(NSScriptCommand *)command
+{
+    return [command performDefaultImplementation];
+}
+
 #pragma mark Background
 
 // The background of a slide is the fill of its style. A slide without one
@@ -580,6 +660,94 @@ static void IWSUpdateHasNote(id node)
     } else {
         IWSEnqueue(root, [[NSClassFromString(@"KNCommandMasterRename") alloc] initWithMasterSlide:master masterName:name]);
     }
+}
+
+// The Master Slide Layout inspector has, besides Title, Body and Slide
+// Number, an Object Placeholder checkbox: the master's object placeholder,
+// which its slides show for something to be put in. Its "Allow objects on
+// slide to layer with master" lets the items of the slides go behind those
+// of the master.
+- (BOOL)scriptObjectPlaceholderShowing
+{
+    return [IWSSlide(self) isObjectVisible];
+}
+
+- (void)setScriptObjectPlaceholderShowing:(BOOL)flag
+{
+    id master = IWSSlide(self);
+    if (flag == [master isObjectVisible]) return;
+    id command = [master commandToChangePlaceholderProperty:@"objectVisible" oldValue:@(!flag) newValue:@(flag)];
+    if (command) IWSEnqueue(IWSDocumentRoot(master), command);
+}
+
+- (BOOL)scriptLayeringAllowed
+{
+    return [IWSSlide(self) slideObjectsLayerWithMaster];
+}
+
+- (void)setScriptLayeringAllowed:(BOOL)flag
+{
+    id master = IWSSlide(self);
+    if (flag == [master slideObjectsLayerWithMaster]) return;
+    id command = [master commandToChangeSlideObjectsLayersWithMastersTo:@(flag)];
+    if (command) IWSEnqueue(IWSDocumentRoot(master), command);
+}
+
+@end
+
+#pragma mark - Reapply master
+
+// reapply master slide 2: Format > Reapply Master to Slide, which puts the
+// placeholders of a slide back where its master slide has them, with the
+// master's look, as the slide had them when it was made. Given items of a
+// slide, Reapply Master to Selection, for those items only. All the slides
+// or items given are one step for Undo.
+@interface IWSReapplyMasterCommand : NSScriptCommand
+@end
+
+@implementation IWSReapplyMasterCommand
+
+// The slides and items are taken together, where Cocoa would send the
+// command to each of them in turn.
+- (id)executeCommand
+{
+    return [self performDefaultImplementation];
+}
+
+- (id)performDefaultImplementation
+{
+    NSMutableArray *objects = [NSMutableArray array];
+    IWSCollectObjects([self evaluatedReceivers], objects);
+    if (![objects count]) IWSCollectObjects([self directParameter], objects);
+    if ([self scriptErrorNumber] != noErr) return nil;
+    if (![objects count]) return IWSFail(errAEParamMissed, @"Give the slides, or the items of a slide, to reapply the master slide to: reapply master slide 2.");
+    NSMutableSet *nodes = [NSMutableSet set], *infos = [NSMutableSet set];
+    id root = nil, slideOfItems = nil;
+    for (id object in objects) {
+        if (IWSIsMasterProxy(object)) return IWSFail(errAEEventFailed, @"A master slide has no master slide to reapply.");
+        id model = IWSIsSlideProxy(object) ? [object slideNode] : [object respondsToSelector:@selector(info)] ? [object info] : nil;
+        if (!model) return IWSFail(errAEEventFailed, @"A master slide is reapplied to slides, or to items of a slide.");
+        if (root && IWSDocumentRoot(model) != root) return IWSFail(errAEEventFailed, @"The slides must be in one document.");
+        root = IWSDocumentRoot(model);
+        if (IWSIsSlideProxy(object)) {
+            [nodes addObject:model];
+            continue;
+        }
+        id parent = [model parentInfo];
+        if (![parent isKindOfClass:NSClassFromString(@"KNSlide")]) return IWSFail(errAEEventFailed, @"A master slide is reapplied to items of a slide that aren’t in a group (or to the slide).");
+        if (slideOfItems && parent != slideOfItems) return IWSFail(errAEEventFailed, @"The items must be on one slide.");
+        slideOfItems = parent;
+        [infos addObject:model];
+    }
+    Class commandClass = NSClassFromString(@"KNCommandSlideReapplyMaster");
+    IWSPerformGrouped(root, ^{
+        if ([nodes count]) IWSEnqueue(root, [[commandClass alloc] initWithContext:[root context] slideNodes:nodes]);
+        if ([infos count]) {
+            id selection = [[NSClassFromString(@"KNCanvasSelection") alloc] initWithInfos:infos andContainer:slideOfItems];
+            IWSEnqueue(root, [[commandClass alloc] initWithContext:[root context] selection:selection]);
+        }
+    });
+    return nil;
 }
 
 @end
@@ -1132,6 +1300,105 @@ static NSArray *IWSAccelerationNames(void)
     }
 }
 
+// The path of a Move action, which the canvas draws from the centre of the
+// item to that of its ghost. The action keeps it starting at zero, from
+// wherever the item is when the action starts.
+
+// The points a path goes through: where each of its lines and curves ends.
+static NSArray *IWSPathPoints(id path)
+{
+    NSMutableArray *points = [NSMutableArray array];
+    for (NSInteger index = 0; index < [path elementCount]; index++) {
+        NSPoint associated[3];
+        NSBezierPathElement element = [path elementAtIndex:index associatedPoints:associated];
+        if (element == NSClosePathBezierPathElement) continue;
+        [points addObject:[NSValue valueWithPoint:associated[element == NSCurveToBezierPathElement ? 2 : 0]]];
+    }
+    return points;
+}
+
+// The path a shape or line draws, in slide coordinates, as Make Motion Path
+// from Shape takes it.
+static id IWSShapeMotionPath(id info)
+{
+    id path = [[NSClassFromString(@"TSDEditableBezierPathSource") editableBezierPathSourceWithPathSource:[info pathSource]] copy];
+    [(id <TSDBezierPath>)path transformUsingAffineTransform:[info transformInRoot]];
+    return path;
+}
+
+// A shape or line that a script gave for a path, or nil (and the command
+// fails) if it gave something else.
+static id IWSMotionPathShape(id value, id target)
+{
+    NSMutableArray *objects = [NSMutableArray array];
+    IWSCollectObjects(value, objects);
+    if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) return nil;
+    id info = [objects count] == 1 && [objects[0] respondsToSelector:@selector(info)] ? [objects[0] info] : nil;
+    id geometry = [info geometry], slide = info;
+    while (slide && ![slide isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) slide = [slide parentInfo];
+    if (![info isKindOfClass:NSClassFromString(@"TSDShapeInfo")] || ![geometry widthValid] || ![geometry heightValid] || info == target || slide != [target parentInfo]) {
+        return IWSFail(errAECoercionFail, @"The motion path of a Move action is a list of points, or a shape or line of its slide to take the path from.");
+    }
+    return info;
+}
+
+- (id)scriptMotionPath
+{
+    CGRect end;
+    id path = [self iws_has:IWSMotionPathAttribute] ? [[_build actionMotionPathSource] bezierPath] : nil;
+    if (!path || ![self iws_getEndFrame:&end]) return nil;
+    NSArray *points = IWSPathPoints(path);
+    if (![points count]) return nil;
+    NSPoint last = [[points lastObject] pointValue];
+    CGPoint start = CGPointMake(CGRectGetMidX(end) - last.x, CGRectGetMidY(end) - last.y);
+    NSMutableArray *values = [NSMutableArray array];
+    for (NSValue *point in points) {
+        CGPoint each = CGPointMake(start.x + [point pointValue].x, start.y + [point pointValue].y);
+        [values addObject:[NSClassFromString(@"TMAScriptUtilities") scriptValueForPoint:each]];
+    }
+    return values;
+}
+
+// Set to a list of points, the item moves along straight lines through
+// them; set to a shape or line, along the path it draws, as Make Motion Path
+// from Shape does. Either way the path is moved to start where the item is
+// when the action starts, as the canvas does when the path is dragged.
+- (void)setScriptMotionPath:(id)value
+{
+    if (![self iws_has:IWSMotionPathAttribute]) {
+        [self iws_noSuchOption:@"motion path"];
+        return;
+    }
+    NSMutableArray *points = [NSMutableArray array];
+    for (id each in [value isKindOfClass:[NSArray class]] ? value : @[]) {
+        CGPoint point;
+        if (![NSClassFromString(@"TMAScriptUtilities") getPoint:&point forScriptValue:each]) {
+            [points removeAllObjects];
+            break;
+        }
+        [points addObject:[NSValue valueWithPoint:point]];
+    }
+    id source = nil;
+    if ([points count] >= 2) {
+        id path = [NSClassFromString(@"TSDBezierPath") bezierPath];
+        NSPoint first = [points[0] pointValue];
+        for (NSValue *point in points) {
+            NSPoint relative = NSMakePoint([point pointValue].x - first.x, [point pointValue].y - first.y);
+            if (point == points[0]) [path moveToPoint:relative];
+            else [path lineToPoint:relative];
+        }
+        source = [NSClassFromString(@"TSDEditableBezierPathSource") editableBezierPathSourceWithPathSource:[NSClassFromString(@"TSDBezierPathSource") pathSourceWithBezierPath:path]];
+    } else if ([value isKindOfClass:[NSArray class]] && [value count] && ![value[0] respondsToSelector:@selector(info)] && ![value[0] isKindOfClass:[NSScriptObjectSpecifier class]]) {
+        IWSFail(errAECoercionFail, @"The motion path of a Move action goes through two or more points: {{100, 100}, {400, 300}}.");
+        return;
+    } else {
+        id shape = IWSMotionPathShape(value, [_build drawable]);
+        if (!shape) return;
+        source = IWSShapeMotionPath(shape);
+    }
+    [self iws_enqueue:[_build commandToSetMotionPathSource:[source editableBezierPathStartingAtZero]]];
+}
+
 // "Build from … to …": the steps of a build delivered in several that are
 // built, counted from the first; the others are on the slide from the start
 // (those before) or to the end (those after).
@@ -1320,6 +1587,20 @@ static id IWSMakeBuild(NSCreateCommand *command, id container)
     FourCharCode kind = [properties[@"scriptKind"] unsignedIntValue];
     int type = kind == 'bKou' ? IWSBuildOut : kind == 'bKac' ? IWSBuildAction : IWSBuildIn;
     NSString *name = properties[@"scriptEffect"];
+    // A Move action with the path of a shape is made as Format > Shapes and
+    // Lines > Make Motion Path from Shape makes it: the item is moved to the
+    // start of the path, and the action takes it along the path.
+    id pathShape = nil, path = properties[@"scriptMotionPath"];
+    NSString *move = [[NSClassFromString(@"KNBuild") buildWithEffect:IWSMoveEffect animationType:IWSBuildAction drawable:info] localizedEffect];
+    if (path && type == IWSBuildAction && (!name || [name isEqual:move])) {
+        BOOL isPoints = [path isKindOfClass:[NSArray class]] && [path count] && [path[0] isKindOfClass:[NSArray class]];
+        if (!isPoints) {
+            pathShape = IWSMotionPathShape(path, info);
+            if (!pathShape) return nil;
+            [properties removeObjectForKey:@"scriptMotionPath"];
+        }
+        name = move;
+    }
     if (!name && type == IWSBuildAction) return IWSFail(errAEParamMissed, @"An action build needs an effect.");
     if (!name) name = [[NSClassFromString(@"KNBuild") buildWithEffect:@"apple:appear" animationType:type drawable:info] localizedEffect];
     if (![name isKindOfClass:[NSString class]]) return IWSFail(errAECoercionFail, @"The effect of a build is the name of an effect.");
@@ -1334,7 +1615,7 @@ static id IWSMakeBuild(NSCreateCommand *command, id container)
 
     id root = IWSDocumentRoot(slide);
     NSArray *before = [[slide builds] copy];
-    id insert = [slide commandToAddBuildWithEffect:identifier buildType:type drawable:info isExpandedActionSequence:NO];
+    id insert = pathShape ? [slide commandToAddMotionPathBasedOnShape:pathShape toInfo:info] : [slide commandToAddBuildWithEffect:identifier buildType:type drawable:info isExpandedActionSequence:NO];
     if (insert) IWSEnqueue(root, insert);
     IWSBuild *made = nil;
     for (id build in [slide builds]) {
@@ -1343,7 +1624,7 @@ static id IWSMakeBuild(NSCreateCommand *command, id container)
     [properties removeObjectsForKeys:@[@"scriptTarget", @"scriptKind", @"scriptEffect"]];
     // The delivery first: it decides the steps that the delivery start and
     // end count, and the options that text delivered by bullet has.
-    NSArray *keys = @[@"scriptDelivery", @"scriptDeliveryStart", @"scriptDeliveryEnd", @"scriptBuildDuration", @"scriptBuildDelay", @"scriptTrigger", @"scriptDirection", @"scriptTextDelivery", @"scriptTextDeliveryOrder", @"scriptBounce", @"scriptDecay", @"scriptRepetitions", @"scriptIntensity", @"scriptBuildScale", @"scriptOpacity", @"scriptRotationAngle", @"scriptAcceleration", @"scriptEndPosition"];
+    NSArray *keys = @[@"scriptDelivery", @"scriptDeliveryStart", @"scriptDeliveryEnd", @"scriptBuildDuration", @"scriptBuildDelay", @"scriptTrigger", @"scriptDirection", @"scriptTextDelivery", @"scriptTextDeliveryOrder", @"scriptBounce", @"scriptDecay", @"scriptRepetitions", @"scriptIntensity", @"scriptBuildScale", @"scriptOpacity", @"scriptRotationAngle", @"scriptAcceleration", @"scriptMotionPath", @"scriptEndPosition"];
     for (NSString *key in keys) {
         if (!made || [command scriptErrorNumber] != noErr) break;
         if (properties[key]) [made setValue:properties[key] forKey:key];
@@ -1942,6 +2223,11 @@ static id IWSMakeMedia(id container, NSCreateCommand *command, BOOL isAudio)
     return [info respondsToSelector:@selector(movieData)] ? IWSFileForData([info movieData]) : nil;
 }
 
+- (id)handleOptimizeMoviesScriptCommand:(NSScriptCommand *)command
+{
+    return [command performDefaultImplementation];
+}
+
 @end
 
 // The window edits master slides for as long as a block takes, if it isn't
@@ -2204,6 +2490,150 @@ static BOOL IWSSetHiddenPlaceholder(NSSetCommand *command)
     return NO;
 }
 
+#pragma mark - Placeholders
+
+// On a master slide, Format > Advanced > Define as Text Placeholder and
+// Define as Media Placeholder make a text item, shape, image or movie a
+// placeholder: each slide of the master gets an item like it, whose text or
+// picture is the slide's own, and which Reapply Master puts back in its
+// place. The Tag section of the Format inspector names it; the item of a
+// slide that came from it has the same tag. On a slide, Define as Media
+// Placeholder makes an image or movie one that shows a button for choosing
+// another, as a master's media placeholder does on its slides.
+
+static BOOL IWSCanBeTextPlaceholder(id info)
+{
+    return [info isKindOfClass:NSClassFromString(@"TSWPShapeInfo")] && ![info isKindOfClass:NSClassFromString(@"KNPlaceholderInfo")];
+}
+
+static BOOL IWSCanBeMediaPlaceholder(id info)
+{
+    return [info isKindOfClass:NSClassFromString(@"TSDMediaInfo")] && !([info isKindOfClass:NSClassFromString(@"TSDMovieInfo")] && [info isAudioOnly]);
+}
+
+// The slide or master slide an item is on, not in a group; else nil.
+static id IWSOwningSlide(id info)
+{
+    id parent = [info parentInfo];
+    return [parent isKindOfClass:NSClassFromString(@"KNAbstractSlide")] ? parent : nil;
+}
+
+static BOOL IWSIsMaster(id slide)
+{
+    return [slide isKindOfClass:NSClassFromString(@"KNMasterSlide")];
+}
+
+// Gives an item of a master slide a tag, defining it as a placeholder, or
+// takes its tag away (nil), as the Tag section does, in one step for Undo.
+// A tag that is renamed is renamed on the slides of the master too.
+static void IWSSetPlaceholderTag(id master, id info, NSString *tag)
+{
+    id root = IWSDocumentRoot(master);
+    NSString *old = [master tagForInfo:info];
+    Class commandClass = NSClassFromString(@"KNCommandSlideSetPlaceholdersForTags");
+    IWSPerformGrouped(root, ^{
+        if (old && tag) {
+            NSMutableArray *slides = [NSMutableArray arrayWithObject:master];
+            for (id node in IWSSlideNodes(root)) {
+                if ([[node slide] master] == master) [slides addObject:[node slide]];
+            }
+            for (id slide in slides) {
+                NSMutableDictionary *tags = [[slide placeholdersForTags] mutableCopy];
+                id item = tags[old];
+                if (!item) continue;
+                [tags removeObjectForKey:old];
+                tags[tag] = item;
+                id command = [[commandClass alloc] initWithAbstractSlide:slide placeholdersForTags:tags];
+                [command setShouldBePropagated:NO];
+                IWSEnqueue(root, command);
+            }
+            return;
+        }
+        NSMutableDictionary *tags = [[master placeholdersForTags] mutableCopy];
+        if (tag) tags[tag] = info;
+        else if (old) [tags removeObjectForKey:old];
+        if ([info isKindOfClass:NSClassFromString(@"TSDMediaInfo")]) {
+            IWSEnqueue(root, [[NSClassFromString(@"TSDMediaFlagsCommand") alloc] initWithInfo:info wasMediaReplaced:NO isPlaceholder:tag != nil]);
+        }
+        IWSEnqueue(root, [[commandClass alloc] initWithAbstractSlide:master placeholdersForTags:tags]);
+    });
+}
+
+// Whether an item of a master slide can be given a tag; if not, the command
+// fails, saying why.
+static BOOL IWSCanTag(id proxy)
+{
+    id info = [proxy info], slide = IWSOwningSlide(info);
+    if (!IWSIsMaster(slide)) {
+        IWSFail(errAEEventFailed, @"Only the items of a master slide are defined as placeholders and tagged; the items of a slide have the tags of their master slide’s.");
+    } else if (!IWSCanBeTextPlaceholder(info) && !IWSCanBeMediaPlaceholder(info)) {
+        IWSFail(errAEEventFailed, @"Only a text item, a shape, an image or a movie can be a placeholder.");
+    } else if ([proxy isLocked]) {
+        IWSFail(errAEEventFailed, @"A locked item can’t be made a placeholder.");
+    } else {
+        return YES;
+    }
+    return NO;
+}
+
+@interface IWSKeynotePlaceholderItem : NSObject
+@end
+
+@implementation IWSKeynotePlaceholderItem
+
+- (id)scriptPlaceholderTag
+{
+    id info = [self info];
+    return [IWSOwningSlide(info) tagForInfo:info];
+}
+
+- (void)setScriptPlaceholderTag:(id)tag
+{
+    id info = [self info], slide = IWSOwningSlide(info);
+    tag = IWSNilForNull(tag);
+    if (tag && ![tag isKindOfClass:[NSString class]]) {
+        IWSFail(errAECoercionFail, @"A placeholder tag is some text, or missing value for none.");
+        return;
+    }
+    if (!IWSCanTag(self)) return;
+    NSString *old = [slide tagForInfo:info];
+    if ((!tag && !old) || [tag isEqual:old]) return;
+    if (tag && ![tag length]) {
+        IWSFail(errAECoercionFail, @"A placeholder tag can’t be empty; set it to missing value to make the item an ordinary one.");
+    } else if (tag && [slide infoForTag:tag]) {
+        IWSFail(errAEEventFailed, @"The “%@” tag is in use. This tag can only be used once per master slide.", tag);
+    } else {
+        IWSSetPlaceholderTag(slide, info, tag);
+    }
+}
+
+- (BOOL)scriptIsPlaceholder
+{
+    id info = [self info], slide = IWSOwningSlide(info);
+    if (!IWSIsMaster(slide) && IWSCanBeMediaPlaceholder(info)) return [info isPlaceholder];
+    return [slide tagForInfo:info] != nil;
+}
+
+- (void)setScriptIsPlaceholder:(BOOL)flag
+{
+    id info = [self info], slide = IWSOwningSlide(info);
+    if (flag == [self scriptIsPlaceholder]) return;
+    if (!IWSIsMaster(slide) && IWSCanBeMediaPlaceholder(info)) {
+        IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDMediaFlagsCommand") alloc] initWithInfo:info wasMediaReplaced:NO isPlaceholder:flag]);
+    } else if (!IWSIsMaster(slide) && slide) {
+        IWSFail(errAEEventFailed, @"On a slide only an image or a movie can be made a placeholder; text placeholders are defined on master slides.");
+    } else if (IWSCanTag(self)) {
+        IWSSetPlaceholderTag(slide, info, flag ? [slide tagforNewPlaceholderInfo:info] : nil);
+    }
+}
+
+- (id)handleReapplyMasterScriptCommand:(NSScriptCommand *)command
+{
+    return [command performDefaultImplementation];
+}
+
+@end
+
 #pragma mark - Slide size and themes
 
 // Each of Keynote's themes comes in two variants, each a template of its own:
@@ -2245,6 +2675,38 @@ static BOOL IWSIsSlideDimension(id value)
 - (id)scriptOutlineExportStyle
 {
     return @(IWSExportOutline);
+}
+
+// Keynote > Preferences > Slideshow, "Require password to exit slideshows":
+// for every presentation played on this Mac. Keynote keeps a hash of the
+// password in its preferences, so a script can change the password but not
+// read it.
+#define IWSRequireExitPasswordKey @"KNPlaybackPresentationRequirePasswordToExitUserDefaultsKey"
+
+- (BOOL)scriptExitPasswordRequired
+{
+    return [NSClassFromString(@"KNMacPlaybackExitPasswordController") requiresPasswordToExit];
+}
+
+- (void)setScriptExitPasswordRequired:(BOOL)flag
+{
+    if (flag && ![NSClassFromString(@"KNMacPlaybackExitPasswordController") passwordExists]) {
+        IWSFail(errAEEventFailed, @"Slideshows have no exit password yet; give them one first: change exit password to \"…\".");
+        return;
+    }
+    [[NSUserDefaults standardUserDefaults] setBool:flag forKey:IWSRequireExitPasswordKey];
+}
+
+// change exit password to "…": the Change Password button of the Slideshow
+// preferences, or the sheet that asks for a password when the checkbox is
+// first checked. It doesn't check the checkbox.
+- (id)handleChangeExitPasswordScriptCommand:(NSScriptCommand *)command
+{
+    id password = [command evaluatedArguments][@"To"];
+    if (![password isKindOfClass:[NSString class]] || ![password length]) return IWSFail(errAECoercionFail, @"The exit password is some text, and can’t be empty.");
+    [NSClassFromString(@"KNMacPlaybackExitPasswordController") setPassword:password];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    return nil;
 }
 
 @end
@@ -2719,6 +3181,31 @@ static void IWSChangeSoundtrack(id root, void (^change)(id soundtrack))
     IWSChangeSoundtrack([self documentRoot], ^(id soundtrack) { [soundtrack setVolume:volume / 100.0f]; });
 }
 
+#pragma mark Recording
+
+// Play > Record Slideshow keeps a narration with the presentation, and when
+// each slide and build was shown; Play > Clear Recording takes it away.
+- (BOOL)scriptRecorded
+{
+    return [[[self documentRoot] show] recording] != nil;
+}
+
+- (void)setScriptRecorded:(BOOL)flag
+{
+    id root = [self documentRoot], show = [root show];
+    if (flag == ([show recording] != nil)) return;
+    if (flag) {
+        IWSFail(errAEEventFailed, @"A slideshow is recorded as it is played, with Play > Record Slideshow.");
+        return;
+    }
+    IWSEnqueue(root, [[NSClassFromString(@"KNCommandShowRemoveRecording") alloc] initWithShow:show]);
+}
+
+- (id)handleOptimizeMoviesScriptCommand:(NSScriptCommand *)command
+{
+    return [command performDefaultImplementation];
+}
+
 #pragma mark Export
 
 - (id)handleExportScriptCommand:(NSScriptCommand *)command
@@ -3072,6 +3559,66 @@ static id IWSSelection(id root)
 
 @end
 
+#pragma mark - Optimizing movies
+
+// optimize movies document 1, or optimize movies {movie 1 of slide 2}: File
+// > Optimize Movies for iOS, or Format > Movie > Optimize Movie for iOS,
+// without the alert that asks first: the movies that iOS devices can't play
+// are converted to a format they can, in one step for Undo. Keynote shows
+// the progress in a sheet; the command waits for it to finish, for up to
+// ten minutes.
+@interface IWSOptimizeMoviesCommand : NSScriptCommand
+@end
+
+@implementation IWSOptimizeMoviesCommand
+
+// What the menu items ask for: movies that play on all devices.
+enum { IWSMovieCompatibleWithAllDevices = 4 };
+
+- (id)executeCommand
+{
+    return [self performDefaultImplementation];
+}
+
+- (id)performDefaultImplementation
+{
+    NSMutableArray *objects = [NSMutableArray array];
+    IWSCollectObjects([self evaluatedReceivers], objects);
+    if (![objects count]) IWSCollectObjects([self directParameter], objects);
+    if ([self scriptErrorNumber] != noErr) return nil;
+    id document = nil;
+    BOOL all = NO;
+    NSMutableArray *movies = [NSMutableArray array];
+    for (id object in objects) {
+        id each = nil;
+        if ([object isKindOfClass:NSClassFromString(@"KNMacDocument")]) {
+            each = object;
+            all = YES;
+        } else if ([object isKindOfClass:NSClassFromString(@"TMAScriptMovieInfoProxy")] && ![[object info] isAudioOnly]) {
+            each = IWSDocumentForRoot(IWSDocumentRoot([object info]));
+            [movies addObject:[object info]];
+        } else {
+            return IWSFail(errAEEventFailed, @"Movies are optimized for a document, or one by one: optimize movies document 1, or optimize movies {movie 1 of slide 2}.");
+        }
+        if (document && each != document) return IWSFail(errAEEventFailed, @"The movies must be in one document.");
+        document = each;
+    }
+    if (!document) return IWSFail(errAEParamMissed, @"Give the document, or its movies, to optimize.");
+    if (![document windowForSheet]) return IWSFail(errAEEventFailed, @"The document’s movies are optimized in its window, and it has none.");
+    id root = [document documentRoot];
+    NSEnumerator *enumerator = all ? [root modelEnumeratorForObjectsOfClass:NSClassFromString(@"TSDMovieInfo")] : [movies objectEnumerator];
+    __block BOOL finished = NO;
+    [document p_upgradeIncompatibleMovieInfosFromEnumerator:enumerator fromEntireDocument:all requiredCompatibilityLevel:IWSMovieCompatibleWithAllDevices askToProceed:NO shouldAllowUndo:YES warnIfNone:NO withSynchronousWaiting:NO completionHandler:^(BOOL upgraded) { finished = YES; }];
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:600];
+    while (!finished && [limit timeIntervalSinceNow] > 0) {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    if (!finished) return IWSFail(errAEEventFailed, @"Optimizing the movies is taking more than ten minutes; Keynote goes on with it in the document’s window.");
+    return nil;
+}
+
+@end
+
 #pragma mark - Standard commands
 
 // "move slide 2 of document 1 to after slide 5 of document 1" and the like.
@@ -3192,6 +3739,7 @@ static id IWSSelection(id root)
         return IWSIsSlideProxy(container) || IWSIsMasterProxy(container) ? IWSMakeSlideComment(command, container) : nil;
     });
     IWSAddMethods("IWSKeynoteMasterItem", "TMAScriptInfoProxy");
+    IWSCopyMethods("IWSKeynotePlaceholderItem", "TMAScriptInfoProxy");
     IWSCopyMethods("IWSKeynoteMediaItem", "TMAScriptMovieInfoProxy");
     IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteBuilds(command) || IWSDeleteSlideComments(command) || IWSDeleteMasterItems(command) || IWSDeletePlaceholder(command); });
     IWSRegisterCommandHandler([NSSetCommand class], ^BOOL(id command) { return IWSSetHiddenPlaceholder(command); });

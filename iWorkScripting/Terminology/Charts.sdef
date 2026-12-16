@@ -364,7 +364,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptLabelLocation"/>
             </property>
-            <property name="gridline color" code="IAgc" description="The color of the major gridlines, or missing value if they have no stroke.">
+            <property name="gridline color" code="IAgc" description="The color of the major gridlines, or missing value if they have no stroke; missing value takes them away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptGridlineColor"/>
@@ -375,7 +375,7 @@
             <property name="gridline stroke type" code="IAgt" type="stroke kind" description="The kind of line of the major gridlines.">
                 <cocoa key="scriptGridlineStrokeType"/>
             </property>
-            <property name="minor gridline color" code="IAoc" description="The color of the minor gridlines, or missing value if they have no stroke.">
+            <property name="minor gridline color" code="IAoc" description="The color of the minor gridlines, or missing value if they have no stroke; missing value takes them away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptMinorGridlineColor"/>
@@ -514,7 +514,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptImageTintOpacity"/>
             </property>
-            <property name="stroke color" code="pSKC" description="The color of the stroke of the series (the outline of its bars, area, wedge or symbols; the line of a line series), or missing value if it has no stroke.">
+            <property name="stroke color" code="pSKC" description="The color of the stroke of the series (the outline of its bars, area, wedge or symbols; the line of a line series), or missing value if it has no stroke; missing value takes the stroke away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptStrokeColor"/>
@@ -644,7 +644,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptSymbolFillSource"/>
             </property>
-            <property name="symbol stroke color" code="ISyc" description="The color of the line around the data symbols, or missing value if they have none.">
+            <property name="symbol stroke color" code="ISyc" description="The color of the line around the data symbols, or missing value if they have none; missing value takes the line away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptSymbolStrokeColor"/>
@@ -735,7 +735,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptTrendlineRSquaredFont"/>
             </property>
-            <property name="trendline color" code="ISTc" description="The color of the trendline, or missing value if it has no stroke.">
+            <property name="trendline color" code="ISTc" description="The color of the trendline, or missing value if it has no stroke; missing value takes the stroke away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptTrendlineColor"/>
@@ -777,7 +777,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptNegativeErrorsReference"/>
             </property>
-            <property name="error bar color" code="ISEc" description="The color of the error bars, or missing value if they have no stroke.">
+            <property name="error bar color" code="ISEc" description="The color of the error bars, or missing value if they have no stroke; missing value takes the stroke away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptErrorBarColor"/>
@@ -819,7 +819,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptXNegativeErrorsReference"/>
             </property>
-            <property name="x error bar color" code="ISXc" description="The color of the x error bars, or missing value if they have no stroke.">
+            <property name="x error bar color" code="ISXc" description="The color of the x error bars, or missing value if they have no stroke; missing value takes the stroke away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptXErrorBarColor"/>
@@ -1097,7 +1097,7 @@
             <property name="set gap" code="ICgs" type="real" description="The gap between the sets of bars in a column or bar chart, as a percentage of the width of a bar.">
                 <cocoa key="scriptSetGap"/>
             </property>
-            <property name="stroke color" code="pSKC" description="The color of the chart's border, or missing value if it has none. Setting it shows the border.">
+            <property name="stroke color" code="pSKC" description="The color of the chart's border, or missing value if it has none. Setting it shows the border; missing value hides it.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptStrokeColor"/>
@@ -1151,7 +1151,7 @@
             <property name="legend height" code="ICLh" type="real" description="The height of the legend, in points.">
                 <cocoa key="scriptLegendHeight"/>
             </property>
-            <property name="legend stroke color" code="ILsc" description="The color of the line around the legend, or missing value if it has none. Setting it gives the legend a solid line.">
+            <property name="legend stroke color" code="ILsc" description="The color of the line around the legend, or missing value if it has none. Setting it gives the legend a solid line; missing value takes the line away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptLegendStrokeColor"/>

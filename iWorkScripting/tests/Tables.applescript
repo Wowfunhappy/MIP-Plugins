@@ -186,6 +186,9 @@ tell application "Numbers"
 			my check("sides differ", outside border of cell "B11" of T, missing value)
 			set top border of cell "B11" of T to missing value
 			my check("border removed", top border of cell "B11" of T, missing value)
+			set top border of cell "B11" of T to {stroke type:solid, stroke width:1}
+			set top border of cell "B11" of T to {stroke color:missing value}
+			my check("border of no color removed", top border of cell "B11" of T, missing value)
 			try
 				set top border of cell "B11" of T to {stroke width:-1}
 				error "Tables test, negative border width: no error" number 9999
@@ -449,8 +452,41 @@ tell application "Numbers"
 			set hidden of row 10 of T to true
 			set hidden of column 6 of T to true
 			my check("hidden", {hidden of row 10 of T, hidden of row 9 of T, hidden of column 6 of T, name of rows of T whose hidden is true}, {true, false, true, {"10"}})
+			-- Formats pass over the cells of hidden rows and columns, as the
+			-- inspector does with cells selected across them; values reach them.
+			set value of range "F9:F11" of T to {"x", "y", "z"}
+			set value of range "D9:D11" of T to {1, 2, 3}
+			set italic of range "D9:D11" of T to true
+			my check("formatting passes over hidden rows", italic of cells of range "D9:D11" of T, {true, false, true})
+			repeat with way in {"italic", "format", "border", "highlight rule", "text"}
+				set way to contents of way
+				try
+					if way is "italic" then set italic of cell "D10" of T to true
+					if way is "format" then set format of range "F9:F11" of T to currency
+					if way is "border" then set top border of cell "D10" of T to {stroke width:2}
+					if way is "highlight rule" then make new highlight rule at end of highlight rules of cell "D10" of T with properties {condition:number greater than, value:0}
+					if way is "text" then set bold of object text of cell "D10" of T to true
+					error "Tables test, " & way & " of hidden cells: no error" number 9999
+				on error message number n
+					if n is 9999 then error message
+					my check(way & " of hidden cells", message contains "hidden", true)
+				end try
+			end repeat
+			set hidden of row 10 of T to false
+			set format of cell "D10" of T to currency
+			set hidden of row 10 of T to true
+			set value of cell "D10" of T to missing value
+			my check("a cell of a hidden row emptied", {value of cell "D10" of T, format of cell "D10" of T}, {missing value, currency})
+			set value of cell "D10" of T to 2
+			clear range "D9:F11" of T
+			my check("hidden cells cleared", {value of cells of range "D9:D11" of T, value of cells of range "F9:F11" of T, format of cell "D10" of T}, {{missing value, missing value, missing value}, {missing value, missing value, missing value}, currency})
+			set value of range "E9:E11" of T to {1, 2, 3}
+			set value of range "E9:E11" of T to missing value
+			my check("hidden cells set to missing value", value of cells of range "E9:E11" of T, {missing value, missing value, missing value})
+			set italic of range "D9:D11" of T to false
 			set hidden of row 10 of T to false
 			set hidden of column 6 of T to false
+			set format of cell "D10" of T to automatic
 			my check("shown", {hidden of row 10 of T, hidden of column 6 of T}, {false, false})
 
 			-- Nothing so far has moved the selection.
@@ -576,6 +612,21 @@ tell application "Numbers"
 			tell sheet 1 of D to make new table with properties {name:"Second", row count:3, column count:2, name visible:false, alternating rows:true}
 			set T2 to table "Second" of sheet 1 of D
 			my check("new table", {row count, column count, name visible, alternating rows} of T2, {3, 2, false, true})
+			delete T2
+			-- The numbers of rows, columns and headers, in whatever order they come.
+			tell sheet 1 of D to make new table with properties {name:"One", row count:2, column count:1, header column count:0, header row count:0}
+			set T2 to table "One" of sheet 1 of D
+			my check("one-column table", {row count, column count, header column count, header row count} of T2, {2, 1, 0, 0})
+			set properties of T2 to {header column count:3, column count:5, header row count:2, footer row count:1, row count:6}
+			my check("more headers and rows at once", {row count, column count, header column count, header row count, footer row count} of T2, {6, 5, 3, 2, 1})
+			set properties of T2 to {row count:2, footer row count:0, header row count:1, column count:2, header column count:1}
+			my check("fewer headers and rows at once", {row count, column count, header column count, header row count, footer row count} of T2, {2, 2, 1, 1, 0})
+			try
+				set properties of T2 to {column count:1, header column count:2}
+				error "Tables test, more header columns than columns: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
 			delete T2
 			my check("table deleted", count of tables of sheet 1 of D, 1)
 			
@@ -1156,6 +1207,12 @@ tell application "Numbers"
 			my check("value of a cell with paragraphs", paragraphs of (get value of cell "B3" of X), {"first paragraph", "second paragraph"})
 			set object text of cell "B4" of X to "one" & (character id 8232) & "two"
 			my check("a line break in a cell", {count of paragraphs of object text of cell "B4" of X, value of cell "B4" of X}, {1, "one" & (character id 8232) & "two"})
+			-- A link on part of text that is all alike.
+			set value of cell "B5" of X to "see the example site"
+			set link of words 3 thru 4 of object text of cell "B5" of X to "https://example.com/"
+			my check("link on part of plain text", {link of attribute runs of object text of cell "B5" of X, value of cell "B5" of X}, {{missing value, "https://example.com/"}, "see the example site"})
+			set link of words 3 thru 4 of object text of cell "B5" of X to missing value
+			my check("link on part of the text removed", link of attribute runs of object text of cell "B5" of X, {missing value})
 			make new word at end of object text of cell "B2" of X with data " again"
 			delete word 1 of object text of cell "B2" of X
 			my check("make and delete in a cell", value of cell "B2" of X, " brave world again")

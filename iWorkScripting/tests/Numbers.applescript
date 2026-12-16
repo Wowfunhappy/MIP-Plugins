@@ -189,25 +189,31 @@ tell application "Numbers"
 			set value of cell range of T to {{"Name", "Qty", "City"}, {"a", 1, "Rome"}, {"b", 2, "Oslo"}, {"c", 3, "Rome"}, {"d", 4, "Bern"}, {"e", 5, "Rome"}}
 			my check("no filter", {count of filter rules of T, filter mode of T, filtered of T, filtered out of rows of T}, {0, all rules, false, {false, false, false, false, false, false}})
 			set R to make new filter rule at end of filter rules of T with data cell "C2" of T
-			my check("make filter rule", {class of R, name of column of R, enabled of R, name of R contains "Rome"}, {filter rule, "City", true, true})
+			my check("make filter rule", {class of R, name of column of R, enabled of R, name of R contains "Rome"}, {filter rule, "C", true, true})
+			-- The column of a rule is given by its coordinates, which stay as they are
+			-- when the header changes; the header still finds the column.
+			my check("names of columns and rows are coordinates", {name of every column of T, name of row 2 of T, name of column "City" of T}, {{"A", "B", "C"}, "2", "C"})
+			set value of cell "C1" of T to "Town"
+			my check("column of a rule after the header changed", {name of column of R, value of cell 1 of column of R}, {"C", "Town"})
+			set value of cell "C1" of T to "City"
 			my check("a rule turns the filter on", filtered of T, true)
 			my check("filtered out", filtered out of rows of T, {false, false, true, false, true, false})
 			my check("filtered out rows are hidden", hidden of rows of T, {false, false, true, false, true, false})
 			tell T to make new filter rule with data cell "B5"
-			my check("rules of two columns", {count of filter rules of T, name of column of filter rule 2 of T}, {2, "Qty"})
+			my check("rules of two columns", {count of filter rules of T, name of column of filter rule 2 of T}, {2, "B"})
 			my check("all rules", filtered out of rows of T, {false, true, true, true, true, true})
 			set filter mode of T to any rule
 			my check("any rule", {filter mode of T, filtered out of rows of T}, {any rule, {false, false, true, false, false, false}})
 			-- A second rule for a column goes with the first.
 			make new filter rule at end of filter rules of T with data cell "C3" of T
-			my check("rules of a column are together", name of column of filter rules of T, {"City", "City", "Qty"})
+			my check("rules of a column are together", name of column of filter rules of T, {"C", "C", "B"})
 			my check("rules of a column are alternatives", filtered out of rows of T, {false, false, false, false, false, false})
 			set filter mode of T to all rules
 			my check("all rules again", filtered out of rows of T, {false, true, true, true, true, true})
 			set enabled of filter rule 3 of T to false
 			my check("rule not enabled", {enabled of filter rules of T, filtered out of rows of T}, {{true, true, false}, {false, false, false, false, true, false}})
 			set p to properties of filter rule 3 of T
-			my check("properties of a rule", {class of p, enabled of p, name of column of p}, {filter rule, false, "Qty"})
+			my check("properties of a rule", {class of p, enabled of p, name of column of p}, {filter rule, false, "B"})
 			set hidden of row 2 of T to true
 			my check("hidden by hand is not filtered out", {filtered out of row 2 of T, hidden of row 2 of T}, {false, true})
 			set hidden of row 2 of T to false
@@ -236,7 +242,7 @@ tell application "Numbers"
 			-- Rules with the conditions of the Sort & Filter pane, on any column.
 			delete every filter rule of T
 			set R to make new filter rule at end of filter rules of T with properties {column:column 2 of T, condition:number greater than, value:2}
-			my check("filter rule with a condition", {condition of R, value of R, second value of R, unit of R, name of column of R, enabled of R}, {number greater than, 2, missing value, missing value, "Qty", true})
+			my check("filter rule with a condition", {condition of R, value of R, second value of R, unit of R, name of column of R, enabled of R}, {number greater than, 2, missing value, missing value, "B", true})
 			my check("filter rule condition", filtered out of rows of T, {false, true, true, false, false, false})
 			set value of R to 3
 			my check("filter rule value", {value of R, filtered out of rows of T}, {3, {false, true, true, true, false, false}})
@@ -249,13 +255,13 @@ tell application "Numbers"
 			my check("a changed rule stays off", {enabled of R, value of R, filtered out of rows of T}, {false, 1, {false, false, false, false, false, false}})
 			set properties of R to {value:2, enabled:true}
 			set R2 to make new filter rule at end of filter rules of T with properties {column:column 3 of T, condition:text equal to, value:"Rome"}
-			my check("text filter rule", {condition of R2, value of R2, name of column of R2, name of R2}, {text equal to, "Rome", "City", name of R2})
+			my check("text filter rule", {condition of R2, value of R2, name of column of R2, name of R2}, {text equal to, "Rome", "C", name of R2})
 			my check("two conditions", filtered out of rows of T, {false, true, true, false, true, true})
 			set filter mode of T to any rule
 			my check("either condition", filtered out of rows of T, {false, false, false, false, false, false})
 			set filter mode of T to all rules
 			set p to properties of R2
-			my check("properties of a rule with a condition", {class of p, condition of p, value of p, name of column of p}, {filter rule, text equal to, "Rome", "City"})
+			my check("properties of a rule with a condition", {class of p, condition of p, value of p, name of column of p}, {filter rule, text equal to, "Rome", "C"})
 			set R3 to make new filter rule at end of filter rules of T with properties {column:column 2 of T, condition:number in top, value:2, unit:percent}
 			my check("top filter rule", {condition of R3, value of R3, unit of R3}, {number in top, 2, percent})
 			set R4 to make new filter rule at end of filter rules of T with properties {column:column 1 of T, condition:date in last, value:2, unit:calendar weeks, enabled:false}
@@ -281,6 +287,40 @@ tell application "Numbers"
 				if n is 9999 then error message
 			end try
 			my check("no rule made by mistake", count of filter rules of T, 5)
+
+			-- While the filter is on, rows can't be added, as in the window.
+			delete every filter rule of T
+			set R to make new filter rule at end of filter rules of T with properties {column:column 2 of T, condition:number less than, value:4}
+			my check("filter for the cells of hidden rows", filtered out of rows of T, {false, false, false, false, true, true})
+			repeat with way in {"add row below", "row count", "make new row"}
+				set way to contents of way
+				try
+					if way is "add row below" then add row below row 3 of T
+					if way is "row count" then set row count of T to 8
+					if way is "make new row" then make new row at end of rows of T
+					error "Numbers test, " & way & " while filtered: no error" number 9999
+				on error message number n
+					if n is 9999 then error message
+					my check(way & " while filtered", message contains "filtered", true)
+				end try
+			end repeat
+			my check("no row added while filtered", row count of T, 6)
+			-- Formats and highlight rules pass over the rows the filter hides, as
+			-- the inspector does with cells selected across them; values reach them.
+			set italic of range "A2:A6" of T to true
+			my check("formatting passes over filtered out rows", italic of cells of range "A2:A6" of T, {true, true, true, false, false})
+			make new highlight rule at end of highlight rules of range "B2:B6" of T with properties {condition:number greater than, value:0, highlight style:green fill}
+			my check("highlight rules pass over filtered out rows", {count highlight rules of cell "B2" of T, count highlight rules of cell "B6" of T}, {1, 0})
+			set value of cell "A6" of T to missing value
+			clear range "A5" of T
+			my check("cells of filtered out rows are emptied", {value of cell "A5" of T, value of cell "A6" of T}, {missing value, missing value})
+			set value of range "A5:A6" of T to {"d", "e"}
+			set filtered of T to false
+			add row below row 6 of T
+			my check("rows are added once the filter is off", row count of T, 7)
+			delete row 7 of T
+			delete every highlight rule of range "B2:B6" of T
+			set italic of range "A2:A6" of T to false
 
 			-- The selection of the document: cells, text or items.
 			delete every filter rule of T

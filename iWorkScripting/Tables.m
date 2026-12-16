@@ -84,6 +84,27 @@ static BOOL IWSCanChange(id range)
     return NO;
 }
 
+// Formats, styles, borders and highlight rules pass over the cells of rows
+// and columns that are hidden, by hand or by the filter, as the inspector
+// does with cells selected across them. Cells that are all hidden would be
+// passed over without a word.
+static BOOL IWSCanFormat(id range)
+{
+    if (!IWSCanChange(range)) return NO;
+    id model = IWSTableModel(range);
+    IWSCellRange cells = [range cellRange];
+    BOOL rowsHidden = YES, columnsHidden = YES;
+    for (NSUInteger row = cells.origin.row; rowsHidden && row < (NSUInteger)cells.origin.row + cells.size.rows; row++) {
+        rowsHidden = [model hidingStateForRow:row] != 0;
+    }
+    for (NSUInteger column = cells.origin.column; columnsHidden && column < (NSUInteger)cells.origin.column + cells.size.columns; column++) {
+        columnsHidden = [model hidingStateForColumn:column] != 0;
+    }
+    if (!rowsHidden && !columnsHidden) return YES;
+    IWSFail(errAEEventFailed, @"The cells are in hidden rows or columns, which formatting passes over, as in the window. Show them, or turn the table’s filter off, first.");
+    return NO;
+}
+
 static BOOL IWSIsRow(id range)
 {
     return [range isKindOfClass:NSClassFromString(@"TMAScriptRowWrapper")];
@@ -438,10 +459,41 @@ static id IWSCellWithNumber(id cellWrapper, id cell, double number)
     return cell;
 }
 
+// Whether the cell is in a row or column that is hidden, by hand or by the
+// filter.
+static BOOL IWSIsHiddenCell(id tableModel, NSUInteger row, NSUInteger column)
+{
+    return [tableModel hidingStateForRow:row] != 0 || [tableModel hidingStateForColumn:column] != 0;
+}
+
+// Empties the cells, as the Delete key does, keeping their formats and
+// styles. The command passes over the cells of rows and columns that are
+// hidden, as the window does with the cells selected there. A script that
+// names cells means them, as when it sets their values: those are emptied
+// as typing nothing into each would (see -[IWSTableCell setScriptValue:]).
 static void IWSClearCells(id range)
 {
-    id tableInfo = IWSTableInfo(range);
-    IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandDeleteCellContents") alloc] initWithTableInfo:tableInfo selection:IWSSelection(range)]);
+    id tableInfo = IWSTableInfo(range), model = [tableInfo tableModel], proxy = [range tableInfoProxy];
+    IWSCellRange cells = [range cellRange];
+    NSMutableArray *hiddenCells = [NSMutableArray array];
+    for (NSUInteger row = cells.origin.row; row < (NSUInteger)cells.origin.row + cells.size.rows; row++) {
+        for (NSUInteger column = cells.origin.column; column < (NSUInteger)cells.origin.column + cells.size.columns; column++) {
+            if (!IWSIsHiddenCell(model, row, column)) continue;
+            id cellWrapper = IWSCellWrapper(proxy, row, column), cell = IWSCell(cellWrapper);
+            // A pop-up menu keeps its choice, as with the Delete key.
+            if (!cell || IWSPopUpMenuModel(cell)) continue;
+            if (IWSFields(cell)->valueType != IWSCellValueEmpty || IWSFields(cell)->formula) [hiddenCells addObject:cellWrapper];
+        }
+    }
+    id command = [[NSClassFromString(@"TSTCommandDeleteCellContents") alloc] initWithTableInfo:tableInfo selection:IWSSelection(range)];
+    if (![hiddenCells count]) {
+        IWSPerform(tableInfo, command);
+        return;
+    }
+    IWSPerformGrouped(IWSDocumentRoot(tableInfo), ^{
+        IWSPerform(tableInfo, command);
+        for (id cellWrapper in hiddenCells) [cellWrapper setScriptValue:[NSNull null]];
+    });
 }
 
 // The author of new comments: the name in the General preferences, as one of
@@ -577,7 +629,7 @@ static id IWSStyleValue(id style, int property)
 
 static void IWSStyleCells(id range, void (^fill)(id map))
 {
-    if (!IWSCanChange(range)) return;
+    if (!IWSCanFormat(range)) return;
     id map = [NSClassFromString(@"TSSPropertyMap") propertyMap];
     fill(map);
     id tableInfo = IWSTableInfo(range);
@@ -697,7 +749,9 @@ static id IWSBorderOfRange(id range, int edge)
 static id IWSStrokeForBorder(NSDictionary *border, id current)
 {
     id color = [border objectForKey:IWSBorderColorKey], width = [border objectForKey:IWSBorderWidthKey], type = [border objectForKey:IWSBorderTypeKey];
-    if (color && ![color isKindOfClass:[NSColor class]]) return IWSFail(errAECoercionFail, @"The stroke color of a border must be a color.");
+    // No color is no line, as a border with no line reads.
+    if (color && IWSIsMissingValue(color)) return [NSClassFromString(@"TSDStroke") emptyStroke];
+    if (color && ![color isKindOfClass:[NSColor class]]) return IWSFail(errAECoercionFail, @"The stroke color of a border must be a color, or missing value for no line.");
     if (width && (![width isKindOfClass:[NSNumber class]] || [width doubleValue] < 0 || [width doubleValue] > 100)) {
         return IWSFail(errAECoercionFail, @"The stroke width of a border must be a number of points between 0 and 100.");
     }
@@ -723,7 +777,7 @@ static NSUInteger IWSStrokePresetForEdges(id tableModel, unsigned int edges)
 
 static void IWSSetBorderOfRange(id range, int edge, id border)
 {
-    if (!IWSCanChange(range)) return;
+    if (!IWSCanFormat(range)) return;
     id stroke = [NSClassFromString(@"TSDStroke") emptyStroke];
     if (!IWSIsMissingValue(border)) {
         if (![border isKindOfClass:[NSDictionary class]]) {
@@ -782,7 +836,7 @@ static id IWSFormatObject(IWSCellFormat format)
 // Format commands are made with the table, the cells and one more value.
 static void IWSFormatCells(id range, id (^command)(id tableInfo, id selection))
 {
-    if (!IWSCanChange(range)) return;
+    if (!IWSCanFormat(range)) return;
     id tableInfo = IWSTableInfo(range);
     IWSPerform(tableInfo, command(tableInfo, IWSSelection(range)));
 }
@@ -795,7 +849,7 @@ static void IWSFormatCells(id range, id (^command)(id tableInfo, id selection))
 // one below another, get one command. NO if it was for none of the cells.
 static BOOL IWSFormatCellsOfKind(id range, id (^kind)(IWSCellFormat format, int valueType), id (^command)(id tableInfo, id selection, IWSCellFormat format, id kind))
 {
-    if (!IWSCanChange(range)) return YES;
+    if (!IWSCanFormat(range)) return YES;
     id tableInfo = IWSTableInfo(range), proxy = [range tableInfoProxy];
     IWSCellRange cells = [range cellRange];
     __block BOOL found = NO;
@@ -990,7 +1044,11 @@ static NSUInteger IWSAddRows(id tableProxy, int direction, NSUInteger index, NSU
     NSUInteger headers = direction == IWSRows ? [model numberOfHeaderRows] : [model numberOfHeaderColumns];
     NSUInteger footers = direction == IWSRows ? [model numberOfFooterRows] : 0;
     NSString *problem = nil;
-    if (total + count > IWSMostOf(direction)) {
+    if (direction == IWSRows && [model hasActiveFilters]) {
+        // As in the window, where Add Row Above and Below are dimmed and the
+        // handle for adding rows is gone while a filter is on.
+        problem = @"Rows can’t be added to a table while it is filtered: set its filtered to false first.";
+    } else if (total + count > IWSMostOf(direction)) {
         problem = [NSString stringWithFormat:direction == IWSRows ? @"A table can have at most %lu rows." : @"A table can have at most %lu columns.", (unsigned long)IWSMostOf(direction)];
     } else if (index < headers && headers + count > IWSMostHeaders) {
         problem = direction == IWSRows ? @"A table can have at most 5 header rows." : @"A table can have at most 5 header columns.";
@@ -1505,7 +1563,7 @@ void IWSAddFillProperties(const char *className)
     // Sliders, checkboxes and the other controls are for Numbers alone.
     // (iWork's setter says as much, after selecting the cells.)
     if (type == IWSFormatTypeInvalid) { IWSFail(errAEEventFailed, @"The cells of this table can’t have that format."); return; }
-    if (!IWSCanChange(self)) return;
+    if (!IWSCanFormat(self)) return;
     // A duration takes no format but number, text and pop-up menu: the
     // command for any other leaves it as it is. As a number (of days, which
     // is what the number format makes of it) it takes them all, and so the
@@ -1551,7 +1609,7 @@ void IWSAddFillProperties(const char *className)
 - (void)setScriptFillColor:(id)color
 {
     if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"A background color is a color."); return; }
-    if (!IWSCanChange(self)) return;
+    if (!IWSCanFormat(self)) return;
     id tableInfo = IWSTableInfo(self);
     id fill = [NSClassFromString(@"TSDColorFill") colorWithColor:IWSModelColor(color)];
     IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetFillProperty") alloc] initWithTableInfo:tableInfo selection:IWSSelection(self) fill:fill context:[tableInfo context]]);
@@ -1586,7 +1644,7 @@ void IWSAddFillProperties(const char *className)
 
 - (BOOL)iwsCanChangeFill
 {
-    return IWSCanChange(self);
+    return IWSCanFormat(self);
 }
 
 - (id)iwsFillDocumentRoot
@@ -1596,7 +1654,7 @@ void IWSAddFillProperties(const char *className)
 
 - (void)iwsSetFill:(id)fill
 {
-    if (!IWSCanChange(self)) return;
+    if (!IWSCanFormat(self)) return;
     id tableInfo = IWSTableInfo(self);
     IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetFillProperty") alloc] initWithTableInfo:tableInfo selection:IWSSelection(self) fill:fill context:[tableInfo context]]);
 }
@@ -2099,7 +2157,7 @@ static const FourCharCode IWSControlFormatCodes[] = { 'nmbr', 'fcur', 'fper', 'f
 // the first item.
 - (void)setScriptPopUpMenuItems:(id)value
 {
-    if (!IWSCanChange(self)) return;
+    if (!IWSCanFormat(self)) return;
     NSArray *items = [value isKindOfClass:[NSAppleEventDescriptor class]] ? IWSObjectForDescriptor(value) : value;
     BOOL valid = [items isKindOfClass:[NSArray class]] && [items count] > 0 && [items count] <= 250 && [[NSSet setWithArray:items] count] == [items count];
     for (id item in valid ? items : nil) {
@@ -2236,7 +2294,7 @@ enum { IWSFillDown = 1, IWSFillUp, IWSFillRight, IWSFillLeft };
 - (void)setScriptCustomFormatName:(id)name
 {
     if (![name isKindOfClass:[NSString class]]) { IWSFail(errAECoercionFail, @"The name of a custom format is text."); return; }
-    if (!IWSCanChange(self)) return;
+    if (!IWSCanFormat(self)) return;
     id list = [IWSDocumentRoot(IWSTableInfo(self)) customFormatList];
     IWSCellFormat format;
     bzero(&format, sizeof(format));
@@ -2785,8 +2843,14 @@ static void IWSAddCustomFormat(NSDocument *document, IWSCustomFormat *object)
         return;
     }
     if (IWSIsMissingValue(value)) {
-        IWSClearCells(self);
-        return;
+        IWSCellID cellID = [self cellRange].origin;
+        if (!IWSIsHiddenCell(IWSTableModel(self), cellID.row, cellID.column)) {
+            IWSClearCells(self);
+            return;
+        }
+        // The command of the Delete key passes over a cell in a hidden row
+        // or column; typing nothing into it empties it all the same.
+        value = @"";
     }
     if ([value isKindOfClass:[NSDate class]]) {
         value = IWSModelDate(value);
@@ -2998,7 +3062,8 @@ static BOOL IWSIsUniformCellText(id storage)
     id characterStyle = [storage characterStyleAtCharIndex:0 effectiveRange:&characters];
     [storage paragraphStyleAtCharIndex:0 effectiveRange:&paragraph];
     if (NSMaxRange(characters) < length || NSMaxRange(paragraph) < length || [characterStyle name]) return NO;
-    return ![storage smartFieldAtCharIndex:0 attributeKind:TSWPSmartFieldAttribute effectiveRange:NULL];
+    // A link on any part of the text, as on all of it, needs rich text.
+    return [[storage smartFieldsWithAttributeKind:TSWPSmartFieldAttribute intersectingRange:NSMakeRange(0, length)] count] == 0;
 }
 
 // The character and paragraph properties that the text has now and didn't
@@ -3100,6 +3165,10 @@ static id IWSCellWithRichText(IWSCellText *text, id storage)
 - (void)enqueueCommand:(id)command
 {
     id storage = [command respondsToSelector:@selector(storage)] ? [command storage] : nil;
+    // Some text commands (that of Define as Text Placeholder) keep their
+    // storage without a method for it.
+    Ivar storageIvar = storage ? NULL : class_getInstanceVariable([command class], "_storage");
+    if (storageIvar) storage = object_getIvar(command, storageIvar);
     IWSCellText *text = storage ? objc_getAssociatedObject(storage, &IWSCellTextKey) : nil;
     if (!text || text.committing) {
         ZKOrig(void, command);
@@ -3107,6 +3176,11 @@ static id IWSCellWithRichText(IWSCellText *text, id storage)
     }
     id cellWrapper = text.cellWrapper, tableInfo = IWSTableInfo(cellWrapper);
     if (!IWSCanChange(cellWrapper)) return;
+    // Define as Text Placeholder is dimmed while a cell is being edited.
+    if ([command isKindOfClass:NSClassFromString(@"TSWPApplyPlaceholderTextCommand")]) {
+        IWSFail(errAEEventFailed, @"The text of a cell can’t be placeholder text, as in the window; that of a shape or text box can.");
+        return;
+    }
     text.committing = YES;
     [(id)self openGroup];
     [(id)self enableProgressiveEnqueuingInCurrentGroup];
@@ -3114,7 +3188,14 @@ static id IWSCellWithRichText(IWSCellText *text, id storage)
         ZKOrig(void, command);
         id style = [storage paragraphStyleAtCharIndex:0 effectiveRange:NULL];
         BOOL uniform = !text.cellIsRichText && [[storage string] isEqualToString:[text.original string]] && IWSIsUniformCellText(storage);
-        if (uniform && style && ![style isEqual:text.paragraphStyle] && ![style isVariation]) {
+        // A list style (Bullets & Lists) is kept by the text, not by the
+        // cell's style: a cell with one has rich text, as when it is chosen
+        // while the cell is being edited.
+        id listStyle = [storage length] ? [storage listStyleAtCharIndex:0 effectiveRange:NULL] : nil;
+        if (uniform && listStyle && ![listStyle isEqual:[text.original listStyleAtCharIndex:0 effectiveRange:NULL]]) uniform = NO;
+        if (uniform && !IWSCanFormat(cellWrapper)) {
+            // Formatting all of the text formats the cell.
+        } else if (uniform && style && ![style isEqual:text.paragraphStyle] && ![style isVariation]) {
             // A named paragraph style for all of the text is the text style
             // of the cell, as when it is chosen with the cell selected.
             id region = [NSClassFromString(@"TSTCellRegion") regionFromRange:[cellWrapper cellRange]];
@@ -3685,7 +3766,7 @@ static id IWSLookWithProperties(NSDictionary *given, id look, int type, id conte
 // of the range.
 - (void)iwsChange:(NSDictionary *)given
 {
-    if (!IWSCanChange(_range)) return;
+    if (!IWSCanFormat(_range)) return;
     NSMutableArray *rules = [IWSHighlightRules(_range) mutableCopy];
     if (_index >= [rules count]) {
         IWSFail(errAENoSuchObject, @"The range has no such highlight rule.");
@@ -3798,7 +3879,7 @@ static id IWSLookWithProperties(NSDictionary *given, id look, int type, id conte
 // make new highlight rule at end of highlight rules of range "B2:B9" of table 1 with properties {condition: number greater than, value: 100, highlight style: green fill}
 - (id)iwsMakeHighlightRule:(NSCreateCommand *)command
 {
-    if (!IWSCanChange(self)) return nil;
+    if (!IWSCanFormat(self)) return nil;
     NSDictionary *properties = [command resolvedKeyDictionary];
     IWSHighlightRule *prototype = [[IWSHighlightRule alloc] initWithRange:self index:0];
     NSMutableDictionary *condition = [NSMutableDictionary dictionary], *style = [NSMutableDictionary dictionary];
@@ -3850,7 +3931,7 @@ static id IWSLookWithProperties(NSDictionary *given, id look, int type, id conte
             id range = [rule iwsRange];
             if ([done indexOfObjectIdenticalTo:range] != NSNotFound) continue;
             [done addObject:range];
-            if (!IWSCanChange(range)) return YES;
+            if (!IWSCanFormat(range)) return YES;
             NSMutableArray *remaining = [IWSHighlightRules(range) mutableCopy];
             NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
             for (IWSHighlightRule *each in rules) {
@@ -3889,6 +3970,28 @@ static void IWSSetHidden(id rowOrColumn, int direction, BOOL hidden)
     IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandHideShowColumnsOrRows") alloc] initWithTableInfo:tableInfo columnOrRow:direction hideOrShow:hidden ? IWSHide : IWSShow forAction:IWSHiddenByUser hidingIndex:index count:1]);
 }
 
+// The name of a row or a column is its coordinates ("3", "C"), as the name
+// of a range is. iWork's getter writes it as a formula would refer to the
+// row or column, after its header cell if that has a value ("Total"), and
+// that name is also how iWork's references to rows and columns find them
+// again: such a reference stopped working when the header was changed, and
+// led to the wrong column when two headers were alike. Rows and columns
+// can still be found by the value of their header (column "Total").
+static NSString *IWSCoordinatesName(id rowOrColumn, NSString *(^name)(void))
+{
+    id configuration = [NSClassFromString(@"TSTConfiguration") sharedTableConfiguration];
+    BOOL wasDisabled = [configuration disableImplicitNaming];
+    NSString *coordinates = nil;
+    @try {
+        [configuration setDisableImplicitNaming:YES];
+        coordinates = name();
+    }
+    @finally {
+        [configuration setDisableImplicitNaming:wasDisabled];
+    }
+    return coordinates;
+}
+
 static void IWSResize(id rowOrColumn, int direction, double size)
 {
     if (!IWSCanChange(rowOrColumn)) return;
@@ -3909,6 +4012,8 @@ static void IWSResize(id rowOrColumn, int direction, double size)
 
 - (BOOL)scriptHidden { return IWSIsHidden(self, IWSRows); }
 - (void)setScriptHidden:(BOOL)hidden { IWSSetHidden(self, IWSRows, hidden); }
+
+- (id)scriptName { return IWSCoordinatesName(self, ^NSString *{ return ZKOrig(id); }); }
 
 // iWork's getter reads the layout of the table, which is brought up to date
 // when the table is drawn: on a sheet that isn't showing it would still have
@@ -3943,6 +4048,8 @@ static void IWSResize(id rowOrColumn, int direction, double size)
 
 - (BOOL)scriptHidden { return IWSIsHidden(self, IWSColumns); }
 - (void)setScriptHidden:(BOOL)hidden { IWSSetHidden(self, IWSColumns, hidden); }
+
+- (id)scriptName { return IWSCoordinatesName(self, ^NSString *{ return ZKOrig(id); }); }
 
 - (double)scriptWidth
 {
@@ -4056,6 +4163,50 @@ static void IWSResize(id rowOrColumn, int direction, double size)
 - (void)setScriptHeaderRowCount:(NSUInteger)number { [self iwsSetNumberOf:IWSHeaderRows to:number]; }
 - (void)setScriptHeaderColumnCount:(NSUInteger)number { [self iwsSetNumberOf:IWSHeaderColumns to:number]; }
 - (void)setScriptFooterRowCount:(NSUInteger)number { [self iwsSetNumberOf:IWSFooterRows to:number]; }
+
+// make new table with properties {column count:1, header column count:0},
+// set properties of table 1 to {…}: the numbers of rows and columns and of
+// header and footer rows depend on one another, and come in no order. Fewer
+// headers are set before the rows and columns, so that the table can then
+// have fewer of those; more headers after, once there is room for them. They
+// go on as one property, with the others that aren't of the layout (see
+// -[IWSItem setScriptingProperties:]), before the width and height.
+- (void)setScriptingProperties:(NSDictionary *)properties
+{
+    id model = [[self tableInfo] tableModel];
+    NSDictionary *headers = @{ @"scriptHeaderRowCount": @([model numberOfHeaderRows]), @"scriptHeaderColumnCount": @([model numberOfHeaderColumns]), @"scriptFooterRowCount": @([model numberOfFooterRows]) };
+    NSMutableArray *order = [NSMutableArray array], *later = [NSMutableArray array];
+    for (NSString *key in headers) {
+        id value = properties[key];
+        if (!value) continue;
+        if ([value isKindOfClass:[NSNumber class]] && [value compare:headers[key]] == NSOrderedDescending) [later addObject:key];
+        else [order addObject:key];
+    }
+    for (NSString *key in @[@"scriptRowCount", @"scriptColumnCount"]) if (properties[key]) [order addObject:key];
+    [order addObjectsFromArray:later];
+    if ([order count] < 2) {
+        ZKOrig(void, properties);
+        return;
+    }
+    NSMutableDictionary *others = [properties mutableCopy];
+    [others removeObjectsForKeys:order];
+    NSMutableArray *counts = [NSMutableArray array];
+    for (NSString *key in order) [counts addObject:@[key, properties[key]]];
+    others[@"iwsCounts"] = counts;
+    ZKOrig(void, others);
+}
+
+- (void)setIwsCounts:(NSArray *)counts
+{
+    for (NSArray *count in counts) {
+        if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) break;
+        if (![count[1] isKindOfClass:[NSNumber class]]) {
+            IWSFail(errAECoercionFail, @"The numbers of rows, columns, header rows, header columns and footer rows are whole numbers.");
+            break;
+        }
+        [self setValue:count[1] forKey:count[0]];
+    }
+}
 
 #pragma mark Size
 
@@ -4189,6 +4340,9 @@ static void IWSResize(id rowOrColumn, int direction, double size)
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command
 {
     id documentRoot = IWSDocumentRoot([self tableInfo]);
+    if ([[(NSCreateCommand *)command createClassDescription] appleEventCode] == 'NMRw' && [[[self tableInfo] tableModel] hasActiveFilters]) {
+        return IWSFail(errAEEventFailed, @"Rows can’t be added to a table while it is filtered: set its filtered to false first.");
+    }
     NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
     id data = [[command evaluatedArguments] objectForKey:@"ObjectData"];
     IWSOpenGroup(documentRoot);

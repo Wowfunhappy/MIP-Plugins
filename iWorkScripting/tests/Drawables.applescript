@@ -1,6 +1,9 @@
 -- Exercises the terminology of Drawables.sdef in Keynote: fill, stroke,
 -- shadow, shape types, line ends, text layout, stacking order, groups,
--- duplicate, images. Makes its own document and closes it without saving.
+-- duplicate, images; adjustments, masks and Instant Alpha, media
+-- placeholders, text overflow, connection lines, shape operations, item
+-- styles, the default text box and comments on items. Makes its own
+-- document and closes it without saving.
 -- Returns "OK", or raises an error that names the check that failed.
 
 -- A small picture to place, made from one of the system's.
@@ -38,6 +41,7 @@ on run
 		set theDocument to make new document
 		try
 			my testItems(theDocument)
+			my testMoreItems(theDocument)
 		on error message number errorNumber
 			close theDocument saving no
 			error message number errorNumber
@@ -415,3 +419,123 @@ on testItems(theDocument)
 		end using terms from
 	end tell
 end testItems
+
+-- The adjustments, mask and Instant Alpha of a picture, text that doesn't
+-- fit, connection lines, combined shapes, the styles of the Style tab, the
+-- default text box and the comment of an item.
+on testMoreItems(theDocument)
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			set theSlide to make new slide at end of slides of theDocument with properties {base slide:master slide "Blank" of theDocument}
+			set selection of theDocument to theSlide
+
+			-- Adjust Image
+			set theImage to make new image at theSlide with properties {file:POSIX file imagePath, position:{100, 100}}
+			my check("adjustments of a new image", {exposure, saturation, contrast, highlights, shadows, sharpness, noise reduction, temperature, tint, black level, white level, enhanced} of theImage, {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0, false})
+			set exposure of theImage to 50
+			set white level of theImage to 90
+			set enhanced of theImage to true
+			my check("adjust image", {exposure, white level, enhanced} of theImage, {50.0, 90.0, true})
+			set properties of theImage to {exposure:0, white level:100, enhanced:false}
+			my check("adjustments set back", {exposure, white level, enhanced} of theImage, {0.0, 100.0, false})
+
+			-- Mask
+			set {imageWidth, imageHeight} to {width, height} of theImage
+			my check("no mask", mask frame of theImage, missing value)
+			set mask frame of theImage to {20, 10, 100, 40}
+			my check("mask", {mask frame, position, width, height} of theImage, {{20.0, 10.0, 100.0, 40.0}, {120, 110}, 100, 40})
+			set mask shape of theImage to oval
+			my check("mask shape", mask shape of theImage, oval)
+			set mask frame of theImage to missing value
+			my check("unmask", {mask frame, position, width, height} of theImage, {missing value, {100, 100}, imageWidth, imageHeight})
+
+			-- Instant Alpha is read, and taken away; it is applied by hand.
+			my check("no Instant Alpha", instant alpha of theImage, false)
+			set instant alpha of theImage to false
+			try
+				set instant alpha of theImage to true
+				error "Drawables test failed: Instant Alpha applied by a script"
+			on error message number errorNumber
+				if errorNumber is not -10000 then error message number errorNumber
+			end try
+
+			-- A media placeholder on a slide
+			my check("not a placeholder", {placeholder, placeholder tag} of theImage, {false, missing value})
+			set placeholder of theImage to true
+			my check("media placeholder", placeholder of theImage, true)
+			set placeholder of theImage to false
+			my check("media placeholder undone", placeholder of theImage, false)
+			delete theImage
+
+			-- Text that doesn't fit
+			set theShape to make new shape at theSlide with properties {position:{350, 400}, width:150, height:40, object text:"One" & return & "Two" & return & "Three" & return & "Four" & return & "Five"}
+			my check("text overflows", text overflows of theShape, true)
+			set object text of theShape to "One"
+			my check("text fits", text overflows of theShape, false)
+			delete theShape
+
+			-- Connection lines
+			set shape1 to make new shape at theSlide with properties {position:{100, 300}, width:100, height:100}
+			set shape2 to make new shape at theSlide with properties {position:{350, 500}, width:100, height:100}
+			set theLine to make new line at theSlide with properties {connected from:shape1, connected to:shape2}
+			my check("connection line", {connected from, connected to, connection kind, start offset, end offset} of theLine, {shape1, shape2, straight connection, 0.0, 0.0})
+			set connection kind of theLine to corner connection
+			set end offset of theLine to 20
+			my check("connection kind and offset", {connection kind, end offset} of theLine, {corner connection, 20.0})
+			set position of shape2 to {600, 500}
+			my check("connection line follows", item 1 of (get end point of theLine) > 500, true)
+			set connected from of theLine to missing value
+			my check("let go of an item", {connected from, connected to} of theLine, {missing value, shape2})
+			delete theLine
+
+			-- Shape operations
+			set position of shape2 to {150, 320}
+			set theUnion to unite shapes {shape1, shape2}
+			my check("unite shapes", {count of shapes of theSlide, position of theUnion, width of theUnion, height of theUnion, shape type of theUnion}, {1, {100, 300}, 150, 120, custom})
+			delete theUnion
+			set shape3 to make new shape at theSlide with properties {position:{700, 100}, width:100, height:100, shape type:star}
+			set shape type of shape3 to custom
+			my check("make editable", shape type of shape3, custom)
+
+			-- Styles of the Style tab
+			my check("first style", item style of shape3, 1)
+			set item style of shape3 to 3
+			my check("apply style", item style of shape3, 3)
+			set opacity of shape3 to 50
+			set newStyle to create item style shape3
+			my check("create style", {newStyle, item style of shape3}, {7, 7})
+			set opacity of shape3 to 40
+			my check("redefine style", redefine item style shape3, 7)
+			delete item style shape3
+			my check("delete style", item style of shape3, 1)
+
+			-- The default text box
+			set theText to make new text item at theSlide with properties {position:{300, 600}, width:120, height:60, object text:"Default"}
+			set opacity of theText to 70
+			define default text box theText
+			set newText to make new text item at theSlide with properties {position:{500, 600}, width:120, height:60}
+			my check("default text box", opacity of newText, 70)
+			set opacity of newText to 100
+			define default text box newText
+
+			-- The comment of an item
+			make new comment at shape3 with properties {text:"On the star"}
+			my check("comment of an item", text of every comment of shape3, {"On the star"})
+
+			-- Pages' text fit and wrap alpha aren't Keynote's.
+			try
+				get «class IWtF» of shape3
+				error "Drawables test failed: text fit in Keynote"
+			on error message number errorNumber
+				if errorNumber is not -1728 then error message number errorNumber
+			end try
+			try
+				get «class IWwA» of shape3
+				error "Drawables test failed: wrap alpha in Keynote"
+			on error message number errorNumber
+				if errorNumber is not -1728 then error message number errorNumber
+			end try
+			delete theSlide
+		end using terms from
+	end tell
+end testMoreItems

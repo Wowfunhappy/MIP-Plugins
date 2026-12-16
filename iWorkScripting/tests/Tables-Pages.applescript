@@ -241,7 +241,8 @@ tell application "Pages"
 			set format of C to scientific
 			my check("scientific", format of C, scientific)
 			set format of C to automatic
-			my check("automatic again", {format, value} of C, {automatic, 1234.5678})
+			-- The cell goes on showing its value as it did; the format is no longer its own.
+			my check("automatic again", {format, automatic format, value} of C, {scientific, true, 1234.5678})
 
 			-- Dates and durations.
 			set C to cell "B5" of T

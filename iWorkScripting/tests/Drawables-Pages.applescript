@@ -164,6 +164,24 @@ on testLaterPages(hasBody)
 					set newSpot to position of c
 					my checkPoint("legend of an inline chart set", legend position of c, {(item 1 of newSpot) + 20, (item 2 of newSpot) + 246})
 					my check("the chart is around its legend", {height of c > 240, height of c < 280}, {true, true})
+					-- Back in the chart, and anywhere in it, the legend is where it was put and the chart keeps its size.
+					set legend position of c to {(item 1 of newSpot) + 30, (item 2 of newSpot) + 20}
+					my check("inline chart with its legend back in it", {position of c, width of c, height of c}, {newSpot, 360, 240})
+					my checkPoint("legend back in an inline chart", legend position of c, {(item 1 of newSpot) + 30, (item 2 of newSpot) + 20})
+					set legend position of c to {(item 1 of newSpot) + 10, (item 2 of newSpot) + 150}
+					my check("inline chart with its legend lower in it", {position of c, width of c, height of c}, {newSpot, 360, 240})
+					my checkPoint("legend lower in an inline chart", legend position of c, {(item 1 of newSpot) + 10, (item 2 of newSpot) + 150})
+					-- The chart begins where its line does: its legend can't go above it, or to its left, and nothing changes.
+					repeat with badSpot in {{300, 10}, {(item 1 of newSpot) + 10, (item 2 of newSpot) - 30}, {(item 1 of newSpot) - 30, (item 2 of newSpot) + 10}}
+						try
+							set legend position of c to contents of badSpot
+							error "Drawables test failed: the legend of an inline chart put at " & (item 1 of badSpot) & ", " & (item 2 of badSpot) number 9999
+						on error message number errorNumber
+							if errorNumber is 9999 then error message
+						end try
+						my check("inline chart with a legend refused", {position of c, width of c, height of c}, {newSpot, 360, 240})
+						my checkPoint("legend of an inline chart kept", legend position of c, {(item 1 of newSpot) + 10, (item 2 of newSpot) + 150})
+					end repeat
 				end if
 			on error message number errorNumber
 				close document 1 saving no

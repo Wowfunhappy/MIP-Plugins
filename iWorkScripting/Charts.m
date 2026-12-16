@@ -1007,9 +1007,15 @@ static void IWSChangeChartStroke(id owner, int property, void (^change)(id strok
     IWSChartSetValue(owner, stroke, property);
 }
 
+// A color, or missing value for no line, as the color reads when there is
+// none.
 static void IWSSetChartStrokeColor(id owner, int property, id color)
 {
-    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"The color of a line must be a color."); return; }
+    if (!color || color == [NSNull null] || ([color isKindOfClass:[NSAppleEventDescriptor class]] && [color typeCodeValue] == 'msng')) {
+        if (IWSChartStroke(owner, property)) IWSChangeChartStroke(owner, property, ^(id stroke) { [stroke setPattern:[NSClassFromString(@"TSDStrokePattern") emptyPattern]]; });
+        return;
+    }
+    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"The color of a line must be a color, or missing value for none."); return; }
     IWSChangeChartStroke(owner, property, ^(id stroke) { [stroke setColor:IWSModelColor([color colorWithAlphaComponent:1.0])]; });
 }
 
@@ -4213,20 +4219,30 @@ static const FourCharCode IWSControlTypeCodes[] = { 'IIsb', 'IIbo' };
 // when the legend goes above it and up when the legend leaves; the chart
 // may also go to another line, or page, as its size changes. Its legend is
 // put where it was asked for from where the chart was, from where the chart
-// is then.
+// is then. The chart is around its legend and begins where its line does,
+// so the legend can't go above it or to its left: the chart would only
+// grow, and its body move away, as far as the legend was asked to.
 - (void)iws_setLegendFrame:(CGRect)frame
 {
     id info = [self info], root = IWSDocumentRoot(info);
     CGPoint first = CGPointZero;
     BOOL inText = [info owningAttachmentNoRecurse] && [self iws_getPlace:&first body:NULL];
+    if (inText && (frame.origin.x < first.x - 0.5 || frame.origin.y < first.y - 0.5)) {
+        IWSFail(errAEEventFailed, @"A chart in the text begins where its line does and is around its legend: the legend can't go above the chart or to its left.");
+        return;
+    }
     IWSPerformGrouped(root, ^{
+        double distance = HUGE_VAL;
         for (int round = 0; round < 4; round++) {
             if (round > 0 && !inText) break;
             CGRect now = [self iws_legendFrame];
             CGPoint place = first;
             if (inText) [self iws_getPlace:&place body:NULL];
             CGPoint target = CGPointMake(frame.origin.x + place.x - first.x, frame.origin.y + place.y - first.y);
-            if (round > 0 && fabs(now.origin.x - target.x) < 0.5 && fabs(now.origin.y - target.y) < 0.5) break;
+            // Each round brings the legend nearer, or it is as near as it gets.
+            double away = MAX(fabs(now.origin.x - target.x), fabs(now.origin.y - target.y));
+            if (round > 0 && (away < 0.5 || away >= distance)) break;
+            distance = away;
             CGPoint offset = [[[self iws_chart] legend] legendOffset];
             offset = CGPointMake(offset.x + target.x - now.origin.x, offset.y + target.y - now.origin.y);
             IWSEnqueue(root, [[NSClassFromString(@"TSCHCommandSetLegendFrame") alloc] initWithChartInfo:info legendOffset:offset legendSize:frame.size]);

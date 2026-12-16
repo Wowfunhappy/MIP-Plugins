@@ -754,6 +754,14 @@ on testItemsInText(D)
 			set n to length of body text of D
 			set img to make new image at after paragraph 3 of body text of D with properties {file:theImage, width:60}
 			my check("image made in the text", {class of img, placement of img, width of img, (character offset of img) + 2, length of body text of D}, {image, inline, 60, character offset of paragraph 4 of body text of D, n + 1})
+			-- Text doesn't wrap around an inline image: its Text Fit is off in the inspector, and refused here.
+			try
+				set text fit of img to box fit
+				error "Pages test failed: text fit of an inline image set" number 9999
+			on error message number errorNumber
+				if errorNumber is 9999 then error message
+				my check("text fit of an inline image refused", message contains "inline", true)
+			end try
 			set img to make new image at before paragraph 7 of body text of D with properties {file:theImage, width:50, placement:moving}
 			my check("image anchored in the text", {class of img, placement of img, character offset of img, count of images of D}, {image, moving, character offset of paragraph 7 of body text of D, 2})
 			delete every image of D
@@ -1204,9 +1212,28 @@ on testPlaceholders(D)
 				delete placeholder text 1
 				my check("placeholder text deleted", {count placeholder texts, it as text}, {0, "Dear Name, hello ."})
 			end tell
+			-- Setting placeholder text replaces it, as typing in it does: the text that takes its place looks as it did, and is no placeholder.
+			set body text of D to "Dear Name, hello world."
+			tell body text of D
+				set placeholder of word 2 to true
+				set bold of word 4 to true
+				set placeholder of word 4 to true
+				set placeholder text 2 to "Jane Doe"
+				my check("placeholder text set", {it as text, count placeholder texts, placeholder text 1 as text, placeholder of words 4 thru 5, bold of words 4 thru 5, bold of word 3}, {"Dear Name, hello Jane Doe.", 1, "Name", {false, false}, {true, true}, false})
+				set contents of placeholder text 1 to "Sir"
+				my check("contents of placeholder text set", {it as text, count placeholder texts, placeholder of word 2}, {"Dear Sir, hello Jane Doe.", 0, false})
+				-- contents of some text is the text, and setting it sets the text.
+				my check("contents of a word", {contents of word 3, contents of characters 1 thru 4}, {"hello", "Dear"})
+				set contents of word 3 to "hi"
+				set contents of characters 1 thru 4 to "Hey"
+				my check("contents of text set", it as text, "Hey Sir, hi Jane Doe.")
+			end tell
 			set S to make new shape at page 1 of D with properties {position:{100, 300}, width:200, height:100, object text:"Your title"}
 			set placeholder of object text of S to true
 			my check("placeholder text in a shape", {placeholder of object text of S, count placeholder texts of object text of S}, {true, 1})
+			set placeholder text 1 of object text of S to "Annual report"
+			my check("placeholder text in a shape set", {object text of S as text, placeholder of object text of S, count placeholder texts of object text of S}, {"Annual report", false, 0})
+			set placeholder of object text of S to true
 			set I to make new image at page 1 of D with properties {file:POSIX file "/Library/Desktop Pictures/Zebras.jpg", position:{100, 450}, width:100}
 			my check("not a media placeholder", placeholder of I, false)
 			set placeholder of I to true

@@ -180,10 +180,36 @@
             </property>
         </record-type>
 
+        <command name="reapply master" code="KnAdRMas" description="Put slides back as their master slides have them, as Format ▸ Reapply Master to Slide does: their title, body and other placeholders go back to the places, sizes and look they have on the master slide; their text and pictures stay. Given items of a slide, Reapply Master to Selection: those items only. One step for Undo.">
+            <cocoa class="IWSReapplyMasterCommand"/>
+            <direct-parameter description="Slides, or items of one slide, as a list: reapply master {slide 2, slide 3}.">
+                <type type="specifier" list="yes"/>
+            </direct-parameter>
+        </command>
+
+        <command name="optimize movies" code="KnAdOpMv" description="Convert the movies that iOS devices can't play to a format they can, as File ▸ Optimize Movies for iOS does for a document and Format ▸ Movie ▸ Optimize Movie for iOS for movies, without the alert that asks first. Movies that play on iOS already are left as they are. Keynote shows the progress in a sheet on the document's window; the command waits for it to finish, for up to ten minutes. One step for Undo.">
+            <cocoa class="IWSOptimizeMoviesCommand"/>
+            <direct-parameter description="A document, or movies of a document, as a list: optimize movies {movie 1 of slide 2}.">
+                <type type="specifier" list="yes"/>
+            </direct-parameter>
+        </command>
+
+        <command name="change exit password" code="KnAdChXP" description="Give slideshows a new exit password, the one that ends a slideshow when exit password required is true, as the Change Password button of Keynote ▸ Preferences ▸ Slideshow does. It is for every presentation played on this Mac. Keynote keeps only a hash of it, so it can't be read back.">
+            <parameter name="to" code="IWpT" type="text" description="The new password.">
+                <cocoa key="To"/>
+            </parameter>
+        </command>
+
         <class-extension extends="application">
             <property name="outline" code="pOtl" type="print what" access="r" hidden="yes" description="The export style Outline, which a script gets in this name.">
                 <cocoa key="scriptOutlineExportStyle"/>
             </property>
+            <property name="exit password required" code="KnXR" type="boolean" description="Does a slideshow ask for the exit password before it ends, as Require password to exit slideshows in Keynote ▸ Preferences ▸ Slideshow does? It is for every presentation played on this Mac. Before it is set to true, slideshows need an exit password: see change exit password.">
+                <cocoa key="scriptExitPasswordRequired"/>
+            </property>
+            <responds-to command="change exit password">
+                <cocoa method="handleChangeExitPasswordScriptCommand:"/>
+            </responds-to>
         </class-extension>
 
         <class name="build" code="KnBd" description="An animation of an item of a slide. The builds of a slide are in its build order, the order in which they play; move changes it. Make one at a slide: make new build at slide 1 with properties {target:image 1 of slide 1, kind:build in, effect:&quot;Dissolve&quot;}. The options the Animate inspector shows for the effect (direction, bounce and so on) are properties of the build, missing value for an effect that hasn't them; one the inspector chooses from a menu is given by the title it has there.">
@@ -277,6 +303,12 @@
                 <type type="missing value"/>
                 <cocoa key="scriptEndPosition"/>
             </property>
+            <property name="motion path" code="bMPt" description="The path along which a Move action takes the item, which the canvas draws from the item to its ghost: the points the centre of the item goes through, in points, from where it starts to where it ends (a path taken from a shape can curve between them). Set it to a list of points for straight lines through them, or to a shape or line of the slide for the path it draws, as Format ▸ Shapes and Lines ▸ Make Motion Path from Shape takes it; the path keeps its shape, and starts where the item is when the action starts. Given to make — make new build at slide 1 with properties {target:image 1 of slide 1, kind:action, motion path:shape 2 of slide 1} — a shape or line also moves the item to the start of its path, as that menu item does. Missing value for other effects.">
+                <type type="point" list="yes"/>
+                <type type="iWork item"/>
+                <type type="missing value"/>
+                <cocoa key="scriptMotionPath"/>
+            </property>
             <property name="acceleration" code="bAcl" description="How a Move, Rotate, Scale or Opacity action speeds up and slows down: &quot;None&quot;, &quot;Ease In&quot;, &quot;Ease Out&quot; or &quot;Ease Both&quot;. Missing value for other effects.">
                 <type type="text"/>
                 <type type="missing value"/>
@@ -327,10 +359,21 @@
             </property>
         </class-extension>
 
-        <class-extension extends="iWork item" description="What the item does when it is clicked in a slideshow, and its comment.">
+        <class-extension extends="iWork item" description="What the item does when it is clicked in a slideshow, its comment, and whether it is a placeholder.">
             <element type="comment">
                 <cocoa key="scriptComments"/>
             </element>
+            <property name="placeholder" code="IWph" type="boolean" description="Is the item a placeholder? On a master slide, a text item, shape, image or movie that is one (set it to true: Format ▸ Advanced ▸ Define as Text Placeholder or Define as Media Placeholder) gives each slide of the master an item like it, with text or a picture of the slide's own, that Reapply Master puts back in place; it has a placeholder tag. On a slide, an image or movie that is one shows a button for choosing another, and one dropped on it replaces it (setting it is Define as Media Placeholder); a text item or shape is one if it came from a placeholder of the master slide, and can't be made one. The title, body and slide number aren't placeholders in this sense: they are shown or hidden with title showing, body showing and slide number showing.">
+                <cocoa key="scriptIsPlaceholder"/>
+            </property>
+            <property name="placeholder tag" code="KnPT" description="The tag of a placeholder (Format inspector, Tag), which matches the items of slides with those of their master slide: &quot;Text&quot;, &quot;Media-1&quot;. The item of a slide that came from a placeholder has its tag. Set on an item of a master slide, it renames the tag there and on the master's slides, or defines the item as a placeholder with this tag; missing value makes it an ordinary item. A tag is used once per master slide. Missing value for an item that has none.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPlaceholderTag"/>
+            </property>
+            <responds-to command="reapply master">
+                <cocoa method="handleReapplyMasterScriptCommand:"/>
+            </responds-to>
             <property name="link" code="pLnk" description="The URL the item links to (a web page, or mailto: and an address), or missing value if it isn't a link. A link to a slide is &quot;?slide=next&quot;, &quot;?slide=previous&quot;, &quot;?slide=first&quot;, &quot;?slide=last&quot; or &quot;?slide=&quot; and the number of a slide; &quot;?action=retreat&quot; goes back to the last slide viewed, and &quot;?action=exitpresentation&quot; ends the slideshow. The link of text is written the same way.">
                 <type type="text"/>
                 <type type="missing value"/>
@@ -348,6 +391,9 @@
             <property name="file" code="file" type="file" access="r" description="The movie file: a copy, in a temporary folder, of the movie inside the document.">
                 <cocoa key="sourceURL"/>
             </property>
+            <responds-to command="optimize movies">
+                <cocoa method="handleOptimizeMoviesScriptCommand:"/>
+            </responds-to>
         </class-extension>
 
         <class-extension extends="audio clip" description="An audio clip is made from a file, like an image: make new audio clip at slide 1 with properties {file:POSIX file &quot;…&quot;}.">
@@ -382,6 +428,14 @@
             </property>
             <property name="slide number showing" code="KSnS" type="boolean" description="Does the slide show its number?">
                 <cocoa key="scriptSlideNumberShowing"/>
+            </property>
+            <property name="horizontal guides" code="KnHG" description="The horizontal alignment guides of the slide, those dragged down from the ruler: how far each is from the top of the slide, in points. Set it to a list of distances to have guides there only, or to {} for none (View ▸ Guides ▸ Clear All Guides on Slide clears both kinds).">
+                <type type="real" list="yes"/>
+                <cocoa key="scriptHorizontalGuides"/>
+            </property>
+            <property name="vertical guides" code="KnVG" description="The vertical alignment guides of the slide, those dragged from the ruler at the side: how far each is from the left of the slide, in points. See horizontal guides.">
+                <type type="real" list="yes"/>
+                <cocoa key="scriptVerticalGuides"/>
             </property>
             <property name="background fill type" code="bkft" type="item fill options" access="r" description="The kind of background the slide has.">
                 <cocoa key="scriptBackgroundFillType"/>
@@ -449,11 +503,23 @@
             <property name="properties" code="pALL" type="record" access="r" description="All of the slide's properties.">
                 <cocoa key="scriptingProperties"/>
             </property>
+            <responds-to command="reapply master">
+                <cocoa method="handleReapplyMasterScriptCommand:"/>
+            </responds-to>
         </class-extension>
 
-        <class-extension extends="master slide" description="A master slide can be renamed.">
+        <class-extension extends="master slide" description="A master slide can be renamed, and has the settings of the Master Slide Layout inspector. (Its title showing, body showing and slide number showing are the inspector's Title, Body and Slide Number.)">
             <property name="name" code="pnam" type="text" description="The name of the master slide.">
                 <cocoa key="name"/>
+            </property>
+            <property name="object placeholder showing" code="KnOP" type="boolean" description="Does the master slide show its object placeholder (Master Slide Layout inspector, Object Placeholder)? The slides of the master then have one too, for a table, chart or other item to be put in.">
+                <cocoa key="scriptObjectPlaceholderShowing"/>
+            </property>
+            <property name="layering allowed" code="KnLA" type="boolean" description="Can the items of the master's slides go behind those of the master, as Allow objects on slide to layer with master (Master Slide Layout inspector) lets them?">
+                <cocoa key="scriptLayeringAllowed"/>
+            </property>
+            <property name="properties" code="pALL" type="record" access="r" description="All of the master slide's properties.">
+                <cocoa key="scriptingProperties"/>
             </property>
         </class-extension>
 
@@ -477,6 +543,9 @@
             <property name="soundtrack volume" code="KnSv" type="integer" description="The volume of the soundtrack, from 0 to 100 percent.">
                 <cocoa key="scriptSoundtrackVolume"/>
             </property>
+            <property name="recorded" code="KnRc" type="boolean" description="Has the slideshow been recorded, with a narration and the times its slides and builds were shown (Play ▸ Record Slideshow)? Set it to false to throw the recording away, as Play ▸ Clear Recording does; a slideshow is recorded only by playing it.">
+                <cocoa key="scriptRecorded"/>
+            </property>
             <property name="document theme" code="Kndt" type="theme" description="The theme of the document. Each theme comes in two variants, Standard (slides of 1024 by 768 points) and Wide (1920 by 1080); the document has the one nearer to the proportions of its slides, and keeps the size of its slides when it is given another theme. To make a wide presentation: make new document with properties {document theme:theme &quot;White&quot;, width:1920, height:1080}.">
                 <cocoa key="themeDescription"/>
             </property>
@@ -493,6 +562,9 @@
                 <type type="any"/>
                 <cocoa key="scriptSelection"/>
             </property>
+            <responds-to command="optimize movies">
+                <cocoa method="handleOptimizeMoviesScriptCommand:"/>
+            </responds-to>
         </class-extension>
     </suite>
 </dictionary>

@@ -186,7 +186,7 @@
             <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>
             </property>
-            <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one.">
+            <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one; missing value takes the stroke away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptStrokeColor"/>
@@ -294,7 +294,7 @@
             <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>
             </property>
-            <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one.">
+            <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one; missing value takes the stroke away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptStrokeColor"/>
@@ -382,7 +382,7 @@
             <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>
             </property>
-            <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one.">
+            <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one; missing value takes the stroke away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptStrokeColor"/>
@@ -471,7 +471,7 @@
             <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>
             </property>
-            <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one.">
+            <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one; missing value takes the stroke away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptStrokeColor"/>
@@ -585,7 +585,7 @@
             <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>
             </property>
-            <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one.">
+            <property name="stroke color" code="pSKC" description="The color of the item's stroke, or missing value if it has no stroke. Setting it gives an item without a stroke a solid one; missing value takes the stroke away.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptStrokeColor"/>

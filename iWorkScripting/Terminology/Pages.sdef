@@ -35,7 +35,7 @@
                 <cocoa key="scriptDateFormat"/>
             </property>
         </class>
-        <class name="placeholder text" code="cpla" inherits="rich text" description="Placeholder text (Format ▸ Advanced ▸ Define as Placeholder Text), as a template has: text that a click selects whole, for typing over. The placeholder texts of some text are those that start in it, each whole; deleting one deletes its text. Set the placeholder of some text to make it placeholder text, or to stop it being that.">
+        <class name="placeholder text" code="cpla" inherits="rich text" description="Placeholder text (Format ▸ Advanced ▸ Define as Placeholder Text), as a template has: text that a click selects whole, for typing over. The placeholder texts of some text are those that start in it, each whole; deleting one deletes its text. Setting one replaces it, as typing over it does: set placeholder text 1 of body text of document 1 to &quot;…&quot; (or its contents). The new text looks as the placeholder did, and is not placeholder text. Set the placeholder of some text to make it placeholder text, or to stop it being that.">
             <cocoa class="TMAScriptTextStorage"/>
             <type type="text"/>
         </class>

@@ -468,7 +468,7 @@
             </element>
         </class-extension>
 
-        <class name="comment" code="comt" description="A comment on some text, or in Pages and Keynote on an item. Make one at the text or item it is about: make new comment at word 3 of body text of document 1 with properties {text:&quot;…&quot;}. Text has one comment at most, and so has an item. Highlighted text is a comment without words. Deleting a comment leaves its text or item.">
+        <class name="comment" code="comt" description="A comment on some text, or on an item (in Numbers, the comments of cells are their comment property). Make one at the text or item it is about: make new comment at word 3 of body text of document 1 with properties {text:&quot;…&quot;}. Text has one comment at most, and so has an item. Highlighted text is a comment without words. Deleting a comment leaves its text or item.">
             <cocoa class="IWSComment"/>
             <property name="text" code="ctxt" type="text" description="The words of the comment.">
                 <cocoa key="scriptText"/>
@@ -532,6 +532,9 @@
             </property>
             <property name="length" code="leng" type="integer" access="r" description="The number of characters in the text.">
                 <cocoa key="scriptLength"/>
+            </property>
+            <property name="contents" code="pcnt" type="text" description="The text itself. Setting it replaces the text, as setting the text does: set contents of word 3 of paragraph 2 of … to &quot;…&quot;. In Pages the text that takes the place of placeholder text is no longer a placeholder, as when it is typed.">
+                <cocoa key="scriptContents"/>
             </property>
 
             <property name="bold" code="pBld" type="boolean" description="Is the text bold?">

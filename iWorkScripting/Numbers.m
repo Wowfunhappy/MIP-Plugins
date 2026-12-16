@@ -287,6 +287,9 @@ IWS_HEADER_FOOTER(RightFooter, IWSFooter, 2)
 #define IWSPageNumbersKey @"scriptPageNumbers"
 #define IWSPageCountsKey  @"scriptPageCounts"
 #define IWSDateFieldsKey  @"scriptDateFields"
+// Placeholder text (Format ▸ Advanced ▸ Define as Text Placeholder) is Pages'
+// (IWSTextPlaceholders, Pages.m); its elements are deleted as fields are.
+#define IWSPlaceholderTextsKey @"scriptPlaceholderTexts"
 
 enum { IWSPageFieldElementKind = 0x20, IWSDateTimeSmartFieldKind = 8 };
 
@@ -373,7 +376,7 @@ static id IWSMakeTextField(NSCreateCommand *command, id subject, NSString *key)
 static BOOL IWSDeleteTextFields(NSDeleteCommand *command)
 {
     NSString *key = [[command keySpecifier] key];
-    if (![@[IWSPageNumbersKey, IWSPageCountsKey, IWSDateFieldsKey] containsObject:key ?: @""]) return NO;
+    if (![@[IWSPageNumbersKey, IWSPageCountsKey, IWSDateFieldsKey, IWSPlaceholderTextsKey] containsObject:key ?: @""]) return NO;
     id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
     id fields = [[command keySpecifier] objectsByEvaluatingWithContainers:text];
     // No such field: the error is the one getting it gives (Commands.m).
@@ -475,6 +478,7 @@ static BOOL IWSDateFieldStyle(id value, long long *style)
 {
     if (!IWSIsNumbers()) return;
     IWSAddMethods("IWSNumbersTextFields", "TMAScriptTextStorage");
+    IWSCopyMethods("IWSTextPlaceholders", "TMAScriptTextStorage");
     IWSAddMethods("IWSFieldCommand", "TSWPTextBaseCommand");
     IWSRegisterCreator('cPgN', ^id(NSCreateCommand *command, id container) { return IWSMakeTextField(command, container, IWSPageNumbersKey); });
     IWSRegisterCreator('cPgC', ^id(NSCreateCommand *command, id container) { return IWSMakeTextField(command, container, IWSPageCountsKey); });
@@ -1042,8 +1046,13 @@ static BOOL IWSSetOffTheActiveSheet(NSSetCommand *command)
 // window shows another sheet: iWork shows the sheet that it makes the item
 // on, and selects the new item. The window is put back as it was, the
 // sheet it showed and what was selected there, as for a size set above.
+// Evaluating a location that isn't a sheet or group (a place in text) can
+// leave an error on the command; it is taken off again when the command is
+// left to the others.
 static BOOL IWSMakeOffTheActiveSheet(NSCreateCommand *command)
 {
+    NSInteger errorNumber = [command scriptErrorNumber];
+    NSString *errorString = [command scriptErrorString];
     id location = [command arguments][@"Location"], container = nil;
     if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
         [location setInsertionClassDescription:[NSScriptClassDescription classDescriptionForClass:NSClassFromString(@"TMAScriptInfoProxy")]];
@@ -1055,7 +1064,11 @@ static BOOL IWSMakeOffTheActiveSheet(NSCreateCommand *command)
         container = IWSCommandSubject(command);
     }
     if ([container isKindOfClass:[NSArray class]]) container = [container firstObject];
-    if (![container isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")]) return NO;
+    if (![container isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")]) {
+        [command setScriptErrorNumber:errorNumber];
+        [command setScriptErrorString:errorString];
+        return NO;
+    }
     return IWSPerformOffTheShownSheet(command, IWSSheetOfItem(container));
 }
 
@@ -1115,6 +1128,7 @@ static BOOL IWSDeleteOffTheActiveSheet(NSDeleteCommand *command)
 
 + (void)load
 {
+    if (!IWSIsNumbers()) return;
     IWSAddMethods("IWSNumbersDocument", "TNMacDocument");
     IWSRegisterCommandHandler([NSSetCommand class], ^BOOL (id command) {
         return IWSSetOffTheActiveSheet(command);

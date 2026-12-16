@@ -606,7 +606,14 @@ static id <TSDShadow> IWSMutableShadow(id proxy)
 
 - (void)setScriptStrokeColor:(id)color
 {
-    if (!IWSIsColor(color)) { IWSFail(errAECoercionFail, @"Stroke color must be a color."); return; }
+    // missing value, as the color of no stroke reads, takes the stroke away
+    // (a picture frame, which reads so too, stays).
+    if (!color || color == [NSNull null]) {
+        id stroke = IWSStyleObject(self, TSDStroke);
+        if (IWSHasStroke(stroke) && ![stroke isFrame]) [self setScriptStrokeType:@(IWSStrokeNone)];
+        return;
+    }
+    if (!IWSIsColor(color)) { IWSFail(errAECoercionFail, @"Stroke color must be a color, or missing value for none."); return; }
     id stroke = IWSMutableStroke(self, YES);
     [stroke setColor:IWSOpaqueModelColor(color)];
     IWSSetStyleValue(self, stroke, TSDStroke);

@@ -69,8 +69,9 @@ id IWSTextRange(id parent, NSRange range)
 
 BOOL IWSIsTextElementKey(NSString *key)
 {
-    // Misspelled words (below) are replaced and deleted as words are.
-    return [@[IWSParagraphsKey, IWSWordsKey, IWSCharactersKey, IWSAttributeRunsKey, @"scriptMisspelledWords"] containsObject:key];
+    // Misspelled words (below) and the placeholder texts of Pages are
+    // replaced and deleted as words are.
+    return [@[IWSParagraphsKey, IWSWordsKey, IWSCharactersKey, IWSAttributeRunsKey, @"scriptMisspelledWords", @"scriptPlaceholderTexts"] containsObject:key];
 }
 
 // Ranges of the elements of text, "characters 5 thru 9 of …", as Cocoa
@@ -330,6 +331,26 @@ void IWSFormatText(id text, id map)
 - (NSInteger)scriptLength
 {
     return IWSCountCharacters([self storage], [self storageRange]);
+}
+
+#pragma mark The text itself
+
+// "contents of word 3 of …": the text, as getting word 3 gives it. Setting it
+// replaces the text, as setting word 3 does; TextEditing.m takes such a set
+// first, so that several stretches are replaced from the last.
+- (NSString *)scriptContents
+{
+    return [[self storage] substringWithRange:[self storageRange]];
+}
+
+- (void)setScriptContents:(id)value
+{
+    NSString *string = IWSStringFromScriptValue(value);
+    if (!string) {
+        IWSFail(errAECoercionFail, @"Text can only be set to text.");
+        return;
+    }
+    IWSReplaceText([self storage], [self storageRange], string);
 }
 
 #pragma mark Attribute runs

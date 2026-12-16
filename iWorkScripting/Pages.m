@@ -360,10 +360,14 @@ static const unsigned int IWSTextFitCodes[] = { 0, 'IWfB', 1, 'IWfO' };
     return IWSCodeForValue(IWSTextFitCodes, 4, editor ? (int)[editor textWrapFitTypeForInfos:@[[self info]]] : 0);
 }
 
+// The inspector's Text Fit is off for an inline item, as for one that text
+// takes no notice of.
 - (void)setScriptTextFit:(FourCharCode)code
 {
     id info = [self info], editor = IWSPagesCanvasEditor(self);
-    if (!editor || ![editor canSetTextWrapFitTypeForInfos:@[info]]) {
+    if ([info isInlineWithText]) {
+        IWSFail(errAEEventFailed, @"Text doesn’t wrap around an inline item, so how it fits can’t be changed. Change its placement first.");
+    } else if (!editor || ![editor canSetTextWrapFitTypeForInfos:@[info]]) {
         IWSFail(errAEEventFailed, @"How text fits around this item can’t be changed.");
     } else {
         [editor setTextWrapFitType:IWSValueForCode(IWSTextFitCodes, 4, code) forInfos:@[info]];
@@ -698,10 +702,11 @@ static BOOL IWSMakeItemInText(NSCreateCommand *command)
 {
     id place = [[command arguments] objectForKey:@"Location"], text = nil;
     NSUInteger location = 0;
-    if (!IWSIsPlaceInText(place) || !IWSTextPlace(place, nil, &text, &location)) {
-        [command setScriptErrorNumber:noErr];
-        return NO;
-    }
+    // A place in text is no container of items: whatever looked for one in
+    // it (Cocoa, or a handler before this one) has left an error behind.
+    [command setScriptErrorNumber:noErr];
+    [command setScriptErrorString:nil];
+    if (!IWSIsPlaceInText(place) || !IWSTextPlace(place, nil, &text, &location)) return NO;
     id storage = [text storage], root = IWSDocumentRoot(storage), document = IWSDocumentForRoot(root);
     if (![root respondsToSelector:@selector(bodyStorage)] || storage != [root bodyStorage]) {
         IWSFail(errAEEventFailed, @"An item is put in the text at a place in the body text of a document.");
@@ -1152,10 +1157,18 @@ static BOOL IWSDateFormatForCode(id value, long long *dateStyle, long long *time
     IWSUpdateDateField(self, [IWSDateField(self) date], dateStyle, timeStyle);
 }
 
+@end
+
 // Placeholder text (Format ▸ Advanced ▸ Define as Placeholder Text), which a
 // click selects whole for typing over, is also a smart field over the text
-// it shows (TSWPPlaceholderSmartField). The elements of some text are the
-// placeholders that start in it, each as a whole.
+// it shows (TSWPPlaceholderSmartField). Numbers has it too (Numbers.m).
+@interface IWSTextPlaceholders : NSObject
+@end
+
+@implementation IWSTextPlaceholders
+
+// The elements of some text are the placeholders that start in it, each as
+// a whole.
 static NSArray *IWSPlaceholderRanges(id storage, NSRange whole)
 {
     NSMutableArray *ranges = [NSMutableArray array];
@@ -2272,6 +2285,7 @@ static BOOL IWSWaitUntil(BOOL (^done)(void))
     IWSRegisterCreator('cDtF', ^id(NSCreateCommand *command, id container) { return IWSMakeDateField(command, container); });
     IWSRegisterCreator('cSec', ^id(NSCreateCommand *command, id container) { return IWSMakeSection(command, container); });
     IWSCopyMethods("IWSTextFields", "TMAScriptTextStorage");
+    IWSCopyMethods("IWSTextPlaceholders", "TMAScriptTextStorage");
     IWSCopyMethods("IWSTextColumns", "TMAScriptTextStorage");
     IWSCopyMethods("IWSPagesTablesOfContents", "TPMacDocument");
     IWSRegisterCreator('cTOC', ^id(NSCreateCommand *command, id container) { return IWSMakeTableOfContents(command, container); });

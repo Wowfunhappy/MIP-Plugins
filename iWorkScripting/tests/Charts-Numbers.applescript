@@ -1286,6 +1286,9 @@ on testSeriesOptions(theDocument)
 			set symbol stroke color of theSeries to {0, 0, 65535}
 			my check("symbol stroke", {symbol stroke width of theSeries, symbol stroke type of theSeries}, {3.0, solid})
 			my checkColor("symbol stroke color", symbol stroke color of theSeries, {0, 0, 65535})
+			set symbol stroke color of theSeries to missing value
+			my check("symbol stroke taken away by no color", {symbol stroke color of theSeries, symbol stroke type of theSeries}, {missing value, no stroke})
+			set symbol stroke color of theSeries to {0, 0, 65535}
 
 			set chart type of theChart to bubble chart
 			set theSeries to series 1 of theChart
@@ -1325,6 +1328,9 @@ on testChartOptions(theDocument)
 			my checkColor("border color", stroke color of theChart, {65535, 0, 0})
 			set stroke width of theChart to 0
 			my check("border hidden", {border showing of theChart, stroke width of theChart}, {false, 0.0})
+			set stroke color of theChart to {0, 0, 0}
+			set stroke color of theChart to missing value
+			my check("border hidden by no color", {border showing of theChart, stroke color of theChart, stroke type of theChart}, {false, missing value, no stroke})
 
 			my check("individual shadows", grouped shadows of theChart, false)
 			set grouped shadows of theChart to true
@@ -1347,7 +1353,8 @@ on testChartOptions(theDocument)
 			my checkColor("legend background color", legend background color of theChart, {65535, 65535, 0})
 			set legend background color of theChart to missing value
 			set legend shadow of theChart to missing value
-			set legend stroke type of theChart to no stroke
+			set legend stroke color of theChart to missing value
+			my check("legend line taken away by no color", {legend stroke color of theChart, legend stroke type of theChart}, {missing value, no stroke})
 			my check("legend looks removed", {legend stroke width of theChart, legend background color of theChart, legend shadow of theChart}, {0.0, missing value, missing value})
 
 			set chart type of theChart to pie chart

@@ -545,6 +545,7 @@ typedef struct {
 - (id)pageMasterOwningModel:(id)model;
 // TSWPSelection
 - (id)initWithRange:(NSRange)range;
+- (id)copyWithNewRange:(NSRange)range;
 // TSWPPageNumberAttachment, TSWPPageCountAttachment, TSWPInsertAttachmentCommand
 - (id)initWithContext:(id)context;
 - (id)initWithStorage:(id)storage selection:(id)selection attachment:(id)attachment dolcContext:(id)dolcContext;
@@ -773,6 +774,8 @@ typedef struct {
 + (id)excludeBezierPaths:(NSArray *)paths;
 + (id)pathSourceWithBezierPath:(id)path;
 + (id)editableBezierPathSourceWithPathSource:(id)pathSource;
+- (id)editableBezierPathStartingAtZero;
+- (id)bezierPath;
 // TSDShapeLayout: the outline as laid out, and the geometry without the stroke
 - (id)pureGeometry;
 // TSDCanvasEditor
@@ -892,6 +895,11 @@ typedef struct {
 + (id)dataFromURL:(NSURL *)url context:(id)context;
 - (NSString *)filename;
 - (BOOL)writeToURL:(NSURL *)url error:(NSError **)error;
+// TSDGuideStorage, TSDUserDefinedGuide (see the protocol), TSDGuideCommand: guides
+- (NSSet *)guides;
+- (int)guideType;
+- (id)initWithPosition:(double)position type:(int)type;
+- (id)initWithGuideStorage:(id)storage oldStorage:(id)oldStorage mode:(unsigned long long)mode oldGuide:(id)oldGuide newGuide:(id)newGuide;
 @end
 
 @interface NSObject (TSCharts)
@@ -1680,6 +1688,29 @@ typedef struct {
 - (NSIndexSet *)indexesOfBuildChunks:(NSArray *)chunks;
 - (long long)validateMoveBuildChunks:(NSArray *)chunks toIndex:(NSUInteger)index;
 - (id)commandToMoveBuildChunksFromIndexes:(NSIndexSet *)indexes toBuildChunkIndex:(NSUInteger)index reverseEnumerate:(BOOL)reverse;
+- (id)commandToAddMotionPathBasedOnShape:(id)shape toInfo:(id)info;
+- (BOOL)isObjectVisible;
+- (id)userDefinedGuideStorage;
+// KNMasterSlide
+- (BOOL)slideObjectsLayerWithMaster;
+- (id)commandToChangeSlideObjectsLayersWithMastersTo:(NSNumber *)flag;
+// KNAbstractSlide, KNMasterSlide, KNCommandSlideSetPlaceholdersForTags: the tags of placeholders
+- (NSDictionary *)placeholdersForTags;
+- (NSString *)tagForInfo:(id)info;
+- (id)infoForTag:(NSString *)tag;
+- (NSString *)tagforNewPlaceholderInfo:(id)info;
+- (id)initWithAbstractSlide:(id)slide placeholdersForTags:(NSDictionary *)tags;
+- (void)setShouldBePropagated:(BOOL)flag;
+// KNCommandSlideReapplyMaster, KNCanvasSelection
+- (id)initWithContext:(id)context slideNodes:(NSSet *)nodes;
+- (id)initWithContext:(id)context selection:(id)selection;
+- (id)initWithInfos:(NSSet *)infos andContainer:(id)container;
+// KNMacPlaybackExitPasswordController
++ (BOOL)requiresPasswordToExit;
++ (BOOL)passwordExists;
++ (void)setPassword:(NSString *)password;
+// TMADocument: Optimize Movies for iOS
+- (void)p_upgradeIncompatibleMovieInfosFromEnumerator:(NSEnumerator *)enumerator fromEntireDocument:(BOOL)entireDocument requiredCompatibilityLevel:(long long)level askToProceed:(BOOL)ask shouldAllowUndo:(BOOL)undoable warnIfNone:(BOOL)warn withSynchronousWaiting:(BOOL)wait completionHandler:(void (^)(BOOL upgraded))handler;
 // KNBuild, KNBuildChunk, KNAnimationInfo
 + (id)menuAnimationInfosForDrawableInfo:(id)info animationType:(int)type;
 + (id)buildWithEffect:(NSString *)effect animationType:(int)type drawable:(id)info;
@@ -1724,6 +1755,8 @@ typedef struct {
 - (id)commandToSetActionRotationAngle:(double)degrees;
 - (id)ghostInfo;
 - (id)commandToMoveActionMotionPathEndPointByDelta:(CGPoint)delta;
+- (id)actionMotionPathSource;
+- (id)commandToSetMotionPathSource:(id)pathSource;
 - (NSUInteger)startOffset;
 - (NSUInteger)endOffset;
 - (id)commandToSetStartOffset:(NSUInteger)offset;
@@ -1904,6 +1937,10 @@ typedef struct {
 
 @protocol TSDBezierPath
 - (void)transformUsingAffineTransform:(CGAffineTransform)transform;
+@end
+
+@protocol TSDUserDefinedGuide
+- (double)position;
 @end
 
 @protocol TSDGradient

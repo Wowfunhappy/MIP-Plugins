@@ -11,6 +11,8 @@
 //    the last to the first.
 //  - `make new paragraph` (or word, or character) `at` a place in text, which
 //    iWork didn't have.
+//  - The text the user has selected keeps its selection while a script
+//    changes the text around it or in it.
 //
 //  (Commands.m is where these get their turn.)
 //
@@ -183,8 +185,14 @@ NSString *IWSStringFromScriptValue(id value)
 
 static BOOL IWSSetText(NSSetCommand *command)
 {
-    NSScriptObjectSpecifier *key = [command keySpecifier];
-    id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+    NSScriptObjectSpecifier *key = [command keySpecifier], *receivers = [command receiversSpecifier];
+    // set contents of word 3 of … is set word 3 of …
+    if ([key isKindOfClass:[NSPropertySpecifier class]] && [[key key] isEqualToString:@"scriptContents"]) {
+        key = receivers;
+        receivers = [receivers containerSpecifier];
+        if (!receivers) return NO;
+    }
+    id text = [receivers objectsByEvaluatingSpecifier];
     // A footnote is set like any text, though its text is in a storage of its own.
     BOOL footnotes = [[key key] isEqualToString:@"scriptFootnotes"];
     NSArray *elements = footnotes ? [key objectsByEvaluatingWithContainers:text] : IWSTextElements(key, text);
@@ -331,6 +339,132 @@ static id IWSMakeText(NSCreateCommand *command, id subject)
     return [made objectSpecifier];
 }
 
+#pragma mark - The selection
+
+// A script's changes to text are made with commands that leave the window's
+// selection alone (or that would put it where typing leaves it, which is
+// taken out: IWSQuietTextCommandClass). Left alone, a selection stays at the
+// same character indexes while the text moves under it, and covers other
+// words. So while a script command is carried out, each text editor of a
+// window follows the changes made to its text, as the selection of text
+// that changes elsewhere should: it moves along with what is put in or
+// taken out before it, and takes in what changes inside it. When the
+// command is over, the editor's selection is put where that leaves it.
+
+static NSUInteger IWSScriptCommandDepth;
+static NSMutableArray *IWSFollowingEditors;
+static char IWSFollowedRangeKey;
+
+// Where a range of text is after a change. A text editor is told of each
+// change as the range of the new text and how much longer it is than the
+// text it replaced.
+static NSRange IWSRangeAfterChange(NSRange range, NSRange changed, long long delta)
+{
+    long long first = range.location, last = NSMaxRange(range);
+    long long start = changed.location, newEnd = NSMaxRange(changed), oldEnd = newEnd - delta;
+    if (oldEnd <= first) {
+        // Before it, or put in where it starts.
+        first += delta;
+        last += delta;
+    } else if (start >= last) {
+        // After it.
+    } else if (start >= first && oldEnd <= last) {
+        // In it.
+        last += delta;
+    } else if (start <= first && oldEnd >= last) {
+        // All of it replaced: what is left is the place where it was.
+        first = last = start;
+    } else if (start < first) {
+        // Over its start: it keeps the rest of its text.
+        first = newEnd;
+        last += delta;
+    } else {
+        // Over its end.
+        last = start;
+    }
+    first = MAX(first, 0);
+    return NSMakeRange((NSUInteger)first, (NSUInteger)MAX(last - first, 0));
+}
+
+// The range of text a text editor has selected, if it is one of its
+// window's current editors.
+static NSValue *IWSEditedRange(id editor)
+{
+    if (![[[[editor interactiveCanvasController] editorController] currentEditors] containsObject:editor]) return nil;
+    id selection = [editor selection];
+    if (![selection respondsToSelector:@selector(range)]) return nil;
+    NSRange range = [selection range];
+    return range.location == NSNotFound ? nil : [NSValue valueWithRange:range];
+}
+
+static void IWSFollowChange(id editor, NSRange changed, long long delta)
+{
+    NSValue *followed = objc_getAssociatedObject(editor, &IWSFollowedRangeKey);
+    if (!followed) {
+        // The first change: the editor still has what the user selected.
+        followed = IWSEditedRange(editor);
+        if (!followed) return;
+        if (!IWSFollowingEditors) IWSFollowingEditors = [NSMutableArray array];
+        [IWSFollowingEditors addObject:editor];
+    }
+    NSRange range = IWSRangeAfterChange([followed rangeValue], changed, delta);
+    objc_setAssociatedObject(editor, &IWSFollowedRangeKey, [NSValue valueWithRange:range], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// Without scrolling (flags 0), and only where the command has left the
+// selection somewhere else.
+static void IWSSelectFollowedRanges(void)
+{
+    NSArray *editors = IWSFollowingEditors;
+    IWSFollowingEditors = nil;
+    for (id editor in editors) {
+        NSRange range = [objc_getAssociatedObject(editor, &IWSFollowedRangeKey) rangeValue];
+        objc_setAssociatedObject(editor, &IWSFollowedRangeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSValue *selected = IWSEditedRange(editor);
+        NSUInteger length = [[editor storage] length];
+        range.location = MIN(range.location, length);
+        range.length = MIN(range.length, length - range.location);
+        if (!selected || NSEqualRanges([selected rangeValue], range)) continue;
+        id selection = [editor selection];
+        BOOL sameKind = ([selected rangeValue].length == 0) == (range.length == 0);
+        id moved = sameKind ? [selection copyWithNewRange:range] : [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:range];
+        [editor setSelection:moved withFlags:0];
+    }
+}
+
+@interface IWSFollowingTextEditor : NSObject
+@end
+
+@implementation IWSFollowingTextEditor
+
+- (void)storage:(id)storage didChangeRange:(NSRange)range delta:(long long)delta broadcastKind:(int)kind
+{
+    ZKOrig(void, storage, range, delta, kind);
+    if (IWSScriptCommandDepth && delta != 0 && storage == [(id)self storage]) IWSFollowChange(self, range, delta);
+}
+
+@end
+
+@interface IWSFollowingScriptCommand : NSObject
+@end
+
+@implementation IWSFollowingScriptCommand
+
+- (id)executeCommand
+{
+    id result = nil;
+    IWSScriptCommandDepth++;
+    @try {
+        result = ZKOrig(id);
+    }
+    @finally {
+        if (--IWSScriptCommandDepth == 0 && IWSFollowingEditors) IWSSelectFollowedRanges();
+    }
+    return result;
+}
+
+@end
+
 @interface IWSTextEditing : NSObject
 @end
 
@@ -339,6 +473,8 @@ static id IWSMakeText(NSCreateCommand *command, id subject)
 + (void)load
 {
     IWSAddMethods("IWSTextRangeValue", "TMAScriptTextStorage");
+    IWSAddMethods("IWSFollowingTextEditor", "TSWPEditingController");
+    IWSAddMethods("IWSFollowingScriptCommand", "NSScriptCommand");
     IWSRegisterCommandHandler([NSSetCommand class], ^BOOL(id command) { return IWSSetText(command) || IWSGatherRange(command); });
     IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteText(command); });
     const FourCharCode classes[] = { 'cpar', 'cwor', 'cha ', 'rtxt', 'catr' };

@@ -2,7 +2,11 @@
 -- shadow, shape types, line ends, text layout, stacking order, groups,
 -- duplicate, images; then what is particular to items on a sheet: tables and
 -- charts as items, the size of a table, and the position, size and rotation
--- of items, on the sheet that is showing and on one that isn't. Makes its own
+-- of items, on the sheet that is showing and on one that isn't. Then what
+-- Numbers shares with Pages: image adjustments, masks and Instant Alpha, text
+-- that overflows, connection lines, combined shapes, the styles of items,
+-- comments and placeholders on items, and the borders, shadow, tabs, lists
+-- and misspelled words of the text of items and cells. Makes its own
 -- document and closes it without saving. Returns "OK", or raises an error
 -- that names the check that failed.
 
@@ -43,6 +47,9 @@ on run
 			my testItems(theDocument)
 			my testTablesAndCharts(theDocument)
 			my testGeometry(theDocument)
+			my testImagesAndText(theDocument)
+			my testLinesAndStyles(theDocument)
+			my testTextOfItemsAndCells(theDocument)
 		on error message number errorNumber
 			close theDocument saving no
 			error message number errorNumber
@@ -105,6 +112,9 @@ on testItems(theDocument)
 			my checkColor("stroke color kept", stroke color of theShape, {0, 0, 65535})
 			set stroke width of theShape to 0
 			my check("stroke width 0", stroke type of theShape, no stroke)
+			set stroke color of theShape to {0, 0, 65535}
+			set stroke color of theShape to missing value
+			my check("no stroke color takes the stroke away", {stroke type of theShape, stroke color of theShape}, {no stroke, missing value})
 			try
 				set stroke width of theShape to -1
 				error "Drawables test failed: negative stroke width accepted"
@@ -594,3 +604,166 @@ on testGeometry(theDocument)
 		end using terms from
 	end tell
 end testGeometry
+
+-- Format > Image (Adjust Image, Edit Mask, Instant Alpha, Define as Media Placeholder),
+-- and text that doesn't fit its shape.
+on testImagesAndText(theDocument)
+	tell application "Numbers"
+		using terms from script "Numbers Scripting"
+			set theSheet to make new sheet at end of sheets of theDocument
+			delete every table of theSheet
+			set theImage to make new image at theSheet with properties {file:POSIX file (my imagePath), position:{100, 100}}
+			my check("no adjustments", {exposure, saturation, enhanced} of theImage, {0.0, 0.0, false})
+			set exposure of theImage to 50
+			set saturation of theImage to -30
+			set enhanced of theImage to true
+			my check("adjustments", {exposure, saturation, enhanced} of theImage, {50.0, -30.0, true})
+			set {imagePosition, imageWidth} to {position of theImage, width of theImage}
+			set mask frame of theImage to {20, 10, 100, 40}
+			my check("masked", {mask frame of theImage, mask shape of theImage, position of theImage, width of theImage}, {{20.0, 10.0, 100.0, 40.0}, plain rectangle, {(item 1 of imagePosition) + 20, (item 2 of imagePosition) + 10}, 100})
+			set mask shape of theImage to oval
+			my check("mask shape", {mask shape of theImage, mask frame of theImage}, {oval, {20.0, 10.0, 100.0, 40.0}})
+			set mask frame of theImage to missing value
+			my check("unmasked", {mask frame of theImage, position of theImage, width of theImage}, {missing value, imagePosition, imageWidth})
+			my check("no instant alpha", instant alpha of theImage, false)
+			try
+				set instant alpha of theImage to true
+				error "Drawables test failed: instant alpha applied" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set instant alpha of theImage to false
+			set placeholder of theImage to true
+			my check("media placeholder", placeholder of theImage, true)
+			set placeholder of theImage to false
+			my check("not a media placeholder", placeholder of theImage, false)
+			-- A text box grows with its text, in Numbers; a shape doesn't.
+			set theText to make new text item at theSheet with properties {object text:"One" & linefeed & "Two" & linefeed & "Three" & linefeed & "Four", position:{350, 100}, width:150, height:40}
+			my check("a text box grows to fit", {text overflows of theText, (height of theText) > 40}, {false, true})
+			set theShape to make new shape at theSheet with properties {position:{350, 300}, width:60, height:30, object text:"Words that go on and on and on and on and on and on and on"}
+			my check("a shape's text overflows", text overflows of theShape, true)
+			set height of theShape to 400
+			my check("a shape's text fits", text overflows of theShape, false)
+			delete theSheet
+		end using terms from
+	end tell
+end testImagesAndText
+
+-- Connection lines, combined shapes, the styles of items, and comments on items.
+on testLinesAndStyles(theDocument)
+	tell application "Numbers"
+		using terms from script "Numbers Scripting"
+			set theSheet to make new sheet at end of sheets of theDocument
+			delete every table of theSheet
+			set S1 to make new shape at theSheet with properties {position:{100, 300}, width:100, height:100}
+			set S2 to make new shape at theSheet with properties {position:{350, 500}, width:100, height:100}
+			set C to make new line at theSheet with properties {connected from:S1, connected to:S2}
+			my check("connection line", {connection kind of C, start point of C, end point of C, (connected from of C) = S1, (connected to of C) = S2}, {straight connection, {200, 390}, {350, 510}, true, true})
+			set connection kind of C to corner connection
+			my check("corner connection", connection kind of C, corner connection)
+			set theStart to start point of C
+			set connected from of C to missing value
+			my check("let go of", {connected from of C, start point of C}, {missing value, theStart})
+			set plainLine to make new line at theSheet with properties {start point:{50, 700}, end point:{300, 720}}
+			try
+				set connected from of plainLine to S1
+				error "Drawables test failed: a line not made to connect connected" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set rearShape to make new shape at theSheet with properties {position:{500, 100}, width:100, height:100}
+			set frontShape to make new shape at theSheet with properties {position:{550, 150}, width:100, height:100}
+			set countBefore to count shapes of theSheet
+			set theShape to unite shapes {rearShape, frontShape}
+			my check("united shapes", {(count shapes of theSheet) - countBefore, position of theShape, width of theShape, shape type of theShape}, {-1, {500, 100}, 150, custom})
+			set theShape to intersect shapes {theShape, make new shape at theSheet with properties {position:{500, 100}, width:50, height:50}}
+			my check("intersected shapes", {position of theShape, width of theShape, shape type of theShape}, {{500, 100}, 50, plain rectangle})
+			set theStar to make new shape at theSheet with properties {position:{700, 300}, width:100, height:100, shape type:star}
+			set shape type of theStar to custom
+			my check("made editable", {shape type of theStar, position of theStar}, {custom, {700, 300}})
+			-- Item styles: the Style tab.
+			my check("first style", item style of S1, 1)
+			set item style of S2 to 3
+			my check("style chosen", item style of S2, 3)
+			set opacity of S1 to 50
+			set n to create item style S1
+			my check("style created", {n, item style of S1}, {7, 7})
+			delete item style S1
+			my check("style deleted", {item style of S1, opacity of S1}, {1, 50})
+			set theText to make new text item at theSheet with properties {position:{300, 100}, width:120, height:60, object text:"Default"}
+			set opacity of theText to 70
+			define default text box theText
+			set newText to make new text item at theSheet with properties {position:{300, 200}, width:120, height:60}
+			my check("default text box", opacity of newText, 70)
+			-- One comment for an item, as the Comment button makes; none for a table.
+			set theComment to make new comment at S2 with properties {text:"Look here"}
+			my check("comment on an item", {text of theComment, count comments of S2, text of comment 1 of S2}, {"Look here", 1, "Look here"})
+			try
+				make new comment at S2 with properties {text:"Again"}
+				error "Drawables test failed: a second comment on an item" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			set theTable to make new table at theSheet with properties {row count:2, column count:2, position:{600, 600}}
+			try
+				make new comment at theTable with properties {text:"Table"}
+				error "Drawables test failed: a comment on a table" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			delete comment 1 of S2
+			my check("comment deleted", count comments of S2, 0)
+			delete theSheet
+		end using terms from
+	end tell
+end testLinesAndStyles
+
+-- Paragraph borders, character shadow, tabs, lists, misspelled words and placeholder text,
+-- in the text of a text box and of a cell.
+on testTextOfItemsAndCells(theDocument)
+	tell application "Numbers"
+		using terms from script "Numbers Scripting"
+			set theSheet to make new sheet at end of sheets of theDocument
+			set theTable to table 1 of theSheet
+			set theText to make new text item at theSheet with properties {position:{400, 300}, width:200, height:40, object text:"Thsi is a tset"}
+			set value of cell "B2" of theTable to "Thsi is a tset"
+			repeat with holder in {theText, cell "B2" of theTable}
+				set holder to contents of holder
+				tell object text of holder
+					set paragraph border type to solid
+					set paragraph border position to box around
+					set paragraph border width to 2
+					set shadow to true
+					set shadow angle to 45
+					set default tab spacing to 50
+					set decimal tab character to ","
+					my check("text formatting of " & (class of holder as text), {paragraph border type, paragraph border position, paragraph border width, shadow, shadow angle, default tab spacing, decimal tab character}, {solid, box around, 2.0, true, 45.0, 50.0, ","})
+					my check("misspelled words of " & (class of holder as text), {count misspelled words, (get misspelled words) as list}, {2, {"Thsi", "tset"}})
+					set misspelled word 1 to "This"
+					my check("misspelled word replaced in " & (class of holder as text), {(get it) as text, count misspelled words}, {"This is a tset", 1})
+				end tell
+				set list style of object text of holder to list style "Numbered" of theDocument
+				set list number start of object text of holder to 3
+				my check("list of " & (class of holder as text), {name of list style of object text of holder, list number start of object text of holder}, {"Numbered", 3})
+			end repeat
+			my check("the cell keeps its value", value of cell "B2" of theTable, "This is a tset")
+			-- Define as Text Placeholder: for shapes and text boxes, not cells, as in the window.
+			set placeholder of words 3 thru 4 of object text of theText to true
+			my check("placeholder text", {placeholder of object text of theText, count placeholder texts of object text of theText, (placeholder text 1 of object text of theText) as text}, {false, 1, "a tset"})
+			set placeholder of object text of theText to true
+			my check("all placeholder text", placeholder of object text of theText, true)
+			set placeholder of object text of theText to false
+			my check("no placeholder text", count placeholder texts of object text of theText, 0)
+			set placeholder of words 1 thru 2 of object text of theText to true
+			delete placeholder text 1 of object text of theText
+			my check("placeholder text deleted", (object text of theText) as text, " a tset")
+			try
+				set placeholder of object text of cell "B2" of theTable to true
+				error "Drawables test failed: placeholder text in a cell" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
+			delete theSheet
+		end using terms from
+	end tell
+end testTextOfItemsAndCells

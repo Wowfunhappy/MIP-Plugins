@@ -1,9 +1,12 @@
 -- Exercises the terminology of the Keynote Additions suite: references to
 -- placeholders, slides (order, outline, backgrounds, transitions, current
--- slide), master slides, builds, comments on slides, links, movies and sound,
--- export, the presentation type and the soundtrack, the size of the slides
--- and the variants of themes, and the selection. Makes its own documents and
--- closes them without saving.
+-- slide), master slides (their layout, guides and tagged placeholders, and
+-- Reapply Master), builds and motion paths, comments on slides, links,
+-- movies and sound (Optimize Movies for iOS), export, the presentation type,
+-- the soundtrack and the recording, the exit password, the size of the
+-- slides and the variants of themes, and the selection; and, in Keynote, the
+-- formatting of text that Text.sdef adds. Makes its own documents and closes
+-- them without saving.
 -- Returns "OK", or raises an error that names the check that failed.
 
 property imagePath : missing value
@@ -54,6 +57,7 @@ on run
 			my testSlides(theDocument)
 			my testBackgrounds(theDocument)
 			my testMasters(theDocument)
+			my testLayout(theDocument)
 			my testBuilds(theDocument)
 			my testComments(theDocument)
 			my testLinks(theDocument)
@@ -63,6 +67,7 @@ on run
 			my testPresentation(theDocument)
 			my testSelection(theDocument)
 			my testGeometry(theDocument)
+			my testText(theDocument)
 			my testSize()
 			if frontmost and not wasFrontmost then error "Keynote test failed: Keynote came to the front"
 		on error message number errorNumber
@@ -428,6 +433,127 @@ on testMasters(theDocument)
 	end tell
 end testMasters
 
+-- The Master Slide Layout inspector, the guides of slides and master slides,
+-- placeholders defined on master slides and their tags, and Reapply Master.
+on testLayout(theDocument)
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			set shownSlide to current slide of theDocument
+			set theMaster to master slide "Title & Bullets" of theDocument
+			my check("master layout", {title showing, body showing, slide number showing, object placeholder showing, layering allowed} of theMaster, {true, true, false, false, false})
+			set object placeholder showing of theMaster to true
+			set layering allowed of theMaster to true
+			set title showing of theMaster to false
+			my check("set master layout", {title showing, object placeholder showing, layering allowed} of theMaster, {false, true, true})
+			set theProperties to properties of theMaster
+			my check("master layout properties", {object placeholder showing of theProperties, layering allowed of theProperties}, {true, true})
+			set title showing of theMaster to true
+			set object placeholder showing of theMaster to false
+			set layering allowed of theMaster to false
+			my check("master layout set back", {title showing, object placeholder showing, layering allowed} of theMaster, {true, false, false})
+
+			-- guides
+			set theSlide to make new slide at end of slides of theDocument with properties {base slide:theMaster}
+			set current slide of theDocument to shownSlide
+			my check("no guides", {horizontal guides, vertical guides} of theSlide, {{}, {}})
+			set horizontal guides of theSlide to {250.5, 100}
+			set vertical guides of theSlide to {300}
+			my check("set guides", {horizontal guides, vertical guides} of theSlide, {{100.0, 250.5}, {300.0}})
+			set horizontal guides of theSlide to {250.5}
+			my check("guides taken away", {horizontal guides, vertical guides} of theSlide, {{250.5}, {300.0}})
+			set vertical guides of theSlide to {}
+			my check("no vertical guides", vertical guides of theSlide, {})
+			set masterGuides to vertical guides of theMaster
+			set vertical guides of theMaster to masterGuides & {512}
+			my check("guides of a master", count of vertical guides of theMaster, (count of masterGuides) + 1)
+			set vertical guides of theMaster to masterGuides
+			my check("guides of a master set back", vertical guides of theMaster, masterGuides)
+			try
+				set horizontal guides of theSlide to {"top"}
+				error "Keynote test failed: a guide that isn't a number"
+			on error message number errorNumber
+				my checkFailed("a guide that isn't a number", errorNumber)
+			end try
+
+			-- Reapply Master
+			set titlePosition to position of default title item of theSlide
+			set position of default title item of theSlide to {5, 5}
+			set position of default body item of theSlide to {5, 300}
+			reapply master {default title item of theSlide}
+			my check("reapply master to an item", {position of default title item of theSlide, position of default body item of theSlide}, {titlePosition, {5, 300}})
+			reapply master theSlide
+			my check("reapply master to a slide", position of default body item of theSlide, position of default body item of theMaster)
+			try
+				reapply master theMaster
+				error "Keynote test failed: master reapplied to a master"
+			on error message number errorNumber
+				my checkFailed("master reapplied to a master", errorNumber)
+			end try
+			my check("current slide kept by reapply", current slide of theDocument, shownSlide)
+
+			-- placeholders and their tags
+			set quoteMaster to master slide "Quote" of theDocument
+			set quoteSlide to make new slide at end of slides of theDocument with properties {base slide:quoteMaster}
+			set current slide of theDocument to shownSlide
+			set masterTags to placeholder tag of every text item of quoteMaster
+			my check("placeholders of a master", {count of masterTags, placeholder of every text item of quoteMaster}, {2, {true, true}})
+			my check("placeholders of a slide", {placeholder tag of every text item of quoteSlide, placeholder of every text item of quoteSlide}, {masterTags, {true, true}})
+			my check("title and body aren't tagged", {placeholder tag, placeholder} of default title item of theSlide, {missing value, false})
+			set placeholder tag of text item 1 of quoteMaster to "Quotation"
+			my check("rename a tag", {placeholder tag of text item 1 of quoteMaster, placeholder tag of text item 1 of quoteSlide}, {"Quotation", "Quotation"})
+			try
+				set placeholder tag of text item 1 of quoteMaster to item 2 of masterTags
+				error "Keynote test failed: a tag used twice"
+			on error message number errorNumber
+				my checkFailed("a tag used twice", errorNumber)
+			end try
+			set placeholder tag of text item 1 of quoteMaster to item 1 of masterTags
+			my check("tag set back", placeholder tag of every text item of quoteSlide, masterTags)
+			try
+				set placeholder tag of text item 1 of quoteSlide to "Mine"
+				error "Keynote test failed: tag set on a slide"
+			on error message number errorNumber
+				my checkFailed("tag set on a slide", errorNumber)
+			end try
+			try
+				set placeholder of text item 1 of quoteSlide to false
+				error "Keynote test failed: text placeholder undone on a slide"
+			on error message number errorNumber
+				my checkFailed("text placeholder undone on a slide", errorNumber)
+			end try
+			tell theMaster to set theShape to make new shape with properties {position:{50, 50}, width:80, height:80}
+			my check("an ordinary item", {placeholder, placeholder tag} of theShape, {false, missing value})
+			set placeholder of theShape to true
+			my check("define as text placeholder", {placeholder, placeholder tag} of theShape, {true, "Text"})
+			set placeholder tag of theShape to "Box"
+			my check("tag of a new placeholder", placeholder tag of theShape, "Box")
+			set placeholder tag of theShape to missing value
+			my check("tag taken away", {placeholder, placeholder tag} of theShape, {false, missing value})
+			set placeholder tag of theShape to "Box"
+			my check("defined by its tag", {placeholder, placeholder tag} of theShape, {true, "Box"})
+			set placeholder of theShape to false
+			tell theMaster to set theImage to make new image with properties {file:POSIX file imagePath}
+			set placeholder of theImage to true
+			my check("define as media placeholder", {placeholder, placeholder tag} of theImage, {true, "Media"})
+			set placeholder of theImage to false
+			my check("media placeholder undone", {placeholder, placeholder tag} of theImage, {false, missing value})
+			tell theMaster to set theTable to make new table with properties {row count:2, column count:2}
+			try
+				set placeholder of theTable to true
+				error "Keynote test failed: a table made a placeholder"
+			on error message number errorNumber
+				my checkFailed("a table made a placeholder", errorNumber)
+			end try
+			delete theTable
+			delete theImage
+			delete theShape
+			delete quoteSlide
+			delete theSlide
+			my check("current slide kept", current slide of theDocument, shownSlide)
+		end using terms from
+	end tell
+end testLayout
+
 on testBuilds(theDocument)
 	tell application "Keynote"
 		using terms from script "Keynote Scripting"
@@ -550,7 +676,7 @@ on testBuilds(theDocument)
 			-- the options of the effect
 			make new build at theSlide with properties {target:shape1, effect:"Move In", direction:"top to bottom", bounce:false}
 			my check("make with options", {direction, bounce, text delivery, text delivery order} of build 1 of theSlide, {"Top to Bottom", false, "By Object", missing value})
-			my check("options the effect hasn't", {decay, repetitions, intensity, build scale, opacity, rotation angle, end position, acceleration, delivery start, delivery end} of build 1 of theSlide, {missing value, missing value, missing value, missing value, missing value, missing value, missing value, missing value, missing value, missing value})
+			my check("options the effect hasn't", {decay, repetitions, intensity, build scale, opacity, rotation angle, end position, motion path, acceleration, delivery start, delivery end} of build 1 of theSlide, {missing value, missing value, missing value, missing value, missing value, missing value, missing value, missing value, missing value, missing value, missing value})
 			set direction of build 1 of theSlide to "Right to Left"
 			set bounce of build 1 of theSlide to true
 			set text delivery of build 1 of theSlide to "by word"
@@ -607,6 +733,36 @@ on testBuilds(theDocument)
 				end try
 			end repeat
 			delete (every build of theSlide whose kind is action)
+
+			-- the path of a Move action, through points or from a line
+			tell theSlide to set pathLine to make new line with properties {start point:{300, 300}, end point:{600, 500}}
+			make new build at theSlide with properties {target:shape1, kind:action, effect:"Move"}
+			my check("motion path", motion path of build 2 of theSlide, {{150, 150}, {300, 150}})
+			set motion path of build 2 of theSlide to {{0, 0}, {100, 0}, {100, 100}}
+			my check("motion path through points", {motion path, end position} of build 2 of theSlide, {{{150, 150}, {250, 150}, {250, 250}}, {200, 200}})
+			set motion path of build 2 of theSlide to pathLine
+			my check("motion path from a line", {motion path, end position} of build 2 of theSlide, {{{150, 150}, {450, 350}}, {400, 300}})
+			my check("item stays for a motion path", position of shape1, {100, 100})
+			try
+				set motion path of build 2 of theSlide to {{1, 1}}
+				error "Keynote test failed: motion path of one point"
+			on error message number errorNumber
+				my checkFailed("motion path of one point", errorNumber)
+			end try
+			try
+				set motion path of build 1 of theSlide to pathLine
+				error "Keynote test failed: motion path of a build in"
+			on error message number errorNumber
+				my checkFailed("motion path of a build in", errorNumber)
+			end try
+			-- Make Motion Path from Shape takes the item to the start of the path.
+			tell theSlide to set shape3 to make new shape with properties {position:{700, 100}, width:50, height:50}
+			make new build at theSlide with properties {target:shape3, kind:action, motion path:pathLine}
+			my check("make with a motion path", {effect, motion path} of build 3 of theSlide, {"Move", {{300, 300}, {600, 500}}})
+			my check("item moved to the start of the path", position of shape 3 of theSlide, {275, 275})
+			delete (every build of theSlide whose kind is action)
+			delete shape 3 of theSlide
+			delete pathLine
 
 			-- steps
 			make new build at theSlide with properties {target:shape2, effect:"Dissolve", delivery:"By Paragraph"}
@@ -808,7 +964,49 @@ on testMedia(theDocument)
 			delete movie 1 of theSlide
 		end using terms from
 	end tell
+
+	-- Optimize Movies for iOS: a ProRes movie is converted, one of H.264
+	-- stays as it is.
+	set proResPath to POSIX path of (path to temporary items) & "Keynote Test ProRes.mov"
+	my makeProResMovie(proResPath)
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			set theSlide to slide 3 of theDocument
+			set theMovie to make new movie at theSlide with properties {file:POSIX file proResPath}
+			my check("a ProRes movie", my movieSize(POSIX path of (get file of theMovie)), "640 480 apcn")
+			optimize movies {theMovie}
+			my check("optimize a movie", my movieSize(POSIX path of (get file of movie 1 of theSlide)) does not contain "apcn", true)
+			delete movie 1 of theSlide
+			make new movie at theSlide with properties {file:POSIX file proResPath}
+			make new movie at theSlide with properties {file:POSIX file moviePath}
+			optimize movies theDocument
+			my check("optimize the movies of a document", {my movieSize(POSIX path of (get file of movie 1 of theSlide)) does not contain "apcn", name of (info for (get file of movie 2 of theSlide))}, {true, "Fish.mov"})
+			try
+				optimize movies {theSlide}
+				error "Keynote test failed: a slide optimized"
+			on error message number errorNumber
+				my checkFailed("a slide optimized", errorNumber)
+			end try
+			delete every movie of theSlide
+		end using terms from
+	end tell
+	do shell script "rm -f " & quoted form of proResPath
 end testMedia
+
+-- A second of Fish.mov, in ProRes.
+on makeProResMovie(thePath)
+	do shell script "rm -f " & quoted form of thePath & "; /usr/bin/python -c 'import sys, time
+from AVFoundation import AVURLAsset, AVAssetExportSession
+from Foundation import NSURL
+asset = AVURLAsset.alloc().initWithURL_options_(NSURL.fileURLWithPath_(sys.argv[1]), None)
+session = AVAssetExportSession.alloc().initWithAsset_presetName_(asset, \"AVAssetExportPresetAppleProRes422LPCM\")
+session.setOutputURL_(NSURL.fileURLWithPath_(sys.argv[2]))
+session.setOutputFileType_(\"com.apple.quicktime-movie\")
+session.setTimeRange_(((0, 600, 1, 0), (600, 600, 1, 0)))
+done = []
+session.exportAsynchronouslyWithCompletionHandler_(lambda: done.append(1))
+while not done: time.sleep(0.1)' " & quoted form of moviePath & " " & quoted form of thePath
+end makeProResMovie
 
 -- The presenter notes are rich text like any other.
 on testNotes(theDocument)
@@ -971,8 +1169,61 @@ on testPresentation(theDocument)
 			set soundtrack files of theDocument to {}
 			set presentation type of theDocument to normal
 			my check("no soundtrack", {count of soundtrack files of theDocument, presentation type of theDocument}, {0, normal})
+
+			-- Play > Clear Recording
+			my check("not recorded", recorded of theDocument, false)
+			set recorded of theDocument to false
+			try
+				set recorded of theDocument to true
+				error "Keynote test failed: a recording made by a script"
+			on error message number errorNumber
+				my checkFailed("a recording made by a script", errorNumber)
+			end try
 		end using terms from
 	end tell
+
+	-- The exit password of slideshows (Preferences > Slideshow). One that is
+	-- there already is left as it is; one made here is taken away again, as
+	-- Keynote has no way to.
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			set wasRequired to exit password required
+			set hadPassword to true
+			try
+				set exit password required to true
+			on error message number errorNumber
+				my checkFailed("exit password required without a password", errorNumber)
+				set hadPassword to false
+			end try
+			set exit password required to wasRequired
+			try
+				change exit password to ""
+				error "Keynote test failed: empty exit password"
+			on error message number errorNumber
+				my checkFailed("empty exit password", errorNumber)
+			end try
+			if not hadPassword then change exit password to "Keynote Test"
+			set exit password required to true
+			my check("exit password required", exit password required, true)
+			set exit password required to false
+			my check("exit password not required", exit password required, false)
+			set exit password required to wasRequired
+		end using terms from
+	end tell
+	if not hadPassword then
+		do shell script "sleep 2; defaults delete com.apple.iWork.Keynote KNPlaybackPresentationPasswordToExitHashUserDefaultsKey; defaults delete com.apple.iWork.Keynote KNPlaybackPresentationPasswordToExitSaltUserDefaultsKey"
+		tell application "Keynote"
+			using terms from script "Keynote Scripting"
+				try
+					set exit password required to true
+					set exit password required to false
+					error "Keynote test failed: exit password left behind"
+				on error message number errorNumber
+					my checkFailed("exit password left behind", errorNumber)
+				end try
+			end using terms from
+		end tell
+	end if
 end testPresentation
 
 -- The width and height of a movie's picture, and its compression if it
@@ -1170,6 +1421,42 @@ end testGeometry
 
 -- A wide presentation is made with the size of its slides, in the theme's
 -- wide variant; a theme set later suits the size, which stays.
+-- Text.sdef's formatting, in the text of a slide: character shadows, tabs,
+-- paragraph borders, list styles and misspelled words.
+on testText(theDocument)
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			set theSlide to make new slide at end of slides of theDocument with properties {base slide:master slide "Blank" of theDocument}
+			set theItem to make new text item at theSlide with properties {position:{100, 50}, width:500, object text:"Hello brave new world" & return & "Price 12.50" & return & "Third"}
+			tell object text of theItem
+				set shadow of word 1 to true
+				set shadow blur of word 1 to 4
+				my check("character shadow", {shadow of word 1, shadow blur of word 1, shadow of word 2}, {true, 4.0, false})
+				set default tab spacing of paragraph 2 to 50
+				set decimal tab character of paragraph 2 to ","
+				my check("tabs", {default tab spacing of paragraph 2, decimal tab character of paragraph 2}, {50.0, ","})
+				set paragraph border type of paragraph 2 to solid
+				my check("paragraph border", {paragraph border type, paragraph border position} of paragraph 2, {solid, rule below})
+				set paragraph border position of paragraph 2 to box around
+				my check("border around", paragraph border position of paragraph 2, box around)
+				set paragraph border type of paragraph 2 to no stroke
+				set list style of paragraph 3 to list style "Bullet" of theDocument
+				my check("list style", name of list style of paragraph 3, "Bullet")
+			end tell
+			set styleNames to name of every list style of theDocument
+			my check("list styles", {styleNames contains "None", styleNames contains "Bullet", styleNames contains "Numbered"}, {true, true, true})
+			set object text of theItem to "Thsi is a tset."
+			tell object text of theItem
+				my check("misspelled words", count of misspelled words, 2)
+				my check("suggestions", (get suggestions of misspelled word 2) contains "test", true)
+				set misspelled word 1 to "This"
+				my check("misspelled word replaced", paragraph 1 as text, "This is a tset.")
+			end tell
+			delete theSlide
+		end using terms from
+	end tell
+end testText
+
 on testSize()
 	tell application "Keynote"
 		using terms from script "Keynote Scripting"

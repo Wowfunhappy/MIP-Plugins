@@ -262,7 +262,7 @@ void IWSNoteScriptAnnotation(id annotation)
 
 @end
 
-// The comment of an item in Pages, as an element.
+// The comment of an item, as an element.
 @interface IWSItemComments : NSObject
 @end
 
@@ -336,8 +336,9 @@ static id IWSMakeItemComment(NSCreateCommand *command, id item)
 // make new comment at <some text> with properties {text:…, author:…}
 static id IWSMakeComment(NSCreateCommand *command, id container)
 {
-    // Keynote's slides are info proxies too; their comments are made there.
-    if ((IWSIsPages() || IWSIsKeynote()) && [container isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] && [[container info] isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]) return IWSMakeItemComment(command, container);
+    // Keynote's slides and Numbers' sheets are info proxies too; their
+    // comments are made there.
+    if ([container isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] && [[container info] isKindOfClass:NSClassFromString(@"TSDDrawableInfo")]) return IWSMakeItemComment(command, container);
     if (container && !IWSIsText(container)) return nil;
     // The text commented on is all of what `at` names.
     id location = [[command arguments] objectForKey:@"Location"];
@@ -711,7 +712,7 @@ static BOOL IWSDeleteFootnotes(NSDeleteCommand *command)
     IWSAddMethods("IWSAnnotationCanvasController", "TSDInteractiveCanvasController");
     IWSRegisterCreator('comt', ^id(NSCreateCommand *command, id container) { return IWSMakeComment(command, container); });
     IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteComments(command); });
-    if (IWSIsPages() || IWSIsKeynote()) IWSCopyMethods("IWSItemComments", "TMAScriptInfoProxy");
+    IWSCopyMethods("IWSItemComments", "TMAScriptInfoProxy");
     if (!IWSIsPages()) return;
     IWSCopyMethods("IWSTextChanges", "TMAScriptTextStorage");
     IWSCopyMethods("IWSTextFootnotes", "TMAScriptTextStorage");

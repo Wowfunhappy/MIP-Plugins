@@ -24,6 +24,12 @@
             <enumerator name="full" code="NsF4" description="Like Thursday, January 2, 2014."/>
         </enumeration>
 
+        <class name="placeholder text" code="cpla" inherits="rich text" description="Placeholder text (Format ▸ Advanced ▸ Define as Text Placeholder), as a template has: text that a click selects whole, for typing over. The placeholder texts of some text are those that start in it, each whole; deleting one deletes its text. Set the placeholder of some text to make it placeholder text, or to stop it being that.">
+            <cocoa class="TMAScriptTextStorage"/>
+            <type type="text"/>
+        </class>
+
+        <!-- Cocoa gives TMAScriptTextStorage the properties of the last of these classes, which must be the date field. -->
         <class name="page number" code="cPgN" inherits="rich text" description="A field in text that shows the number of the page it is printed on, as Insert &gt; Page Number makes in the header or footer of a sheet (or in other text). Make one at a place in text: make new page number at end of center footer of sheet 1. The page numbers of some text are its elements; as text each is a single character.">
             <cocoa class="TMAScriptTextStorage"/>
             <type type="text"/>
@@ -49,7 +55,7 @@
             </property>
         </class>
 
-        <class-extension extends="rich text" description="The page numbers, page counts and dates in the text.">
+        <class-extension extends="rich text" description="The page numbers, page counts, dates and placeholder texts in the text.">
             <element type="page number">
                 <cocoa key="scriptPageNumbers"/>
             </element>
@@ -59,6 +65,34 @@
             <element type="date field">
                 <cocoa key="scriptDateFields"/>
             </element>
+            <element type="placeholder text">
+                <cocoa key="scriptPlaceholderTexts"/>
+            </element>
+            <property name="placeholder" code="IWph" type="boolean" description="Is all of the text placeholder text? Setting it to true makes the text one placeholder, as Format ▸ Advanced ▸ Define as Text Placeholder does; false makes any placeholder text in it ordinary text. The text of a shape or text box can be placeholder text, not that of a cell.">
+                <cocoa key="scriptPlaceholder"/>
+            </property>
+        </class-extension>
+
+        <class-extension extends="iWork item" description="The comment of the item.">
+            <element type="comment">
+                <cocoa key="scriptComments"/>
+            </element>
+        </class-extension>
+        <class-extension extends="group" description="The comment of the group.">
+            <element type="comment">
+                <cocoa key="scriptComments"/>
+            </element>
+        </class-extension>
+
+        <class-extension extends="image" description="Whether the image is a media placeholder.">
+            <property name="placeholder" code="IWph" type="boolean" description="Is the image a media placeholder, as a template's pictures are: one that shows a button for choosing another to take its place, and that one dropped on it replaces? Setting it is Format ▸ Advanced ▸ Define as Media Placeholder.">
+                <cocoa key="scriptPlaceholder"/>
+            </property>
+        </class-extension>
+        <class-extension extends="movie" description="Whether the movie is a media placeholder.">
+            <property name="placeholder" code="IWph" type="boolean" description="Is the movie a media placeholder, as a template's pictures are: one that shows a button for choosing another to take its place, and that one dropped on it replaces? Setting it is Format ▸ Advanced ▸ Define as Media Placeholder.">
+                <cocoa key="scriptPlaceholder"/>
+            </property>
         </class-extension>
 
         <command name="update date fields" code="NmAdUpDF" description="Give every date field of a document the same date, each keeping its date style and time style, as Update All in the pop-over of a date does: in one step. To give them the date of one of them: update date fields document 1 to field date of date field 1 of left header of sheet 1 of document 1.">
