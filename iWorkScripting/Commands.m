@@ -135,6 +135,25 @@ id IWSCommandSubject(NSScriptCommand *command)
 
 @end
 
+// After a change to the document, iWork scrolls what is selected into view
+// once the canvas is laid out again (TSAInteractiveCanvasController
+// asyncProcessChanges:forChangeSource:), as is right when the change was
+// made to the selection by hand. A script changes what it names, selected or
+// not, and leaves the view where the user put it: a change it makes doesn't
+// ask for the scroll.
+@interface IWSScriptQuietCanvas : NSObject
+@end
+
+@implementation IWSScriptQuietCanvas
+
+- (void)setShouldAutoscrollToSelectionAfterLayout:(BOOL)autoscroll
+{
+    if (autoscroll && [NSScriptCommand currentCommand]) return;
+    ZKOrig(void, autoscroll);
+}
+
+@end
+
 // What the inspector shows of a selected item, a chart, a table or a shape, it
 // reads from a proxy of the item's editor (TSDDrawableEditorProxy), which
 // asks the editor for its canvas when it goes. The editor doesn't keep its
@@ -182,27 +201,37 @@ static NSArray *IWSObjectList(id objects)
 // iWork sets the position, size, rotation and lock of an item by way of the
 // Arrange inspector, as if by hand, with undo groups of its own that close
 // when the event is over. Inside another group they go wrong (a new x comes
-// out as something else and the y is ignored), so those are left alone. So
-// is "set properties" of an item that gives one of them: it sets the others
-// in a group itself, and these after it (Drawables.m).
+// out as something else and the y is ignored). The plugin sets them in the
+// model instead, in the group, but for the few that it leaves to iWork
+// (IWSSetsWithInspector): those are left alone. So is "set properties" of
+// such an item that gives one of them: it sets the others in a group itself,
+// and these after it (Drawables.m).
 static BOOL IWSIsLayoutKey(NSString *key)
 {
-    return [@[@"scriptPosition", @"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptLocked"] containsObject:key];
+    return [@[@"scriptPosition", @"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptLocked", @"scriptStartPoint", @"scriptEndPoint"] containsObject:key];
 }
 
 BOOL IWSSetsItemLayout(NSSetCommand *command)
 {
-    id receivers = [command evaluatedReceivers];
-    id first = [receivers isKindOfClass:[NSArray class]] ? [receivers firstObject] : receivers;
+    NSArray *receivers = IWSObjectList([command evaluatedReceivers]);
+    id first = [receivers firstObject];
     if (![first isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return NO;
     NSString *key = [[command keySpecifier] key];
-    if (IWSIsLayoutKey(key)) return YES;
-    if (![key isEqualToString:@"scriptingProperties"]) return NO;
-    id value = [[command arguments] objectForKey:@"Value"];
-    NSAppleEventDescriptor *record = [value isKindOfClass:[NSAppleEventDescriptor class]] ? [value coerceToDescriptorType:typeAERecord] : nil;
-    NSScriptClassDescription *description = [NSScriptClassDescription classDescriptionForClass:[first class]];
-    for (NSInteger index = 1; index <= [record numberOfItems]; index++) {
-        if (IWSIsLayoutKey([description keyWithAppleEventCode:[record keywordForDescriptorAtIndex:index]])) return YES;
+    NSMutableArray *keys = [NSMutableArray array];
+    if (IWSIsLayoutKey(key)) [keys addObject:key];
+    if ([key isEqualToString:@"scriptingProperties"]) {
+        id value = [[command arguments] objectForKey:@"Value"];
+        NSAppleEventDescriptor *record = [value isKindOfClass:[NSAppleEventDescriptor class]] ? [value coerceToDescriptorType:typeAERecord] : nil;
+        NSScriptClassDescription *description = [NSScriptClassDescription classDescriptionForClass:[first class]];
+        for (NSInteger index = 1; index <= [record numberOfItems]; index++) {
+            NSString *each = [description keyWithAppleEventCode:[record keywordForDescriptorAtIndex:index]];
+            if (IWSIsLayoutKey(each)) [keys addObject:each];
+        }
+    }
+    for (id receiver in receivers) {
+        for (NSString *each in keys) {
+            if (IWSSetsWithInspector(receiver, each)) return YES;
+        }
     }
     return NO;
 }
@@ -237,17 +266,57 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
     return YES;
 }
 
+// set horizontal guides of slide 2 to horizontal guides of slide 1: a value
+// that is a property of another object comes as a reference to it, which
+// AppleScript leaves for the app to read. Cocoa reads one that is a single
+// value or object, but takes a list or a record to be made of the reference
+// itself, and fails. The value of such a property is read here, and set as
+// it was read; nil for any other value.
+- (id)iws_valueOfProperty
+{
+    id value = [[self arguments] objectForKey:@"Value"];
+    if ([value isKindOfClass:[NSAppleEventDescriptor class]] && [value descriptorType] == typeObjectSpecifier) {
+        value = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:value];
+    }
+    if (![value isKindOfClass:[NSPropertySpecifier class]]) return nil;
+    id read = [value objectsByEvaluatingSpecifier];
+    return [read isKindOfClass:[NSArray class]] || [read isKindOfClass:[NSDictionary class]] ? read : nil;
+}
+
+- (void)iws_setValue:(id)value
+{
+    NSString *key = [[self keySpecifier] key];
+    for (id receiver in IWSObjectList([self evaluatedReceivers])) {
+        if ([[NSScriptClassDescription classDescriptionForClass:[receiver class]] isReadOnlyKey:key]) {
+            [self setScriptErrorNumber:errAEWriteDenied];
+            return;
+        }
+        id coerced = [receiver coerceValue:value forKey:key];
+        if (!coerced) {
+            [self setScriptErrorNumber:errAECoercionFail];
+            return;
+        }
+        [receiver setValue:coerced forKey:key];
+        if ([self scriptErrorNumber] != noErr) return;
+    }
+}
+
 - (id)performDefaultImplementation
 {
     id receivers = [self evaluatedReceivers];
     if ([self iws_valueIsMissing]) return nil;
+    id value = [self iws_valueOfProperty];
     for (id receiver in IWSObjectList(receivers)) {
         if (IWSIsLockedText(receiver)) return IWSFail(errAEEventFailed, @"You can’t change the text of a locked iWork item.");
     }
     if (IWSSetsItemLayout(self)) return IWSHandle([NSSetCommand class], self) ? nil : ZKOrig(id);
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject(receivers), ^{
-        if (!IWSHandle([NSSetCommand class], self)) result = ZKOrig(id);
+        if (value) {
+            [self iws_setValue:value];
+        } else if (!IWSHandle([NSSetCommand class], self)) {
+            result = ZKOrig(id);
+        }
     });
     return result;
 }
@@ -385,6 +454,7 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
 {
     IWSAddMethods("IWSFindReplaceController", "TSKFindReplaceController");
     IWSAddMethods("IWSClosingDocument", "TMADocument");
+    IWSAddMethods("IWSScriptQuietCanvas", "TSAInteractiveCanvasController");
     IWSAddMethods("IWSDrawableEditorProxy", "TSDDrawableEditorProxy");
     IWSAddMethods("IWSSetCommand", "TMAScriptSetCommand");
     IWSAddMethods("IWSDeleteCommand", "TMAScriptDeleteCommand");

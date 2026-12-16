@@ -78,9 +78,30 @@ void IWSRegisterCreator(FourCharCode classCode, id (^creator)(NSCreateCommand *c
 id IWSCommandSubject(NSScriptCommand *command);
 
 // YES for a set of the position, size, rotation or lock of an item, alone or
-// with other properties (set properties of …). iWork sets these as if by
-// hand, and they are set outside any group of commands.
+// with other properties (set properties of …), that iWork's own setter sets
+// as if by hand: outside any group of commands. The plugin sets most of them
+// in the model (Drawables.m); IWSSetsWithInspector says which it doesn't.
 BOOL IWSSetsItemLayout(NSSetCommand *command);
+BOOL IWSSetsWithInspector(id item, NSString *key);
+
+// New items (Drawables.m). IWSPlaceNewItems gives model objects the place
+// Insert would give them; IWSInsertItems puts them into a slide, sheet or
+// page with the container's own command, selecting nothing. The others: the
+// file a script named; a copy of a piece of the document's data in a file;
+// the model object Insert ▸ Choose makes from a file.
+void IWSPlaceNewItems(id container, NSArray *infos);
+void IWSInsertItems(id container, NSArray *infos);
+NSURL *IWSFileURL(id value);
+NSURL *IWSFileForData(id data);
+id IWSImportMedia(NSURL *url, id root, NSError **error);
+
+// The document's author of a name, added to it if need be; with no name,
+// the author that what a script adds now is by: the scripting author while
+// it is set, or else the author name of the preferences (Annotations.m).
+id IWSCurrentAuthor(id root, NSString *name);
+
+// Resizes a chart in the model, as the Arrange inspector does (Charts.m).
+void IWSResizeChart(id info, CGFloat width, CGFloat height);
 
 // Sets the properties a `make` gave (with properties {…}) on a new object.
 void IWSApplyProperties(NSCreateCommand *command, id object);

@@ -978,10 +978,11 @@ static void IWSEnumeratePapers(NSString *printerID, void (^block)(NSString *pape
 - (BOOL)scriptPrintsAllSheets { return [[self documentRoot] isPrintingAllSheets]; }
 - (void)setScriptPrintsAllSheets:(BOOL)flag { [[self documentRoot] setPrintingAllSheets:flag]; }
 
-// set width of chart 1 of sheet 3 of document 1 to 300
-// iWork sets the size of an item, and its rotation and lock, on the item as
+// set rotation of chart 1 of sheet 3 of document 1 to 30
+// iWork sets the position, size, rotation and lock of an item on the item as
 // the window lays it out: it shows the item's sheet and selects the item
-// first. When that was another sheet than the one the window was showing,
+// first. The plugin sets most of them in the model (Drawables.m); for those
+// it leaves to iWork on another sheet than the one the window was showing,
 // the sheet and the selection that the window had are put back once the
 // item is changed. (That is outside any group of commands, or the change is
 // lost: "set properties of" sets these after the others, outside its group.)
@@ -1040,36 +1041,6 @@ static BOOL IWSSetOffTheActiveSheet(NSSetCommand *command)
     id receivers = [command evaluatedReceivers];
     id item = [receivers isKindOfClass:[NSArray class]] ? [receivers firstObject] : receivers;
     return IWSPerformOffTheShownSheet(command, IWSSheetOfItem(item));
-}
-
-// make new shape at sheet 2 of document 1 (or in a group there), while the
-// window shows another sheet: iWork shows the sheet that it makes the item
-// on, and selects the new item. The window is put back as it was, the
-// sheet it showed and what was selected there, as for a size set above.
-// Evaluating a location that isn't a sheet or group (a place in text) can
-// leave an error on the command; it is taken off again when the command is
-// left to the others.
-static BOOL IWSMakeOffTheActiveSheet(NSCreateCommand *command)
-{
-    NSInteger errorNumber = [command scriptErrorNumber];
-    NSString *errorString = [command scriptErrorString];
-    id location = [command arguments][@"Location"], container = nil;
-    if ([location isKindOfClass:[NSPositionalSpecifier class]]) {
-        [location setInsertionClassDescription:[NSScriptClassDescription classDescriptionForClass:NSClassFromString(@"TMAScriptInfoProxy")]];
-        [location evaluate];
-        container = [location insertionContainer];
-    } else if ([location isKindOfClass:[NSScriptObjectSpecifier class]]) {
-        container = [location objectsByEvaluatingSpecifier];
-    } else {
-        container = IWSCommandSubject(command);
-    }
-    if ([container isKindOfClass:[NSArray class]]) container = [container firstObject];
-    if (![container isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")]) {
-        [command setScriptErrorNumber:errorNumber];
-        [command setScriptErrorString:errorString];
-        return NO;
-    }
-    return IWSPerformOffTheShownSheet(command, IWSSheetOfItem(container));
 }
 
 // delete chart 1 of sheet 2 of document 1, while the window shows another
@@ -1132,9 +1103,6 @@ static BOOL IWSDeleteOffTheActiveSheet(NSDeleteCommand *command)
     IWSAddMethods("IWSNumbersDocument", "TNMacDocument");
     IWSRegisterCommandHandler([NSSetCommand class], ^BOOL (id command) {
         return IWSSetOffTheActiveSheet(command);
-    });
-    IWSRegisterCommandHandler([NSCreateCommand class], ^BOOL (id command) {
-        return IWSMakeOffTheActiveSheet(command);
     });
     IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL (id command) {
         return IWSDeleteOffTheActiveSheet(command);

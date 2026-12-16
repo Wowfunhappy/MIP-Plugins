@@ -56,9 +56,10 @@ on run
 	my testLaterPages(true)
 	my testLaterPages(false)
 	my testMakingFails()
-	repeat with part in {"shadows", "combining", "styles", "connections", "media"}
+	repeat with part in {"quiet", "shadows", "combining", "styles", "connections", "media"}
 		tell application "Pages" to set theDocument to make new document
 		try
+			if contents of part is "quiet" then my testQuiet(theDocument, imagePath)
 			if contents of part is "shadows" then my testShadowKinds(theDocument)
 			if contents of part is "combining" then my testCombining(theDocument)
 			if contents of part is "styles" then my testItemStyles(theDocument)
@@ -72,6 +73,56 @@ on run
 	end repeat
 	return "OK"
 end run
+
+-- Making, resizing, turning, moving and locking items leaves the selection where it was, as the window shows it.
+on testQuiet(theDocument, imagePath)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set body text of theDocument to "Hello world. This is some text." & linefeed & "Second paragraph here."
+			set selection of theDocument to characters 7 thru 11 of body text of theDocument
+			set theSelection to selection of theDocument
+			tell page 1 of theDocument
+				set s1 to make new shape with properties {position:{100, 300}, width:90, height:60}
+				my check("selection kept: shape", selection of theDocument, theSelection)
+				make new text item with properties {object text:"Hi", position:{300, 300}, width:150}
+				my check("selection kept: text item", selection of theDocument, theSelection)
+				make new image with properties {file:POSIX file imagePath, position:{60, 420}, width:100}
+				my check("selection kept: image", selection of theDocument, theSelection)
+				make new line with properties {start point:{10, 600}, end point:{200, 620}}
+				make new line
+				my check("selection kept: lines", selection of theDocument, theSelection)
+				make new table with properties {row count:3, column count:3, position:{40, 650}}
+				my check("selection kept: table", selection of theDocument, theSelection)
+				make new chart with properties {position:{300, 450}, width:200}
+				my check("selection kept: chart", selection of theDocument, theSelection)
+				set s2 to make new shape with properties {position:{400, 600}}
+				make new line with properties {connected from:s1, connected to:s2}
+				my check("selection kept: connection line", selection of theDocument, theSelection)
+				set theGroup to make new group at page 1 of theDocument with data {s1, s2}
+				my check("selection kept: group", selection of theDocument, theSelection)
+				move every iWork item of theGroup to page 1 of theDocument
+			end tell
+			set theShape to shape 1 of page 1 of theDocument
+			set width of theShape to 120
+			set height of theShape to 80
+			set rotation of theShape to 30
+			set position of theShape to {110, 310}
+			set locked of theShape to true
+			set locked of theShape to false
+			set properties of theShape to {width:100, height:70, rotation:0, position:{100, 300}}
+			duplicate theShape
+			my check("selection kept: changes", selection of theDocument, theSelection)
+			my check("changed", {width, height, rotation, position} of theShape, {100, 70, 0, {100, 300}})
+			-- Properties of the selected items, directly.
+			set selection of theDocument to {theShape, shape 2 of page 1 of theDocument}
+			set opacity of (selection of theDocument) to 40
+			my check("opacity of the selected items", {opacity of (selection of theDocument), opacity of theShape}, {{40, 40}, 40})
+			set selection of theDocument to {theShape}
+			set width of (selection of theDocument) to 90
+			my check("width of the selected item", {width of (selection of theDocument), width of theShape}, {90, 90})
+		end using terms from
+	end tell
+end testQuiet
 
 -- The error that a check wanted: any but the one a check raises itself.
 on refusedAll(what, message)
@@ -295,6 +346,39 @@ on testItems(theDocument)
 			on error message number errorNumber
 				if errorNumber is not -10000 then error message number errorNumber
 			end try
+
+			-- The fill of cells and charts: advanced gradients and images, and the kind of fill.
+			set gradient stops of theShape to {{color:{65535, 0, 0}, location:0}, {color:{65535, 65535, 0}, location:40, midpoint:30}, {color:{0, 0, 65535}, location:100, opacity:50}}
+			my check("advanced gradient", {background fill type of theShape, gradient type of theShape, count of gradient stops of theShape}, {advanced gradient fill, linear, 3})
+			my check("stop", {location, midpoint, opacity} of item 2 of (get gradient stops of theShape), {40.0, 30.0, 100})
+			my check("stop opacity", opacity of item 3 of (get gradient stops of theShape), 50)
+			set gradient type of theShape to radial
+			my check("radial gradient", gradient type of theShape, radial)
+			set fill image of theShape to POSIX file "/Library/Desktop Pictures/Galaxy.jpg"
+			my check("image fill", {background fill type of theShape, image fill type of theShape, image scale of theShape, image tint color of theShape}, {image fill, scale fill, missing value, missing value})
+			set theFillImage to fill image of theShape
+			-- iWork keeps a smaller copy of a large picture, named after it.
+			my check("fill image file", (POSIX path of theFillImage) contains "/Galaxy", true)
+			set image fill type of theShape to tile
+			set image scale of theShape to 50
+			set image tint color of theShape to {0, 65535, 0}
+			set image tint opacity of theShape to 40
+			my check("advanced image fill", {background fill type of theShape, image fill type of theShape, image scale of theShape, image tint opacity of theShape}, {advanced image fill, tile, 50, 40})
+			my checkColor("image tint color", image tint color of theShape, {0, 65535, 0})
+			set background fill type of theShape to color fill
+			my check("back to a color", {background fill type of theShape, fill image of theShape, gradient stops of theShape}, {color fill, missing value, missing value})
+			set background fill type of theShape to no fill
+			my check("no fill again", {background fill type of theShape, fill color of theShape}, {no fill, missing value})
+			try
+				set image scale of theShape to 50
+				error "Drawables test failed: image scale without an image accepted"
+			on error message number errorNumber
+				if errorNumber is not -10000 then error message number errorNumber
+			end try
+			set theTextItem to make new text item at thePage with properties {object text:"Filled"}
+			set gradient stops of theTextItem to {{color:{65535, 0, 0}}, {color:{0, 0, 65535}}}
+			my check("text item gradient", {background fill type of theTextItem, location of item 2 of (get gradient stops of theTextItem)}, {advanced gradient fill, 100.0})
+			delete theTextItem
 		
 			-- Stroke
 			repeat with aType in {solid, short dash, medium dash, long dash, round dash, calligraphy, chalk, dry brush, feathered brush, pen, no stroke}

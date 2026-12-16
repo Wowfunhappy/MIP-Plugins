@@ -445,6 +445,75 @@ static void IWSSelectFollowedRanges(void)
 
 @end
 
+// A cell being edited is another matter. Its editor has a text of its own,
+// which goes into the cell when editing ends, and editing ends before any
+// command changes the document, a script's too (the editor commits its text
+// when a command is enqueued, as when the user picks something from a menu
+// while typing in a cell). Once the script's command is over, the cell, if
+// it is still the one selected, is edited again, as Return begins it, with
+// the selection where the change to its text leaves it.
+@interface IWSEditedCell : NSObject
+@property (nonatomic, weak) id canvas;
+@property (nonatomic, strong) id region;
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic) NSRange range;
+@end
+
+@implementation IWSEditedCell
+@end
+
+static NSArray *IWSEditedCells(void)
+{
+    NSMutableArray *cells = [NSMutableArray array];
+    Class cellEditorClass = NSClassFromString(@"TSTTableCellTextEditingController"), tableEditorClass = NSClassFromString(@"TSTTableEditor");
+    if (!cellEditorClass || !tableEditorClass) return cells;
+    for (NSDocument *document in [NSApp orderedDocuments]) {
+        for (id windowController in [document windowControllers]) {
+            id canvas = [windowController respondsToSelector:@selector(interactiveCanvasController)] ? [windowController interactiveCanvasController] : nil;
+            id editors = [canvas editorController];
+            id cellEditor = [editors mostSpecificCurrentEditorOfClass:cellEditorClass];
+            id tableEditor = [editors mostSpecificCurrentEditorOfClass:tableEditorClass];
+            NSValue *range = cellEditor ? IWSEditedRange(cellEditor) : nil;
+            id region = [[tableEditor selection] cellRegion];
+            if (!range || !region || ![cellEditor storage]) continue;
+            IWSEditedCell *cell = [[IWSEditedCell alloc] init];
+            cell.canvas = canvas;
+            cell.region = region;
+            cell.text = [[cellEditor storage] string];
+            cell.range = [range rangeValue];
+            [cells addObject:cell];
+        }
+    }
+    return cells;
+}
+
+// Where the text of the cell changed: from the first character that differs
+// to the last, as one change.
+static void IWSEditCellAgain(IWSEditedCell *cell)
+{
+    id editors = [cell.canvas editorController];
+    if ([editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSTTableCellTextEditingController")]) return;
+    id tableEditor = [editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSTTableEditor")];
+    id region = [[tableEditor selection] cellRegion];
+    if (!region || ![region isEqual:cell.region] || ![tableEditor respondsToSelector:@selector(p_beginEditingCellWithText:ignoreExplicitTextFormat:selectedRange:)]) return;
+    @try {
+        [tableEditor p_beginEditingCellWithText:nil ignoreExplicitTextFormat:NO selectedRange:NSMakeRange(NSNotFound, 0)];
+        id cellEditor = [editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSTTableCellTextEditingController")];
+        NSString *before = cell.text, *after = [[cellEditor storage] string];
+        if (!cellEditor || !after) return;
+        NSUInteger prefix = 0, suffix = 0, oldLength = [before length], newLength = [after length];
+        while (prefix < oldLength && prefix < newLength && [before characterAtIndex:prefix] == [after characterAtIndex:prefix]) prefix++;
+        while (suffix < oldLength - prefix && suffix < newLength - prefix && [before characterAtIndex:oldLength - suffix - 1] == [after characterAtIndex:newLength - suffix - 1]) suffix++;
+        NSRange range = IWSRangeAfterChange(cell.range, NSMakeRange(prefix, newLength - prefix - suffix), (long long)newLength - (long long)oldLength);
+        range.location = MIN(range.location, newLength);
+        range.length = MIN(range.length, newLength - range.location);
+        [cellEditor setSelection:[[NSClassFromString(@"TSWPSelection") alloc] initWithRange:range] withFlags:0];
+    }
+    @catch (NSException *exception) {
+        // The cell is left selected, as editing it ending left it.
+    }
+}
+
 @interface IWSFollowingScriptCommand : NSObject
 @end
 
@@ -453,12 +522,16 @@ static void IWSSelectFollowedRanges(void)
 - (id)executeCommand
 {
     id result = nil;
+    NSArray *editedCells = IWSScriptCommandDepth == 0 ? IWSEditedCells() : nil;
     IWSScriptCommandDepth++;
     @try {
         result = ZKOrig(id);
     }
     @finally {
-        if (--IWSScriptCommandDepth == 0 && IWSFollowingEditors) IWSSelectFollowedRanges();
+        if (--IWSScriptCommandDepth == 0) {
+            if (IWSFollowingEditors) IWSSelectFollowedRanges();
+            for (IWSEditedCell *cell in editedCells) IWSEditCellAgain(cell);
+        }
     }
     return result;
 }

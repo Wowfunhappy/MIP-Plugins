@@ -15,14 +15,20 @@
 //  property. Nothing here selects the item, except where it is said.
 //
 //  iWork's own position, width, height and rotation of an item are read
-//  here without selecting it, and its position and rotation set with one
-//  command each; several of them given together (to "make", say) are set in
-//  an order that makes the item end up where the position says. In Pages
-//  they are read from the layout of the item's page, which any page has
-//  when asked, whether the window is showing it or not.
+//  here without selecting it, and set in the model with the commands that
+//  the Arrange inspector makes; several of them given together (to "make",
+//  say) are set in an order that makes the item end up where the position
+//  says. In Pages they are read from the layout of the item's page, which
+//  any page has when asked, whether the window is showing it or not.
+//
+//  New items are made as Insert makes them, and put on their slide, sheet
+//  or page with its own command, without selecting them or going to them:
+//  what the window shows and selects stays as it was, and a "make" with its
+//  properties is one step for Undo.
 //
 
 #import "iWorkScripting.h"
+#import "Tables.h"
 
 #pragma mark Helpers
 
@@ -136,16 +142,6 @@ static NSArray *IWSItemsOfStandardCommand(id command)
 static NSArray *IWSLayoutKeys(void)
 {
     return @[@"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptStartPoint", @"scriptEndPoint", @"scriptPosition", @"scriptPlacement", @"scriptLocked"];
-}
-
-// The canvas editor that edits the container of an item, after making the
-// item the selection: an editor works on what its window shows (in Keynote,
-// the current slide), and iWork's own scripting of position, size and delete
-// selects the item for the same reason.
-static id IWSCanvasEditorBySelecting(id proxy)
-{
-    [proxy becomeSelected];
-    return [[[proxy container] interactiveCanvasControllerForInfoProxy:proxy] canvasEditor];
 }
 
 // A container that has ways of its own to take new items and to order its
@@ -301,20 +297,31 @@ static BOOL IWSGroupFitsChildren(id group)
     return !CGRectIsNull(box) && fabs(box.origin.x) < 0.01 && fabs(box.origin.y) < 0.01 && fabs(box.size.width - size.width) < 0.01 && fabs(box.size.height - size.height) < 0.01;
 }
 
+// Whether an item is fixed to a page of a Pages document, where the model
+// has its place on the page (unlike one that moves with the text).
+static BOOL IWSIsOnPage(id info)
+{
+    if ([info parentInfo] || [info owningAttachmentNoRecurse]) return NO;
+    id root = IWSDocumentRoot(info);
+    return [root respondsToSelector:@selector(floatingDrawables)] && [[root floatingDrawables] pageIndexForDrawable:info] != NSNotFound;
+}
+
 // The same from the model, for the shapes, images, groups and tables of a
-// sheet or slide and of the groups there. (In Pages the layout alone knows
-// where on its page an item is.) The size of a text item that grows with
-// its text and that of a chart with its legend are not in the model.
+// sheet, slide or page and of the groups there. (Only the layout knows where
+// on its page an item that moves with the text is.) The size of a text item
+// that grows with its text and that of a chart with its legend are not in
+// the model.
 static BOOL IWSGetModelGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
 {
-    id info = [proxy info];
+    id info = [proxy info], outermost = info;
     CGAffineTransform transform = CGAffineTransformIdentity;
     id parent = [info parentInfo];
     for (; [parent isKindOfClass:NSClassFromString(@"TSDGroupInfo")]; parent = [parent parentInfo]) {
         id <TSDLayoutGeometry> group = [[NSClassFromString(@"TSDLayoutGeometry") alloc] initWithInfoGeometry:[parent geometry]];
         transform = CGAffineTransformConcat(transform, [group transform]);
+        outermost = parent;
     }
-    if (![parent isKindOfClass:NSClassFromString(@"TNSheet")] && ![parent isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) return NO;
+    if (![parent isKindOfClass:NSClassFromString(@"TNSheet")] && ![parent isKindOfClass:NSClassFromString(@"KNAbstractSlide")] && !IWSIsOnPage(outermost)) return NO;
     geometry->containerTransform = transform;
     id infoGeometry = [info geometry];
     if ([info isKindOfClass:NSClassFromString(@"TSTTableInfo")]) {
@@ -438,21 +445,51 @@ static void IWSSetItemGeometry(id info, id geometry)
     IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:info newGeometry:geometry context:[info context]]);
 }
 
+// The geometry of an item to change, with where it is now on its slide,
+// sheet or page: from the model where the model has it all (it is what the
+// layout shows), else from the layout. An item that has just been made, in
+// the group of commands still open, may not be laid out yet.
+static BOOL IWSGetGeometryToChange(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
+{
+    return IWSGetModelGeometry(proxy, forRotation, geometry) || IWSGetItemGeometry(proxy, forRotation, geometry);
+}
+
 // iWork's setter of rotation selects the item and turns it as the Arrange
 // inspector does, which takes the item's view in the window: an item that
 // was just made may not have one yet, and then nothing happens. An item is
 // turned about its middle, which changes the angle in its geometry and
-// nothing else. NO if that isn't so and the setter is iWork's to do: for text
-// that grows (the layout knows where its middle is), an item of a group (its
-// rotation is counted with the group's), an item anchored in text.
+// nothing else (the middle of a text item that grows with its text is that
+// of the text as laid out). An item of a group is turned within the group,
+// whose own angle counts towards the item's. NO if the setter is iWork's to
+// do: for an item anchored in text, a connection line (which its ends
+// place), an item of a flipped group.
+static BOOL IWSRotatesInModel(id info)
+{
+    if (![info geometry] || [info owningAttachmentNoRecurse] || [info isKindOfClass:NSClassFromString(@"TSDConnectionLineInfo")]) return NO;
+    if ([info isKindOfClass:NSClassFromString(@"TSDGroupInfo")] && !IWSGroupFitsChildren(info)) return NO;
+    for (id parent = [info parentInfo]; [parent isKindOfClass:NSClassFromString(@"TSDGroupInfo")]; parent = [parent parentInfo]) {
+        if ([[parent geometry] horizontalFlip]) return NO;
+    }
+    return YES;
+}
+
 static BOOL IWSRotateItem(id proxy, long long degrees)
 {
     id info = [proxy info];
-    if (!IWSHasGeometryInModel(info) || [[info parentInfo] isKindOfClass:NSClassFromString(@"TSDGroupInfo")] || [info owningAttachmentNoRecurse]) return NO;
-    if ([info isKindOfClass:NSClassFromString(@"TSDGroupInfo")] && !IWSGroupFitsChildren(info)) return NO;
-    id geometry = [[info geometry] mutableCopy];
-    [geometry setAngle:((degrees % 360) + 360) % 360];
-    IWSSetItemGeometry(info, geometry);
+    if (!IWSRotatesInModel(info)) return NO;
+    double angle = degrees;
+    for (id parent = [info parentInfo]; [parent isKindOfClass:NSClassFromString(@"TSDGroupInfo")]; parent = [parent parentInfo]) angle -= [[parent geometry] angle];
+    id old = [info geometry];
+    CGPoint position = [(id <TSDInfoGeometry>)old position];
+    CGSize size = [old size];
+    IWSItemGeometry laidOut;
+    BOOL inGroup = [[info parentInfo] isKindOfClass:NSClassFromString(@"TSDGroupInfo")];
+    if (!IWSHasGeometryInModel(info) && !inGroup && IWSGetItemGeometry(proxy, YES, &laidOut)) {
+        size = laidOut.size;
+        position = CGPointMake(CGRectGetMidX(laidOut.frame) - size.width / 2, CGRectGetMidY(laidOut.frame) - size.height / 2);
+    }
+    angle = fmod(fmod(angle, 360) + 360, 360);
+    IWSSetItemGeometry(info, [[NSClassFromString(@"TSDInfoGeometry") alloc] initWithPosition:position size:size widthValid:[old widthValid] heightValid:[old heightValid] horizontalFlip:[old horizontalFlip] verticalFlip:NO angle:angle]);
     return YES;
 }
 
@@ -908,61 +945,19 @@ enum { IWSAlignTop = 'avtp', IWSAlignCenter = 'actr', IWSAlignBottom = 'avbt' };
     IWSSetStyleValue(self, [NSClassFromString(@"TSDColorFill") colorWithColor:IWSOpaqueModelColor(color)], TSDFill);
 }
 
-- (id)iws_gradient
+// The fill, for the fill properties of Tables.m (IWSAddFillProperties):
+// background fill type, start color, end color, color angle, gradient
+// stops, gradient type, fill image and the rest, as cells and charts have
+// them. Each change sets the fill of the item's style, as the Fill menu of
+// the Style inspector does.
+- (id)iwsFill
 {
-    id fill = IWSStyleObject(self, TSDFill);
-    return [fill isKindOfClass:NSClassFromString(@"TSDGradient")] ? fill : nil;
+    return IWSStyleObject(self, TSDFill);
 }
 
-// The item's gradient to change. A fill that isn't a gradient becomes one
-// that runs from top to bottom, from and to the colour it had (or white);
-// a gradient of the advanced kind, with free end points, becomes a linear
-// one at the same angle, the only kind that has an angle to set.
-- (id)iws_mutableGradient
+- (void)iwsSetFill:(id)fill
 {
-    id gradient = [self iws_gradient];
-    Class angleGradient = NSClassFromString(@"TSDAngleGradient");
-    if ([gradient isKindOfClass:angleGradient]) return [gradient mutableCopy];
-    if (gradient) {
-        return [[angleGradient alloc] initWithGradientStops:[gradient gradientStops] type:[gradient gradientType] opacity:[(id <TSDGradient>)gradient opacity] angle:[gradient gradientAngleInDegrees] * M_PI / 180];
-    }
-    id color = IWSModelColor([self scriptFillColor] ?: [NSColor whiteColor]);
-    return [[angleGradient alloc] initWithStartColor:color endColor:color type:0 angle:M_PI_2];
-}
-
-- (id)scriptGradientStartColor { return [IWSColorFromModel([[self iws_gradient] firstColor]) colorWithAlphaComponent:1.0]; }
-- (id)scriptGradientEndColor { return [IWSColorFromModel([[self iws_gradient] lastColor]) colorWithAlphaComponent:1.0]; }
-
-- (id)scriptGradientAngle
-{
-    id gradient = [self iws_gradient];
-    if (!gradient) return nil;
-    double degrees = fmod([gradient gradientAngleInDegrees], 360);
-    return @(round((degrees < 0 ? degrees + 360 : degrees) * 100) / 100);
-}
-
-- (void)setScriptGradientStartColor:(id)color
-{
-    if (!IWSIsColor(color)) { IWSFail(errAECoercionFail, @"Start color must be a color."); return; }
-    id gradient = [self iws_mutableGradient];
-    [gradient setFirstColor:IWSOpaqueModelColor(color)];
-    IWSSetStyleValue(self, gradient, TSDFill);
-}
-
-- (void)setScriptGradientEndColor:(id)color
-{
-    if (!IWSIsColor(color)) { IWSFail(errAECoercionFail, @"End color must be a color."); return; }
-    id gradient = [self iws_mutableGradient];
-    [gradient setLastColor:IWSOpaqueModelColor(color)];
-    IWSSetStyleValue(self, gradient, TSDFill);
-}
-
-- (void)setScriptGradientAngle:(id)angle
-{
-    if (!IWSNumberInRange(angle, 0, 360)) { IWSFail(errAEEventFailed, @"Color angle must be a number of degrees between 0 and 360."); return; }
-    id gradient = [self iws_mutableGradient];
-    [gradient setGradientAngle:[angle doubleValue] * M_PI / 180];
-    IWSSetStyleValue(self, gradient, TSDFill);
+    IWSSetStyleValue(self, fill, TSDFill);
 }
 
 #pragma mark Kind of shape
@@ -1119,6 +1114,7 @@ enum { IWSAlignTop = 'avtp', IWSAlignCenter = 'actr', IWSAlignBottom = 'avbt' };
 + (void)load
 {
     IWSAddMethods("IWSShapeItem", "TMAScriptShapeInfoProxy");
+    IWSAddFillProperties("TMAScriptShapeInfoProxy");
 }
 
 @end
@@ -1224,11 +1220,17 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
 // line on another page than the one the window shows stays as it was, and
 // nothing says so; in Numbers, one on another sheet fails. In Pages, and
 // on a sheet of Numbers, the line is given a new place outright instead.
+static BOOL IWSLineEndsInModel(id info)
+{
+    id root = IWSDocumentRoot(info);
+    BOOL onPage = [root respondsToSelector:@selector(floatingDrawables)] && [[root floatingDrawables] pageIndexForDrawable:info] != NSNotFound;
+    return onPage || [[info parentInfo] isKindOfClass:NSClassFromString(@"TNSheet")];
+}
+
 - (BOOL)iws_setStart:(id)startValue end:(id)endValue
 {
     id info = [self info], root = IWSDocumentRoot(info);
-    BOOL onPage = [root respondsToSelector:@selector(floatingDrawables)] && [[root floatingDrawables] pageIndexForDrawable:info] != NSNotFound;
-    if (!onPage && ![[info parentInfo] isKindOfClass:NSClassFromString(@"TNSheet")]) return NO;
+    if (!IWSLineEndsInModel(info)) return NO;
     CGPoint start, end;
     Class utilities = NSClassFromString(@"TMAScriptUtilities");
     if (![utilities getPoint:&start forScriptValue:startValue ?: [self scriptStartPoint]] || ![utilities getPoint:&end forScriptValue:endValue ?: [self scriptEndPoint]]) {
@@ -1278,22 +1280,10 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
 // The key of the dictionary's "file" property, which iWork left without a
 // getter. An image's data is inside the document, so the file given is a
 // copy of it in the app's temporary folder, under the name of the file the
-// image came from; it is written the first time it is asked for.
+// image came from.
 - (id)sourceURL
 {
-    static NSMutableDictionary *copies;
-    if (!copies) copies = [NSMutableDictionary dictionary];
-    id data = [[self info] imageData];
-    if (!data) return nil;
-    NSString *key = [NSString stringWithFormat:@"%p-%p", [data context], data];
-    NSURL *url = copies[key];
-    if (url && [url checkResourceIsReachableAndReturnError:NULL]) return url;
-    NSString *folder = [NSString stringWithFormat:@"%@iWork Scripting %d/%@", NSTemporaryDirectory(), getpid(), key];
-    [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
-    url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:[data filename] ?: @"Image"]];
-    if (![data writeToURL:url error:NULL]) return nil;
-    copies[key] = url;
-    return url;
+    return IWSFileForData([[self info] imageData]);
 }
 
 - (id)scriptNaturalSize
@@ -1319,15 +1309,7 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
         return;
     }
     id info = [self info], root = IWSDocumentRoot(info);
-    id importer = [[NSClassFromString(@"TSDInfoImporter") alloc] initWithContext:[info context] URL:url theme:[root theme]];
-    __block BOOL finished = NO;
-    [importer importInfoWithCompletionHandler:^{ finished = YES; }];
-    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:60];
-    while (!finished && [limit timeIntervalSinceNow] > 0) {
-        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
-    }
-    if (!finished) [importer cancel];
-    id imported = finished ? [importer info] : nil;
+    id imported = IWSImportMedia(url, root, NULL);
     id data = [imported isKindOfClass:NSClassFromString(@"TSDImageInfo")] ? [imported imageData] : nil;
     if (!data) {
         IWSFail(errAEEventFailed, @"The file “%@” couldn’t be read as an image.", [url path]);
@@ -1527,7 +1509,188 @@ IWS_ADJUSTMENT(Tint, tint, setTint, -100, @"Tint")
 
 @end
 
+#pragma mark - Size
+
+// The Arrange inspector's Width and Height, without selecting the item: the
+// commands that dragging the handle at the bottom right of the item makes,
+// as the inspector's fields do. The top left corner of the item (before it
+// is turned) stays where it is, and with Constrain Proportions the other
+// side follows. A group grows or shrinks as a whole, with everything in it.
+// The outline of a shape is fitted to its new size, keeping the rounded
+// corners, the points of a star and the head of an arrow within it; an
+// image shows the same part of itself through its mask, whose size is the
+// size of the item. A text item that grows with its text keeps the height
+// its text gives it.
+
+// A geometry with another size and the same top left corner.
+static id IWSResizedGeometry(id geometry, CGSize size)
+{
+    id resized = [geometry mutableCopy];
+    CGPoint before = CGPointApplyAffineTransform(CGPointZero, [(id <TSDLayoutGeometry>)geometry transform]);
+    [resized setSize:size];
+    CGPoint after = CGPointApplyAffineTransform(CGPointZero, [(id <TSDLayoutGeometry>)resized transform]);
+    CGPoint position = [(id <TSDInfoGeometry>)resized position];
+    [(id <TSDInfoGeometry>)resized setPosition:CGPointMake(position.x + before.x - after.x, position.y + before.y - after.y)];
+    return resized;
+}
+
+// What resizing the outline of a shape leaves within its bounds, as the
+// shape's layout does when a handle is let go of: rounded corners no larger
+// than the shape allows, the points of a star or an arrow inside it.
+static void IWSFitPathSource(id info, CGSize size)
+{
+    if (![info isKindOfClass:NSClassFromString(@"TSDShapeInfo")] || [info isKindOfClass:NSClassFromString(@"TSDConnectionLineInfo")]) return;
+    id source = [[info pathSource] copy];
+    [source setNaturalSize:size];
+    BOOL changed = NO;
+    if ([source isKindOfClass:NSClassFromString(@"TSDScalarPathSource")] && [source scalar] > [source maxScalar]) {
+        [source setScalar:[source maxScalar]];
+        changed = YES;
+    } else if ([source isKindOfClass:NSClassFromString(@"TSDPointPathSource")]) {
+        CGPoint point = [source point], minimum = [source minPointValue], maximum = [source maxPointValue];
+        CGPoint fitted = CGPointMake(MIN(MAX(point.x, minimum.x), maximum.x), MIN(MAX(point.y, minimum.y), maximum.y));
+        changed = !CGPointEqualToPoint(fitted, point);
+        [source setPoint:fitted];
+    }
+    if (changed) IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDDrawablePathSourceCommand") alloc] initWithInfo:info newPathSource:source]);
+}
+
+// The mask of an image, which is in the space of the image, scaled with it.
+static void IWSScaleMask(id info, CGSize scale)
+{
+    id mask = [info respondsToSelector:@selector(maskInfo)] ? [info maskInfo] : nil;
+    if (!mask) return;
+    id geometry = [[mask geometry] mutableCopy];
+    CGPoint position = [(id <TSDInfoGeometry>)geometry position];
+    CGSize size = [(NSObject *)geometry size];
+    size = CGSizeMake(size.width * scale.width, size.height * scale.height);
+    [(id <TSDInfoGeometry>)geometry setPosition:CGPointMake(position.x * scale.width, position.y * scale.height)];
+    [geometry setSize:size];
+    id source = [[mask pathSource] copy];
+    [source scaleToNaturalSize:size];
+    id root = IWSDocumentRoot(info);
+    IWSEnqueue(root, [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:mask newGeometry:geometry context:[mask context]]);
+    IWSEnqueue(root, [[NSClassFromString(@"TSDDrawablePathSourceCommand") alloc] initWithInfo:mask newPathSource:source]);
+}
+
+// The items of a group, scaled from the group's top left corner, and those
+// of the groups in it.
+static void IWSScaleChildren(id group, CGFloat scale)
+{
+    for (id child in [group childInfos]) {
+        id geometry = [[child geometry] mutableCopy];
+        if (!geometry) continue;
+        CGPoint position = [(id <TSDInfoGeometry>)geometry position];
+        CGSize size = [(NSObject *)geometry size];
+        size = CGSizeMake(size.width * scale, size.height * scale);
+        [(id <TSDInfoGeometry>)geometry setPosition:CGPointMake(position.x * scale, position.y * scale)];
+        [geometry setSize:size];
+        IWSSetItemGeometry(child, geometry);
+        IWSFitPathSource(child, size);
+        IWSScaleMask(child, CGSizeMake(scale, scale));
+        if ([child isKindOfClass:NSClassFromString(@"TSDGroupInfo")]) IWSScaleChildren(child, scale);
+    }
+}
+
+// NO if the item is iWork's to resize: one whose size isn't its own (a
+// connection line goes between its items).
+static BOOL IWSResizesInModel(id info)
+{
+    return [info geometry] && ![info isKindOfClass:NSClassFromString(@"TSDConnectionLineInfo")];
+}
+
+// width or height is negative if it isn't to change.
+static BOOL IWSResizeItem(id proxy, CGFloat width, CGFloat height)
+{
+    id info = [proxy info];
+    if (!IWSResizesInModel(info)) return NO;
+    if ((width >= 0 && width < 1) || (height >= 0 && height < 1)) {
+        IWSFail(errAECoercionFail, @"The width and height of an item are 1 point or more.");
+        return YES;
+    }
+    if ([info isKindOfClass:NSClassFromString(@"TSCHChartDrawableInfo")]) {
+        IWSResizeChart(info, width, height);
+        return YES;
+    }
+    IWSItemGeometry laidOut;
+    if (!IWSGetGeometryToChange(proxy, NO, &laidOut)) return NO;
+    // A line is as wide as it is long, and has no height.
+    if ((width >= 0 && laidOut.size.width <= 0) || (height >= 0 && laidOut.size.height <= 0)) {
+        IWSFail(errAEEventFailed, @"A line has no height to change; set its start point and end point.");
+        return YES;
+    }
+    CGSize scale = CGSizeMake(width >= 0 ? width / laidOut.size.width : 1, height >= 0 ? height / laidOut.size.height : 1);
+    BOOL isGroup = [info isKindOfClass:NSClassFromString(@"TSDGroupInfo")];
+    if (isGroup || [info aspectRatioLocked]) {
+        if (width < 0) scale.width = scale.height;
+        else scale.height = scale.width;
+    }
+    if (fabs(scale.width - 1) < 1e-9 && fabs(scale.height - 1) < 1e-9) return YES;
+    id geometry = [info geometry];
+    CGSize size = [geometry size];
+    // A text box that fits its text has no width or height of its own in
+    // the model. Resized, it keeps the width it is given, or the one it has,
+    // as with the Arrange inspector; its height still fits its text, and one
+    // given is left to that, as the inspector leaves it.
+    BOOL fitsWidth = ![geometry widthValid], fitsHeight = ![geometry heightValid];
+    if (fitsWidth) size.width = laidOut.size.width;
+    BOOL isMasked = [info isKindOfClass:NSClassFromString(@"TSDImageInfo")] && [info isMasked];
+    if (isGroup || isMasked) {
+        size = CGSizeMake(size.width * scale.width, size.height * scale.height);
+    } else {
+        // A text item or a chart is laid out larger or smaller than its
+        // model says by what it adds itself; that stays the same.
+        size = CGSizeMake(size.width + laidOut.size.width * (scale.width - 1), size.height + laidOut.size.height * (scale.height - 1));
+    }
+    if (fitsHeight) size.height = [(NSObject *)geometry size].height;
+    id resized = IWSResizedGeometry(geometry, size);
+    if (fitsWidth) [resized setWidthValid:YES];
+    if (isMasked) {
+        // The corner that stays is that of the mask: the image moves by as
+        // much as the mask's corner would.
+        id <TSDLayoutGeometry> mask = [[info maskInfo] geometry];
+        CGPoint maskPosition = [(id <TSDInfoGeometry>)mask position];
+        CGAffineTransform before = CGAffineTransformConcat([mask transform], [(id <TSDLayoutGeometry>)geometry transform]);
+        id scaledMask = [(NSObject *)mask mutableCopy];
+        [scaledMask setPosition:CGPointMake(maskPosition.x * scale.width, maskPosition.y * scale.height)];
+        [scaledMask setSize:CGSizeMake([(NSObject *)mask size].width * scale.width, [(NSObject *)mask size].height * scale.height)];
+        CGAffineTransform after = CGAffineTransformConcat([(id <TSDLayoutGeometry>)scaledMask transform], [(id <TSDLayoutGeometry>)resized transform]);
+        CGPoint from = CGPointApplyAffineTransform(CGPointZero, before), to = CGPointApplyAffineTransform(CGPointZero, after);
+        CGPoint position = [(id <TSDInfoGeometry>)resized position];
+        [(id <TSDInfoGeometry>)resized setPosition:CGPointMake(position.x + from.x - to.x, position.y + from.y - to.y)];
+    }
+    IWSPerformGrouped(IWSDocumentRoot(info), ^{
+        IWSSetItemGeometry(info, resized);
+        IWSFitPathSource(info, size);
+        if (isMasked) IWSScaleMask(info, scale);
+        if (isGroup) IWSScaleChildren(info, scale.width);
+    });
+    return YES;
+}
+
 #pragma mark - Every item
+
+// Whether a position, size, rotation or lock is set by iWork's own setter,
+// which selects the item and changes it as the Arrange inspector does, with
+// groups of commands of its own that close when the event is over: one
+// can't be set in another group of commands (Commands.m sets it outside).
+// The plugin sets them in the model, with the commands that the inspector
+// makes, but for an item anchored in text, which is placed in the text.
+BOOL IWSSetsWithInspector(id proxy, NSString *key)
+{
+    if (![proxy isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return NO;
+    id info = [proxy info];
+    if ([key isEqualToString:@"scriptPosition"]) return [info owningAttachmentNoRecurse] && ![info isInlineWithText];
+    if ([key isEqualToString:@"scriptRotation"]) {
+        BOOL rotatable = [proxy isKindOfClass:NSClassFromString(@"TMAScriptStyledInfoProxy")] || [proxy isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")];
+        return !rotatable || !IWSRotatesInModel(info);
+    }
+    if ([key isEqualToString:@"scriptWidth"] || [key isEqualToString:@"scriptHeight"]) {
+        return ![proxy isKindOfClass:NSClassFromString(@"TMAScriptChartInfoProxy")] && ![proxy isKindOfClass:NSClassFromString(@"TMAScriptTableInfoProxy")] && !IWSResizesInModel(info);
+    }
+    if ([key isEqualToString:@"scriptStartPoint"] || [key isEqualToString:@"scriptEndPoint"]) return !IWSLineEndsInModel(info);
+    return NO;
+}
 
 @interface IWSItem : NSObject
 @end
@@ -1560,13 +1723,16 @@ IWS_ADJUSTMENT(Tint, tint, setTint, -100, @"Tint")
         return;
     }
     IWSItemGeometry geometry;
-    if (!IWSGetItemGeometry(self, NO, &geometry)) {
-        // Not in the window: show it, as iWork's setter does.
-        [self becomeSelected];
-        if (!IWSGetItemGeometry(self, NO, &geometry)) {
+    if (!IWSGetGeometryToChange(self, NO, &geometry)) {
+        // An item whose size is for its layout to work out, and that isn't
+        // laid out yet (it was just made): where it begins is in the model.
+        id <TSDInfoGeometry> model = [info geometry];
+        if (!model || [(id)model angle] != 0) {
             ZKOrig(void, value);
             return;
         }
+        geometry.frame = (CGRect){ [model position], [(NSObject *)model size] };
+        geometry.containerTransform = CGAffineTransformIdentity;
     }
     CGAffineTransform transform = geometry.containerTransform;
     transform.tx = transform.ty = 0;
@@ -1593,19 +1759,73 @@ IWS_ADJUSTMENT(Tint, tint, setTint, -100, @"Tint")
     return (long long)round(geometry.size.height);
 }
 
+- (void)setScriptWidth:(long long)width
+{
+    if (!IWSResizeItem(self, width, -1)) ZKOrig(void, width);
+}
+
+- (void)setScriptHeight:(long long)height
+{
+    if (!IWSResizeItem(self, -1, height)) ZKOrig(void, height);
+}
+
+// Arrange ▸ Lock, without selecting the item. An item of a group, or of a
+// locked group, isn't locked by itself; iWork's setter says so.
+- (void)setScriptLocked:(BOOL)flag
+{
+    id info = [self info], container = [self container];
+    if ([container isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")]) {
+        IWSFail(errAEEventFailed, flag ? @"You can't lock this iWork item because it is in a group." : @"You can't unlock this iWork item because it is in a group.");
+        return;
+    }
+    if ([container isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")] && [container isLocked]) {
+        IWSFail(errAEEventFailed, flag ? @"You can't lock this iWork item because it is in a locked container." : @"You can't unlock this iWork item because it is in a locked container.");
+        return;
+    }
+    if (![info isKindOfClass:NSClassFromString(@"TSDDrawableInfo")] || ![info isLockable] || [info isLocked] == flag) return;
+    // A table whose cells are selected lets go of them, and selects the
+    // whole table, when any item of its sheet is locked or unlocked; the
+    // cells stay selected.
+    NSMutableArray *tables = [NSMutableArray array], *selections = [NSMutableArray array];
+    for (id selected in [[[[[self container] interactiveCanvasControllerForInfoProxy:self] canvasEditor] canvasSelection] infos]) {
+        id selection = [selected respondsToSelector:@selector(editingState)] ? [[selected editingState] selection] : nil;
+        if (!selection) continue;
+        [tables addObject:selected];
+        [selections addObject:selection];
+    }
+    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDDrawableLockCommand") alloc] initWithDrawableInfo:info lock:flag]);
+    for (NSUInteger i = 0; i < [tables count]; i++) {
+        id editingState = [tables[i] editingState];
+        if (![selections[i] isEqual:[editingState selection]]) [(id)editingState setSelection:selections[i]];
+    }
+}
+
 // "make" and "set properties" give several properties at once, in no order;
-// those of the layout are set in theirs, after the others. The others are
-// set in a group of commands; "set properties" that gives a position, size,
-// rotation or lock calls this outside any group (Commands.m), and those are
-// then set as a script that sets one alone has them set.
+// those of the layout are set in theirs, after the others: the position is
+// that of the box around the item, which a new size or rotation changes, and
+// the lock goes last. All in one group of commands, but those that iWork
+// sets (IWSSetsWithInspector), which are set after it, as a script that sets
+// one alone has them set (Commands.m calls this outside any group then).
 - (void)setScriptingProperties:(NSDictionary *)properties
 {
-    NSMutableDictionary *others = [properties mutableCopy];
-    [others removeObjectsForKeys:IWSLayoutKeys()];
-    if ([others count]) IWSPerformGrouped(IWSDocumentRootForScriptObject(self), ^{ ZKOrig(void, others); });
+    NSMutableDictionary *grouped = [properties mutableCopy];
+    NSMutableArray *afterwards = [NSMutableArray array];
     for (NSString *key in IWSLayoutKeys()) {
+        if (properties[key] && IWSSetsWithInspector(self, key)) [afterwards addObject:key];
+    }
+    [grouped removeObjectsForKeys:afterwards];
+    IWSPerformGrouped(IWSDocumentRootForScriptObject(self), ^{
+        NSMutableDictionary *others = [grouped mutableCopy];
+        [others removeObjectsForKeys:IWSLayoutKeys()];
+        if ([others count]) ZKOrig(void, others);
+        for (NSString *key in IWSLayoutKeys()) {
+            if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) break;
+            if (grouped[key]) ZKOrig(void, @{key: grouped[key]});
+        }
+    });
+    for (NSString *key in afterwards) {
         if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) break;
-        if (properties[key]) ZKOrig(void, @{key: properties[key]});
+        ZKOrig(void, @{key: properties[key]});
     }
 }
 
@@ -1723,8 +1943,9 @@ static BOOL IWSMoveInfos(id container, NSArray *infos, NSUInteger (^destination)
         command = [[container iwsZOrderArranger] commandToSetZOrderOfInfos:moving toIndexes:indexes coalesceable:NO];
     } else {
         // Pages orders the objects of the whole document; the arranger of
-        // its canvas editor turns indexes among siblings into that.
-        id editor = IWSCanvasEditorBySelecting(IWSProxyForInfo(container, moving[0]));
+        // its canvas editor turns indexes among siblings into that. (It
+        // works on the infos it is given, whatever the window selects.)
+        id editor = [[container interactiveCanvasControllerForInfoProxy:IWSProxyForInfo(container, moving[0])] canvasEditor];
         command = [[editor arrangeInspectorDelegate] commandToSetZOrderOfInfos:moving toIndexes:indexes coalesceable:NO];
     }
     if (!command) { IWSFail(errAEEventFailed, @"The items can't be rearranged."); return NO; }
@@ -1733,14 +1954,79 @@ static BOOL IWSMoveInfos(id container, NSArray *infos, NSUInteger (^destination)
 }
 
 // Grouping takes the items out of their container and puts a group in, and
-// ungrouping the reverse, with commands that the canvas editor of the
-// container provides.
+// ungrouping the reverse, with commands that the canvas editor provides for
+// what the window shows: in Pages any page, in Keynote the slide shown, in
+// Numbers the sheet shown. For another slide or sheet the same commands come
+// from here, and nothing has to be shown or selected.
+@interface IWSContainerSubcommands : NSObject
+@property (strong) id container;      // KNAbstractSlide or TNSheet
+@end
+
+@implementation IWSContainerSubcommands
+
+- (id)modelForSelection
+{
+    return self.container;
+}
+
+- (id)commandForDeletingDrawables:(NSSet *)infos
+{
+    id container = self.container;
+    if ([container respondsToSelector:@selector(slideNode)]) return [[NSClassFromString(@"KNCommandSlideRemoveDrawables") alloc] initWithDrawables:[infos allObjects] onSlideNode:[container slideNode]];
+    return [[NSClassFromString(@"TNCommandSheetRemoveDrawables") alloc] initWithDrawables:infos onSheet:container inContext:[container context]];
+}
+
+- (id)commandForInsertingDrawables:(NSArray *)infos below:(id)below
+{
+    id container = self.container;
+    NSUInteger index = below ? [[container childInfos] indexOfObject:below] : NSNotFound;
+    if (index == NSNotFound) index = [[container childInfos] count];
+    if ([container respondsToSelector:@selector(slideNode)]) return [[NSClassFromString(@"KNCommandSlideInsertDrawables") alloc] initWithSlideNode:[container slideNode] drawables:infos atIndex:index forDrag:NO];
+    return [[NSClassFromString(@"TNCommandSheetInsertDrawables") alloc] initWithSheet:container drawables:infos atIndex:index context:[container context] insertionContext:nil];
+}
+
+@end
+
+// The model object of a slide, sheet, page or group. (A scripting slide of
+// Keynote has the node of the slide.)
+static id IWSContainerModel(id container)
+{
+    if ([container respondsToSelector:@selector(slideNode)]) return [[container slideNode] slide];
+    return [container respondsToSelector:@selector(info)] ? [container info] : nil;
+}
+
+// The canvas editor of the window, or what stands in for it, for the items
+// of a container; and nothing is selected.
+static id IWSSubcommandProvider(id container, id editor)
+{
+    id info = IWSContainerModel(container);
+    while ([info isKindOfClass:NSClassFromString(@"TSDGroupInfo")]) info = [info parentInfo];
+    BOOL isSlide = [info isKindOfClass:NSClassFromString(@"KNAbstractSlide")], isSheet = [info isKindOfClass:NSClassFromString(@"TNSheet")];
+    if (isSlide && [editor respondsToSelector:@selector(p_slideNode)] && [editor p_slideNode] == [info slideNode]) return editor;
+    if (isSheet && [editor respondsToSelector:@selector(activeSheet)] && [editor activeSheet] == info) return editor;
+    if (!isSlide && !isSheet) return editor;
+    IWSContainerSubcommands *provider = [IWSContainerSubcommands new];
+    provider.container = info;
+    return provider;
+}
+
+// What the window has selected loses the items that go into a group, or out
+// of one, as when they are grouped by hand; what else is selected stays.
+static void IWSDeselectInfos(id editor, NSArray *infos)
+{
+    NSSet *selected = [[editor canvasSelection] infos];
+    if (![selected intersectsSet:[NSSet setWithArray:infos]]) return;
+    NSMutableSet *kept = [selected mutableCopy];
+    [kept minusSet:[NSSet setWithArray:infos]];
+    [editor setSelection:[editor canvasSelectionWithInfos:kept]];
+}
+
 static id IWSGroupItems(id container, NSArray *items)
 {
     if ([container isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")]) return IWSFail(errAEEventFailed, @"A group can't be made inside a group; group the group.");
     if ([items count] < 2) return IWSFail(errAEEventFailed, @"A group is made of two or more iWork items: make new group with data {item, item}.");
     id parent = [[items[0] info] parentInfo];
-    id editor = IWSCanvasEditorBySelecting(items[0]);
+    id editor = [[container interactiveCanvasControllerForInfoProxy:items[0]] canvasEditor];
     NSMutableArray *infos = [NSMutableArray array];
     for (id item in items) {
         if (!IWSSameContainer([item container], container)) return IWSFail(errAEEventFailed, @"The items of the new group must be items of the slide, sheet or page it is made at.");
@@ -1750,8 +2036,8 @@ static id IWSGroupItems(id container, NSArray *items)
     }
     // (The items of a page of a Pages document have no parent; see IWSMoveInfos.)
     NSArray *siblings = parent ? [parent childInfos] : [container childInfos];
-    id command = [[NSClassFromString(@"TSDGroupDrawablesCommand") alloc] initWithDrawables:IWSSortedInfos(infos, siblings) subcommandProvider:editor objectContext:[infos[0] context]];
-    [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
+    id command = [[NSClassFromString(@"TSDGroupDrawablesCommand") alloc] initWithDrawables:IWSSortedInfos(infos, siblings) subcommandProvider:IWSSubcommandProvider(container, editor) objectContext:[infos[0] context]];
+    IWSDeselectInfos(editor, infos);
     IWSEnqueue(IWSDocumentRoot(infos[0]), command);
     return IWSProxyForInfo(container, [command group]);
 }
@@ -1759,9 +2045,9 @@ static id IWSGroupItems(id container, NSArray *items)
 static void IWSUngroup(id groupProxy)
 {
     id group = [groupProxy info];
-    id editor = IWSCanvasEditorBySelecting(groupProxy);
-    [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
-    IWSEnqueue(IWSDocumentRoot(group), [[NSClassFromString(@"TSDUngroupGroupCommand") alloc] initWithGroup:group subcommandProvider:editor objectContext:[group context]]);
+    id editor = [[[groupProxy container] interactiveCanvasControllerForInfoProxy:groupProxy] canvasEditor];
+    IWSDeselectInfos(editor, @[group]);
+    IWSEnqueue(IWSDocumentRoot(group), [[NSClassFromString(@"TSDUngroupGroupCommand") alloc] initWithGroup:group subcommandProvider:IWSSubcommandProvider([groupProxy container], editor) objectContext:[group context]]);
 }
 
 // "move" for items: "move shape 1 of slide 1 to end of slide 1" (the front),
@@ -1835,44 +2121,71 @@ static void IWSUngroup(id groupProxy)
 
 #pragma mark - Making and duplicating
 
-// The properties given to "make" or "duplicate" for a new item. An item
-// isn't laid out while the command group it was inserted in is open: the
-// properties that need that are set after the group, the others inside it,
-// so that they undo with the insertion.
-static void IWSSetProperties(id proxy, NSDictionary *properties, BOOL layout)
+// The properties given to "make" or "duplicate" for a new item, set in the
+// group of commands that put it in, so that they undo with it.
+static void IWSSetProperties(id proxy, NSDictionary *properties)
 {
-    if (![properties isKindOfClass:[NSDictionary class]]) return;
-    NSMutableDictionary *chosen = [NSMutableDictionary dictionary];
-    for (NSString *key in properties) {
-        if ([IWSLayoutKeys() containsObject:key] == layout) chosen[key] = properties[key];
-    }
-    if ([chosen count]) [proxy setScriptingProperties:chosen];
+    if ([properties isKindOfClass:[NSDictionary class]] && [properties count]) [proxy setScriptingProperties:properties];
 }
 
-// Puts new model objects into a container as iWork's own "make" does: by
-// its canvas editor, with nothing selected.
-static void IWSInsertInfos(id container, NSArray *infos)
+// Where Insert would put new model objects: the canvas editor of the window
+// places them, as iWork's own "make" has it do, in the middle of what the
+// window shows (of the slide, in Keynote), in a free spot of the sheet in
+// Numbers, and makes a picture or movie no larger than the page or slide.
+// In Pages the editor places them on the canvas, on which the pages follow
+// one another; they go to the same place on the page they are made on.
+void IWSPlaceNewItems(id container, NSArray *infos)
+{
+    id editor = [[container interactiveCanvasControllerForInfoProxy:container] canvasEditor];
+    if (!editor) return;
+    // Pages puts what is inserted while the text has an insertion point at
+    // the insertion point, fitted to the column. A new item of a page goes
+    // where Insert puts one with nothing selected, around the middle of
+    // what the window shows, as it would with the place given.
+    id context = [NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext];
+    if ([editor respondsToSelector:@selector(pDefaultInsertionPoint)]) {
+        context = [NSClassFromString(@"TSDInsertionContext") dragInsertionContextWithPreferredCenter:[editor pDefaultInsertionPoint] required:NO fromDragToInsertController:nil insertFloating:YES];
+    }
+    [editor prepareGeometryForInsertingDrawables:infos withInsertionContext:context];
+    if (![[container info] respondsToSelector:@selector(pageFrame)]) return;
+    id pages = [IWSDocumentRootForScriptObject(container) paginatedPageController];
+    for (id info in infos) {
+        id geometry = [[info geometry] mutableCopy];
+        CGPoint center = [(id <TSDInfoGeometry>)geometry center];
+        NSUInteger page = [pages pageIndexFromCanvasPoint:center];
+        CGPoint origin = page == NSNotFound ? CGPointZero : [pages pageOriginForPageIndex:page];
+        [geometry setCenter:CGPointMake(center.x - origin.x, center.y - origin.y)];
+        [info setGeometry:geometry];
+    }
+}
+
+// Puts new model objects into a slide, sheet or page, in front of what is
+// there, with the command that the canvas editor would put them there with.
+// Not by the editor: it puts things on the slide or sheet that the window
+// shows, ends the editing of text, selects what it puts in and scrolls to
+// it. (Pages keeps the place of an item on a page in the model.)
+void IWSInsertItems(id container, NSArray *infos)
 {
     if ([container respondsToSelector:@selector(iwsInsertInfos:)]) {
         [container iwsInsertInfos:infos];
         return;
     }
-    // On a page of Pages the items are put with the command that the canvas
-    // editor puts them there with, at the front, but not as the editor does
-    // it: that would end the editing of text and select them. A position on
-    // a page is what the model keeps.
-    id pageInfo = [container info];
-    if ([pageInfo respondsToSelector:@selector(pageFrame)]) {
-        id root = IWSDocumentRootForScriptObject(container);
-        IWSEnqueue(root, [[NSClassFromString(@"TPInsertDrawablesCommand") alloc] initWithDocumentRoot:root drawables:infos pageIndex:[pageInfo pageIndex] zOrder:NSNotFound]);
-        return;
+    id root = IWSDocumentRootForScriptObject(container), info = IWSContainerModel(container);
+    if ([info respondsToSelector:@selector(pageFrame)]) {
+        IWSEnqueue(root, [[NSClassFromString(@"TPInsertDrawablesCommand") alloc] initWithDocumentRoot:root drawables:infos pageIndex:[info pageIndex] zOrder:NSNotFound]);
+    } else if ([info isKindOfClass:NSClassFromString(@"TNSheet")]) {
+        id context = [NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext];
+        for (id each in infos) IWSEnqueue(root, [[NSClassFromString(@"TNCommandSheetInsertDrawables") alloc] initWithSheet:info drawable:each context:[root context] insertionContext:context]);
+    } else if ([info isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) {
+        // A table gets a name that no other table of the slide has.
+        for (id each in infos) {
+            if ([each isKindOfClass:NSClassFromString(@"TSTTableInfo")]) [[each tableModel] chooseUniqueNameInContainer:[info slideNode] forPaste:NO];
+        }
+        // -1: after the items the slide has.
+        IWSEnqueue(root, [[NSClassFromString(@"KNCommandSlideInsertDrawables") alloc] initWithSlideNode:[info slideNode] drawables:infos atIndex:-1 forDrag:NO]);
+    } else {
+        IWSFail(errAEEventFailed, @"iWork items are made on a slide, sheet or page.");
     }
-    // The canvas is the one the window has once it shows the container: for
-    // a master slide of Keynote, not the one it had for the slides.
-    [container becomeSelected];
-    id editor = [[container interactiveCanvasControllerForInfoProxy:container] canvasEditor];
-    [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
-    [editor insertDrawables:infos withInsertionContext:[NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext]];
 }
 
 // Pages leaves the items that move with the text out of the items of a page
@@ -1886,77 +2199,53 @@ static void IWSLayOutPage(id container)
     [[root paginatedPageController] layoutThroughPageIndex:[page pageIndex]];
 }
 
-// The items of a page, to tell a new one from them; nil for a slide, a sheet
-// or a group, where iWork's answer is right.
-static NSArray *IWSItemsOfPage(id container)
+// A new item: put in where Insert would put it (or, if the script gave a
+// position, straight there), and given the properties the script asked for.
+// Its reference names it where it ends up.
+static id IWSPutNewItem(id container, id info, NSDictionary *properties, NSString *kind)
 {
-    if (![[container info] respondsToSelector:@selector(pageFrame)]) return nil;
+    IWSPlaceNewItems(container, @[info]);
+    IWSInsertItems(container, @[info]);
+    if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) return nil;
+    id proxy = IWSProxyForInfo(container, info);
+    if (!proxy) return IWSFail(errAEEventFailed, @"%@ couldn’t be put there.", kind);
+    IWSSetProperties(proxy, properties);
+    if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) return nil;
     IWSLayOutPage(container);
-    return [container childInfos];
+    return [IWSProxyForInfo(container, info) ?: proxy objectSpecifier];
 }
 
-// A reference to the one item of a page that isn't among those it had.
-static id IWSSpecifierOfNewItem(id container, NSArray *before)
+// The file a script named, as a file or as a path.
+NSURL *IWSFileURL(id value)
 {
-    id made = nil;
-    for (id info in IWSItemsOfPage(container)) {
-        if ([before containsObject:info]) continue;
-        if (made) return nil;
-        made = info;
-    }
-    return made ? [IWSProxyForInfo(container, made) objectSpecifier] : nil;
+    if ([value isKindOfClass:[NSURL class]]) return value;
+    if ([value isKindOfClass:[NSString class]] && [value isAbsolutePath]) return [NSURL fileURLWithPath:value];
+    return nil;
 }
 
-// iWork answers nothing, and reports nothing, when it can't make the item:
-// an image from a file that isn't one, for a start.
-static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
+// A copy of a piece of data of the document (an image, a movie) in the
+// app's temporary folder, under the name of the file it came from. It is
+// written the first time it is asked for.
+NSURL *IWSFileForData(id data)
 {
-    if (made || [command scriptErrorNumber] != noErr) return made;
-    if ([file isKindOfClass:[NSURL class]]) return IWSFail(errAEEventFailed, @"The file “%@” couldn’t be read as an image.", [file path]);
-    return IWSFail(errAEEventFailed, @"The item couldn’t be made.");
+    static NSMutableDictionary *copies;
+    if (!copies) copies = [NSMutableDictionary dictionary];
+    if (!data) return nil;
+    NSString *key = [NSString stringWithFormat:@"%p-%p", [data context], data];
+    NSURL *url = copies[key];
+    if (url && [url checkResourceIsReachableAndReturnError:NULL]) return url;
+    NSString *folder = [NSString stringWithFormat:@"%@iWork Scripting %d/%@", NSTemporaryDirectory(), getpid(), key];
+    [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+    url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:[data filename] ?: @"Image"]];
+    if (![data writeToURL:url error:NULL]) return nil;
+    copies[key] = url;
+    return url;
 }
 
-@interface IWSItemContainer : NSObject
-@end
-
-@implementation IWSItemContainer
-
-// "make new group at slide 1 with data {shape 1 of slide 1, image 1 of slide 1}"
-- (id)iws_makeGroup:(NSScriptCommand *)command
-{
-    NSMutableArray *items = [NSMutableArray array];
-    IWSCollectItems([command arguments][@"ObjectData"], items);
-    id root = IWSDocumentRootForScriptObject(self);
-    IWSOpenGroup(root);
-    id group = IWSGroupItems(self, items);
-    NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
-    IWSSetProperties(group, properties, NO);
-    IWSCloseGroup(root);
-    IWSSetProperties(group, properties, YES);
-    IWSLayOutPage(self);
-    return [group objectSpecifier];
-}
-
-// make new image with properties {file name:POSIX file "…"}: the file name,
-// which puts another picture in an image, is taken for the file to make one
-// from. iWork made nothing of it, and said nothing.
-- (NSURL *)iws_useFileNameAsFile:(NSScriptCommand *)command
-{
-    NSMutableDictionary *arguments = [[command arguments] mutableCopy];
-    NSMutableDictionary *properties = [arguments[@"KeyDictionary"] mutableCopy];
-    id name = properties[@"scriptFileName"];
-    NSURL *file = [name isKindOfClass:[NSURL class]] ? name : [name isKindOfClass:[NSString class]] && [name isAbsolutePath] ? [NSURL fileURLWithPath:name] : nil;
-    if (!file) return nil;
-    [properties removeObjectForKey:@"scriptFileName"];
-    properties[@"sourceURL"] = file;
-    arguments[@"KeyDictionary"] = properties;
-    [command setArguments:arguments];
-    return [(NSCreateCommand *)command resolvedKeyDictionary][@"sourceURL"];
-}
-
-// The importer of Insert > Choose reads a movie or sound file on a queue of
-// its own.
-static id IWSImportedMedia(NSURL *url, id root, NSError **error)
+// The model object for a picture, movie or sound file, as Insert ▸ Choose
+// makes it: the importer reads the file on a queue of its own, and is given
+// a minute.
+id IWSImportMedia(NSURL *url, id root, NSError **error)
 {
     id importer = [[NSClassFromString(@"TSDInfoImporter") alloc] initWithContext:[root context] URL:url theme:[root theme]];
     if (!importer) return nil;
@@ -1974,59 +2263,95 @@ static id IWSImportedMedia(NSURL *url, id root, NSError **error)
     return [importer info];
 }
 
-// make new movie with properties {file name:POSIX file "…"}, in Pages:
-// iWork's "make" has movies and audio clips in its dictionary and no code to
-// make them (Keynote.m makes them in Keynote). They are made from a file,
-// given as their file name, as they have no "file".
+@interface IWSItemContainer : NSObject
+@end
+
+@implementation IWSItemContainer
+
+// "make new group at slide 1 with data {shape 1 of slide 1, image 1 of slide 1}"
+- (id)iws_makeGroup:(NSScriptCommand *)command
+{
+    NSMutableArray *items = [NSMutableArray array];
+    IWSCollectItems([command arguments][@"ObjectData"], items);
+    id group = IWSGroupItems(self, items);
+    if (!group) return nil;
+    IWSSetProperties(group, [(NSCreateCommand *)command resolvedKeyDictionary]);
+    IWSLayOutPage(self);
+    return [group objectSpecifier];
+}
+
+// make new movie with properties {file:POSIX file "…"}: iWork's "make" has
+// movies and audio clips in its dictionary and no code to make them. They
+// are made from a file, like an image: given as their "file", or as their
+// "file name" as iWork's dictionary has it.
 - (id)iws_makeMedia:(NSScriptCommand *)command audio:(BOOL)isAudio
 {
-    NSMutableDictionary *properties = [[(NSCreateCommand *)command resolvedKeyDictionary] mutableCopy];
-    id name = properties[@"scriptFileName"];
-    NSURL *file = [name isKindOfClass:[NSURL class]] ? name : [name isKindOfClass:[NSString class]] && [name isAbsolutePath] ? [NSURL fileURLWithPath:name] : nil;
+    NSMutableDictionary *properties = [[(NSCreateCommand *)command resolvedKeyDictionary] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSURL *file = IWSFileURL(properties[@"sourceURL"] ?: properties[@"scriptFileName"]);
     NSString *kind = isAudio ? @"An audio clip" : @"A movie";
-    if (!file) return IWSFail(errAEParamMissed, @"%@ is made from a file: with properties {file name:…}.", kind);
+    if (!file) return IWSFail(errAEParamMissed, @"%@ is made from a file: with properties {file:…}.", kind);
     if (![file checkResourceIsReachableAndReturnError:NULL]) return IWSFail(fnfErr, @"The file “%@” doesn’t exist.", [file path]);
-    [properties removeObjectForKey:@"scriptFileName"];
-    id root = IWSDocumentRootForScriptObject(self);
+    [properties removeObjectsForKeys:@[@"sourceURL", @"scriptFileName"]];
     NSError *error = nil;
-    id movie = IWSImportedMedia(file, root, &error);
+    id movie = IWSImportMedia(file, IWSDocumentRootForScriptObject(self), &error);
     if (![movie isKindOfClass:NSClassFromString(@"TSDMovieInfo")] || [movie isAudioOnly] != isAudio) {
         if (error && !movie) return IWSFail(errAEEventFailed, @"%@", [error localizedDescription]);
         return IWSFail(errAEEventFailed, @"The file “%@” isn’t %@.", [file lastPathComponent], isAudio ? @"sound" : @"a movie");
     }
-    IWSOpenGroup(root);
-    IWSInsertInfos(self, @[movie]);
-    id proxy = IWSProxyForInfo(self, movie);
-    IWSSetProperties(proxy, properties, NO);
-    IWSCloseGroup(root);
-    if (!proxy) return IWSFail(errAEEventFailed, @"%@ couldn’t be put there.", kind);
-    IWSSetProperties(proxy, properties, YES);
-    IWSLayOutPage(self);
-    return [proxy objectSpecifier];
+    return IWSPutNewItem(self, movie, properties, kind);
 }
 
-// iWork's "make" has a line in its dictionary but never gets to the code
-// that makes one (it looks for the shape class twice), and answers nothing.
+// A shape, text item, image or table, made as iWork's own "make" makes it:
+// from the drawable factory with the first style of its kind in the theme,
+// or from the file for an image. Unlike iWork's, it doesn't select it.
+- (id)iws_makeItem:(NSScriptCommand *)command className:(NSString *)className
+{
+    NSMutableDictionary *properties = [[(NSCreateCommand *)command resolvedKeyDictionary] mutableCopy] ?: [NSMutableDictionary dictionary];
+    id root = IWSDocumentRootForScriptObject(self), theme = [root theme];
+    id controller = [self interactiveCanvasControllerForInfoProxy:self];
+    id info = nil;
+    NSString *kind = @"The item";
+    if ([className isEqualToString:@"TMAScriptImageInfoProxy"]) {
+        // make new image with properties {file name:POSIX file "…"}: the file
+        // name, which puts another picture in an image, is taken for the file
+        // to make one from. iWork made nothing of it, and said nothing.
+        NSURL *file = IWSFileURL(properties[@"sourceURL"] ?: properties[@"scriptFileName"]);
+        if (!file) return IWSFail(errAEParamMissed, @"An image is made from a file: make new image with properties {file:…}.");
+        if (![file checkResourceIsReachableAndReturnError:NULL]) return IWSFail(fnfErr, @"The file “%@” doesn’t exist.", [file path]);
+        [properties removeObjectsForKeys:@[@"sourceURL", @"scriptFileName"]];
+        NSError *error = nil;
+        info = [self p_imageInfoWithSourceURL:file context:[root context] theme:theme error:&error];
+        if (!info) return IWSFail(errAEEventFailed, @"%@", [error localizedDescription] ?: [NSString stringWithFormat:@"The file “%@” couldn’t be read as an image.", [file path]]);
+        kind = @"The image";
+    } else if ([className isEqualToString:@"TMAScriptTableInfoProxy"]) {
+        info = [[root drawableFactory] tableInfoWithPrototypeIndex:0 stylePreset:[theme presetOfKind:@"TSSTableStylePresetKind" index:0]];
+        kind = @"The table";
+    } else {
+        // The kinds of shape of the drawable factory: 0 a text box, 3 a rectangle.
+        BOOL isText = [className isEqualToString:@"TMAScriptTextInfoProxy"];
+        info = [[root drawableFactory] shapeInfoWithType:isText ? 0 : 3 preset:[theme presetOfKind:isText ? @"TSSTextboxStylePresetKind" : @"TSSShapeStylePresetKind" index:0] targetInteractiveCanvasController:controller];
+        kind = isText ? @"The text item" : @"The shape";
+    }
+    if (!info) return IWSFail(errAEEventFailed, @"%@ couldn’t be made.", kind);
+    return IWSPutNewItem(self, info, properties, kind);
+}
+
+// iWork's "make" puts the item in by the canvas editor, which selects it and
+// scrolls to it, and sets its properties one by one, each a step of Undo.
+// It has a line in its dictionary but never gets to the code that makes one
+// (it looks for the shape class twice), and answers nothing.
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command
 {
     NSString *className = [[(NSCreateCommand *)command createClassDescription] implementationClassName];
     if ([className isEqualToString:@"TMAScriptGroupInfoProxy"]) return [self iws_makeGroup:command];
+    // Nothing is made in a group (iWork says so).
+    if ([self isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")]) return ZKOrig(id, command);
     BOOL isAudio = [className isEqualToString:@"TMAScriptAudioInfoProxy"];
-    if (IWSIsPages() && (isAudio || [className isEqualToString:@"TMAScriptMovieInfoProxy"])) return [self iws_makeMedia:command audio:isAudio];
-    if (![className isEqualToString:@"TMAScriptLineInfoProxy"]) {
-        NSURL *file = [(NSCreateCommand *)command resolvedKeyDictionary][@"sourceURL"];
-        if (!file && [className isEqualToString:@"TMAScriptImageInfoProxy"]) file = [self iws_useFileNameAsFile:command];
-        if (!file && [className isEqualToString:@"TMAScriptImageInfoProxy"]) {
-            return IWSFail(errAEParamMissed, @"An image is made from a file: make new image with properties {file:…}.");
-        }
-        if ([file isKindOfClass:[NSURL class]] && ![file checkResourceIsReachableAndReturnError:NULL]) {
-            return IWSFail(fnfErr, @"The file “%@” doesn’t exist.", [file path]);
-        }
-        NSArray *before = IWSItemsOfPage(self);
-        id made = ZKOrig(id, command);
-        if (made && before) made = IWSSpecifierOfNewItem(self, before) ?: made;
-        return IWSMadeOrError(command, file, made);
+    if (isAudio || [className isEqualToString:@"TMAScriptMovieInfoProxy"]) return [self iws_makeMedia:command audio:isAudio];
+    if ([@[@"TMAScriptShapeInfoProxy", @"TMAScriptTextInfoProxy", @"TMAScriptImageInfoProxy", @"TMAScriptTableInfoProxy"] containsObject:className]) {
+        return [self iws_makeItem:command className:className];
     }
+    if (![className isEqualToString:@"TMAScriptLineInfoProxy"]) return ZKOrig(id, command);
 
     NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
     if (properties[@"scriptConnectedFrom"] || properties[@"scriptConnectedTo"] || properties[@"scriptConnectionKind"]) return [self iws_makeConnectionLine:command];
@@ -2038,7 +2363,8 @@ static id IWSImportedMedia(NSURL *url, id root, NSError **error)
     if (!line) return IWSFail(errAEEventFailed, @"The line couldn't be made.");
     // iWork's own setters of the end points drag the ends of a line that is
     // on the canvas, which a line being made isn't yet, so the points asked
-    // for are put into its geometry here.
+    // for are put into its geometry here. A line given neither goes where
+    // Insert ▸ Line puts one.
     CGPoint start = CGPointMake(100, 100), end = CGPointMake(200, 100);
     BOOL hasStart = [NSClassFromString(@"TMAScriptUtilities") getPoint:&start forScriptValue:properties[@"scriptStartPoint"]];
     BOOL hasEnd = [NSClassFromString(@"TMAScriptUtilities") getPoint:&end forScriptValue:properties[@"scriptEndPoint"]];
@@ -2047,15 +2373,13 @@ static id IWSImportedMedia(NSURL *url, id root, NSError **error)
     if (hasEnd && !hasStart) start = CGPointMake(end.x - 100, end.y);
     [[line pathSource] setNaturalSize:CGSizeMake(hypot(end.x - start.x, end.y - start.y), 0)];
     [line setGeometry:IWSLineGeometry(start, end, NO)];
+    if (!hasStart && !hasEnd) IWSPlaceNewItems(self, @[line]);
     NSMutableDictionary *others = [properties mutableCopy];
     [others removeObjectsForKeys:@[@"scriptStartPoint", @"scriptEndPoint"]];
-
-    IWSOpenGroup(root);
-    IWSInsertInfos(self, @[line]);
+    IWSInsertItems(self, @[line]);
     id proxy = IWSProxyForInfo(self, line);
-    IWSSetProperties(proxy, others, NO);
-    IWSCloseGroup(root);
-    IWSSetProperties(proxy, others, YES);
+    if (!proxy) return IWSFail(errAEEventFailed, @"The line couldn't be put there.");
+    IWSSetProperties(proxy, others);
     IWSLayOutPage(self);
     return [proxy objectSpecifier];
 }
@@ -2070,6 +2394,7 @@ static id IWSImportedMedia(NSURL *url, id root, NSError **error)
 // iWork's "make" makes items in the slide, sheet or page that the command is
 // told to ("tell slide 1 to make new shape") and has no use for "at". This
 // makes "make new shape at slide 1" and "at end of slide 1" mean the same.
+// The item is made, and given its properties, in one step for Undo.
 @interface IWSItemCreateCommand : NSObject
 @end
 
@@ -2092,10 +2417,16 @@ static id IWSImportedMedia(NSURL *url, id root, NSError **error)
         container = [location insertionContainer];
     } else if ([location isKindOfClass:[NSScriptObjectSpecifier class]]) {
         container = [location objectsByEvaluatingSpecifier];
+    } else if (!location) {
+        container = IWSCommandSubject(command);
     }
     if (![container isKindOfClass:NSClassFromString(@"TMAScriptDrawableContainerInfoProxy")]) return ZKOrig(id);
     if ([container isLocked]) return IWSFail(errAEEventFailed, @"You can't make a new item in a locked iWork item.");
-    return [container scriptHandleCreateCommand:command];
+    __block id result = nil;
+    IWSPerformGrouped(IWSDocumentRootForScriptObject(container), ^{
+        result = [container scriptHandleCreateCommand:command];
+    });
+    return result;
 }
 
 + (void)load
@@ -2106,7 +2437,8 @@ static id IWSImportedMedia(NSURL *url, id root, NSError **error)
 @end
 
 // "duplicate" for items: "duplicate shape 1 of slide 1", with an optional
-// "to" another slide, sheet or page, and "with properties".
+// "to" another slide, sheet or page, and "with properties". One step for
+// Undo; the copies aren't selected.
 @interface IWSItemCloneCommand : NSObject
 @end
 
@@ -2145,8 +2477,8 @@ static id IWSImportedMedia(NSURL *url, id root, NSError **error)
         if ([[info parentInfo] isKindOfClass:NSClassFromString(@"TSDGroupInfo")]) [copy setGeometry:[[info parentInfo] ungroupedGeometryForChildInfo:info]];
         [copies addObject:copy];
     }
-    // A new position is given to the copies before they go in, so that it
-    // undoes with them: a copy somewhere else is the usual thing to ask for.
+    // A new position is given to the copies before they go in: a copy
+    // somewhere else is the usual thing to ask for.
     NSMutableDictionary *properties = [arguments[@"WithProperties"] isKindOfClass:[NSDictionary class]] ? [arguments[@"WithProperties"] mutableCopy] : nil;
     CGPoint position;
     if ([NSClassFromString(@"TMAScriptUtilities") getPoint:&position forScriptValue:properties[@"scriptPosition"]]) {
@@ -2166,12 +2498,10 @@ static id IWSImportedMedia(NSURL *url, id root, NSError **error)
         }];
         [properties removeObjectForKey:@"scriptPosition"];
     }
-    id root = IWSDocumentRoot([items[0] info]);
-    IWSOpenGroup(root);
-    IWSInsertInfos(container, copies);
-    for (id copy in copies) IWSSetProperties(IWSProxyForInfo(container, copy), properties, NO);
-    IWSCloseGroup(root);
-    for (id copy in copies) IWSSetProperties(IWSProxyForInfo(container, copy), properties, YES);
+    IWSPerformGrouped(IWSDocumentRoot([items[0] info]), ^{
+        IWSInsertItems(container, copies);
+        for (id copy in copies) IWSSetProperties(IWSProxyForInfo(container, copy), properties);
+    });
     IWSReplyWithInfos(container, copies);
     return nil;
 }
@@ -2728,15 +3058,12 @@ static void IWSCommitConnectionGeometry(id line, id root)
     // The factory connects the line to the two items selected, if they are.
     [line setConnectedFrom:from];
     [line setConnectedTo:to];
-    IWSOpenGroup(root);
-    IWSInsertInfos(self, @[line]);
+    IWSInsertItems(self, @[line]);
     IWSCommitConnectionGeometry(line, root);
     id proxy = IWSProxyForInfo(self, line);
-    if (kind) [proxy setScriptConnectionKind:@(IWSConnectionKinds[kind].code)];
-    IWSSetProperties(proxy, properties, NO);
-    IWSCloseGroup(root);
     if (!proxy) return IWSFail(errAEEventFailed, @"The line couldn't be put there.");
-    IWSSetProperties(proxy, properties, YES);
+    if (kind) [proxy setScriptConnectionKind:@(IWSConnectionKinds[kind].code)];
+    IWSSetProperties(proxy, properties);
     IWSLayOutPage(self);
     return [proxy objectSpecifier];
 }

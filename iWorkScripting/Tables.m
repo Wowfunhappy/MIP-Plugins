@@ -496,22 +496,6 @@ static void IWSClearCells(id range)
     });
 }
 
-// The author of new comments: the name in the General preferences, as one of
-// the document's authors.
-static id IWSAnnotationAuthor(id documentRoot)
-{
-    Class authors = NSClassFromString(@"TSKAnnotationAuthor");
-    NSString *name = [authors defaultAuthorName];
-    if (![name length]) name = NSFullUserName();
-    id storage = [documentRoot annotationAuthorStorage];
-    id author = [storage authorWithName:name];
-    if (!author) {
-        author = [[authors alloc] initWithContext:[documentRoot context] name:name color:[storage nextAuthorColor]];
-        IWSEnqueue(documentRoot, [[NSClassFromString(@"TSKAddAnnotationAuthorCommand") alloc] initWithDocumentRoot:documentRoot annotationAuthor:author]);
-    }
-    return author;
-}
-
 #pragma mark Lists of cells
 
 // A row or column answers with a list of its cells' values, any other range
@@ -2960,6 +2944,13 @@ static void IWSAddCustomFormat(NSDocument *document, IWSCustomFormat *object)
     return [[(id <TSDCommentStorage>)storage text] copy];
 }
 
+- (id)scriptCommentAuthor
+{
+    id cell = IWSCell(self);
+    id storage = cell ? IWSFields(cell)->commentStorage : nil;
+    return [[storage author] name];
+}
+
 - (void)setScriptComment:(id)text
 {
     if (!IWSCanChange(self)) return;
@@ -2976,7 +2967,9 @@ static void IWSAddCustomFormat(NSDocument *document, IWSCustomFormat *object)
     IWSOpenGroup(documentRoot);
     id storage = nil;
     if (!remove) {
-        id author = [current author] ?: IWSAnnotationAuthor(documentRoot);
+        // A comment that is changed keeps its author, as it does when it is
+        // changed by hand.
+        id author = [current author] ?: IWSCurrentAuthor(documentRoot, nil);
         // A line of a comment ends in a line feed, as one typed does.
         storage = [[NSClassFromString(@"TSDCommentStorage") alloc] initWithContext:[tableInfo context] text:IWSNormalizedText(text) creationDate:[NSDate date] author:author];
         // Shown by its marker, without opening the comment's popover.

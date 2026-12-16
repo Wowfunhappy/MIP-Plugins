@@ -45,6 +45,20 @@ static NSString *IWSAuthorName(void)
     return name;
 }
 
+// scripting author, a property of the application: while it is set, what
+// scripts add (comments, cell comments, tracked changes) is by an author of
+// that name, as if a second person had added it, and the author name, and
+// the comments and changes under it, stay as they are. What is done by hand
+// meanwhile is by the author name. It is kept until the app quits, and not
+// saved in the preferences.
+static NSString *IWSScriptingAuthor;
+
+// The name that what a script adds now is by.
+static NSString *IWSCurrentAuthorName(void)
+{
+    return [IWSScriptingAuthor length] ? IWSScriptingAuthor : IWSAuthorName();
+}
+
 // author name, a property of the application. Changing it does what typing
 // a new name in the preferences does: the open documents' comments and
 // changes by the old name are by the new one from then on (each document's
@@ -76,11 +90,31 @@ static NSString *IWSAuthorName(void)
     [[NSNotificationCenter defaultCenter] postNotificationName:@"TSDAnnotationCurrentAuthorNameDidChangeNotification" object:nil userInfo:names];
 }
 
+- (id)scriptScriptingAuthor
+{
+    return IWSScriptingAuthor;
+}
+
+// Missing value, or an empty name, goes back to the author name.
+- (void)setScriptScriptingAuthor:(id)name
+{
+    NSCharacterSet *space = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    if (!name || [name isKindOfClass:[NSNull class]] || ([name isKindOfClass:[NSString class]] && ![[name stringByTrimmingCharactersInSet:space] length])) {
+        IWSScriptingAuthor = nil;
+    } else if ([name isKindOfClass:[NSString class]]) {
+        IWSScriptingAuthor = [name copy];
+    } else {
+        IWSFail(errAECoercionFail, @"The scripting author must be some text, or missing value.");
+    }
+}
+
 @end
 
-// The document's author of that name, added to the document if need be.
-static id IWSAuthor(id root, NSString *name)
+// The document's author of that name, added to the document if need be;
+// with no name, the author of what a script adds now.
+id IWSCurrentAuthor(id root, NSString *name)
 {
+    if (![name isKindOfClass:[NSString class]] || ![name length]) name = IWSCurrentAuthorName();
     id authors = [root annotationAuthorStorage];
     id author = [authors authorWithName:name];
     if (!author) {
@@ -90,11 +124,51 @@ static id IWSAuthor(id root, NSString *name)
     return author;
 }
 
+// The canvas tells iWork's commands whom a new comment or change is by: the
+// author of the name in the preferences. While a script command is carried
+// out with a scripting author set, it is that author, made as the canvas
+// makes the other: with the next of the author colors, by a command that
+// the caller performs.
+@interface IWSScriptingAuthorCanvas : NSObject
+@end
+
+@implementation IWSScriptingAuthorCanvas
+
+- (void)getCurrentAnnotationAuthor:(__autoreleasing id *)author commandToCreateIfNecessary:(__autoreleasing id *)command
+{
+    if (![IWSScriptingAuthor length] || ![NSScriptCommand currentCommand]) {
+        ZKOrig(void, author, command);
+        return;
+    }
+    id root = [(id)self documentRoot], authors = [root annotationAuthorStorage];
+    id found = [authors authorWithName:IWSScriptingAuthor], made = nil;
+    if (!found) {
+        found = [[NSClassFromString(@"TSKAnnotationAuthor") alloc] initWithContext:[root context] name:IWSScriptingAuthor color:[authors nextAuthorColor]];
+        made = [[NSClassFromString(@"TSKAddAnnotationAuthorCommand") alloc] initWithDocumentRoot:root annotationAuthor:found];
+    }
+    if (author) *author = found;
+    if (command) *command = made;
+}
+
+// The same, for what asks for the name first if the preferences have none.
+- (void)getCurrentAnnotationAuthorCreatingIfNecessaryWithCompletionHandler:(void (^)(id command, id author))handler
+{
+    if (![IWSScriptingAuthor length] || ![NSScriptCommand currentCommand]) {
+        ZKOrig(void, handler);
+        return;
+    }
+    id author = nil, command = nil;
+    [self getCurrentAnnotationAuthor:&author commandToCreateIfNecessary:&command];
+    if (handler) handler(command, author);
+}
+
+@end
+
 // author color, a property of documents: the colour of the comments and
-// changes made under the author name in the document, as View > Comments
-// and Changes > Author Color sets it. Each document gives its authors their
-// colours, one of the eight of that menu; the author's flags and highlights
-// are shades of it.
+// changes made under the author name (or the scripting author, while it is
+// set) in the document, as View > Comments and Changes > Author Color sets
+// it. Each document gives its authors their colours, one of the eight of
+// that menu; the author's flags and highlights are shades of it.
 static const FourCharCode IWSAuthorColors[] = { 'IWA0', 'IWA1', 'IWA2', 'IWA3', 'IWA4', 'IWA5', 'IWA6', 'IWA7' };
 
 @interface IWSDocumentAuthorColor : NSObject
@@ -106,7 +180,7 @@ static const FourCharCode IWSAuthorColors[] = { 'IWA0', 'IWA1', 'IWA2', 'IWA3', 
 // comment or change is made in it, or the color is set.
 - (id)scriptAuthorColor
 {
-    NSString *name = [[NSUserDefaults standardUserDefaults] stringForKey:IWSAuthorNameKey];
+    NSString *name = [IWSScriptingAuthor length] ? IWSScriptingAuthor : [[NSUserDefaults standardUserDefaults] stringForKey:IWSAuthorNameKey];
     id author = [[[self documentRoot] annotationAuthorStorage] authorWithName:[name length] ? name : IWSAccountName()];
     if (!author) return nil;
     NSUInteger index = [author p_authorColorIndex];
@@ -122,7 +196,7 @@ static const FourCharCode IWSAuthorColors[] = { 'IWA0', 'IWA1', 'IWA2', 'IWA3', 
     if (index == NSNotFound) { IWSFail(errAECoercionFail, @"The author color must be one of those of the Author Color menu, like yellow color."); return; }
     id root = [self documentRoot];
     IWSPerformGrouped(root, ^{
-        id author = IWSAuthor(root, IWSAuthorName());
+        id author = IWSCurrentAuthor(root, nil);
         id color = [NSClassFromString(@"TSKAnnotationAuthor") authorStorageColorForIndex:index];
         IWSEnqueue(root, [[NSClassFromString(@"TSKSetAnnotationAuthorColorCommand") alloc] initWithContext:[root context] annotationAuthor:author color:color]);
     });
@@ -323,7 +397,7 @@ static id IWSMakeItemComment(NSCreateCommand *command, id item)
     if ([info comment]) return IWSFail(errAEEventFailed, @"The item has a comment already; an item has one at most.");
     NSDictionary *properties = [command resolvedKeyDictionary];
     NSString *name = [properties objectForKey:@"scriptAuthor"], *string = [properties objectForKey:@"scriptText"];
-    id author = IWSAuthor(root, [name isKindOfClass:[NSString class]] && [name length] ? name : IWSAuthorName());
+    id author = IWSCurrentAuthor(root, name);
     NSString *text = [string isKindOfClass:[NSString class]] ? IWSNormalizedText(string) : @"";
     id storage = [[NSClassFromString(@"TSDCommentStorage") alloc] initWithContext:[root context] text:text creationDate:[NSDate date] author:author];
     id comment = [[NSClassFromString(@"TSDDrawableComment") alloc] initWithParent:info storage:storage];
@@ -367,7 +441,7 @@ static id IWSMakeComment(NSCreateCommand *command, id container)
 
     NSDictionary *properties = [command resolvedKeyDictionary];
     NSString *name = [properties objectForKey:@"scriptAuthor"];
-    id author = IWSAuthor(root, [name isKindOfClass:[NSString class]] && [name length] ? name : IWSAuthorName());
+    id author = IWSCurrentAuthor(root, name);
     id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:range];
     IWSEnqueue(root, [[NSClassFromString(@"TSWPApplyHighlightTextCommand") alloc] initWithStorage:storage addTextCommentSelection:selection showComment:NO author:author]);
 
@@ -710,6 +784,7 @@ static BOOL IWSDeleteFootnotes(NSDeleteCommand *command)
     IWSCopyMethods("IWSApplicationAuthor", "TMADesktopApplication");
     IWSCopyMethods("IWSDocumentAuthorColor", "TMADocument");
     IWSAddMethods("IWSAnnotationCanvasController", "TSDInteractiveCanvasController");
+    IWSAddMethods("IWSScriptingAuthorCanvas", "TSDInteractiveCanvasController");
     IWSRegisterCreator('comt', ^id(NSCreateCommand *command, id container) { return IWSMakeComment(command, container); });
     IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL(id command) { return IWSDeleteComments(command); });
     IWSCopyMethods("IWSItemComments", "TMAScriptInfoProxy");

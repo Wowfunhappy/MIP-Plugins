@@ -95,6 +95,16 @@
             </property>
         </class-extension>
 
+        <command name="save as template" code="PgAdSvTm" description="Save the document as a template, as File ▸ Save as Template does: in the Template Chooser (Add to Template Chooser), or in a file (Save…).">
+            <direct-parameter type="document" description="The document."/>
+            <parameter name="in" code="kfil" type="file" optional="yes" description="The file to save the template in, whose name ends in .nmbtemplate. Without it, the template goes in the Template Chooser, with the user's templates.">
+                <cocoa key="File"/>
+            </parameter>
+            <parameter name="name" code="pnam" type="text" optional="yes" description="The name of the template in the Template Chooser. (At first, the document's name.)">
+                <cocoa key="Name"/>
+            </parameter>
+            <result type="file" description="The template file."/>
+        </command>
         <command name="update date fields" code="NmAdUpDF" description="Give every date field of a document the same date, each keeping its date style and time style, as Update All in the pop-over of a date does: in one step. To give them the date of one of them: update date fields document 1 to field date of date field 1 of left header of sheet 1 of document 1.">
             <direct-parameter type="document" description="The document whose date fields are updated (in its sheets' headers and footers and in all its other text)."/>
             <parameter name="to" code="data" type="date" optional="yes" description="The date and time to give them; now if left out, as after Set to Today.">
@@ -158,6 +168,14 @@
         </class-extension>
 
         <class-extension extends="document">
+            <property name="password hint" code="NxPH" access="r" description="The hint to the document's password, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPasswordHint"/>
+            </property>
+            <responds-to command="save as template">
+                <cocoa method="handleSaveAsTemplateScriptCommand:"/>
+            </responds-to>
             <property name="selection" code="sele" description="What is selected in the document's window: a range of a table, for selected cells (a list of ranges, if they are apart); a range of the text of a shape or text item, for selected text; otherwise a list of the selected items of the sheet, which is empty if nothing is selected. Setting it selects cells, text or items, and shows the sheet they are on.">
                 <type type="any"/>
                 <cocoa key="scriptSelection"/>

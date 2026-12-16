@@ -353,6 +353,25 @@ tell application "Numbers"
 			my check("select a word", (selection of D) as text, "in")
 			set selection of D to theText
 			my check("select what was selected", (selection of D) as text, "brave")
+			-- Properties and elements of the selection, directly: as they are of what it refers to.
+			set bold of (selection of D) to true
+			my check("bold of the selection", {bold of (selection of D), bold of word 1 of object text of theShape, bold of word 2 of object text of theShape}, {true, false, true})
+			my check("characters of the selection", {count characters of (selection of D), character 1 of (selection of D)}, {5, "b"})
+			-- Selected text follows its text when a script changes the text before it or in it.
+			set theWords to object text of theShape
+			set word 1 of object text of theShape to (word 1 of theWords) & "XY"
+			my check("selection after a word set before it", {(selection of D) as text, character offset of (get selection of D)}, {"brave", 9})
+			set word 2 of object text of theShape to "bold"
+			my check("selection with its word changed", (selection of D) as text, "bold")
+			set object text of theShape to theWords
+			set selection of D to characters 7 thru 11 of object text of theShape
+			set selection of D to range "A5:B6" of T
+			set value of (selection of D) to 7
+			my check("value of the selection", {value of cell "A5" of T, value of cell "B6" of T, count cells of (selection of D)}, {7.0, 7.0, 4})
+			set value of range "A5:B6" of T to {{"d", 4}, {"e", 5}}
+			set selection of D to {theBox, theShape}
+			set opacity of (selection of D) to 40
+			my check("opacity of the selected items", {opacity of (selection of D), opacity of theBox}, {{40, 40}, 40})
 			set selection of D to {}
 			my check("select nothing", selection of D, {})
 			-- Selecting something of another sheet shows that sheet.
@@ -420,6 +439,7 @@ tell application "Numbers"
 			my check("its cells by their headers", formula of cell "C7" of T contains "Rate $Tax", true)
 			set formula of cell "C8" of T to (get coordinate formula of cell "C7" of T)
 			my check("coordinate formula across sheets, set back", {coordinate formula of cell "C8" of T, formula of cell "C8" of T, value of cell "C8" of T}, {"=B2×Two::Rates::B$2+Three::Rates::$B2", formula of cell "C7" of T, 0.75})
+			my testFileMenu()
 			my check("not brought to the front", frontmost, false)
 		on error message number n
 			close D saving no
@@ -429,3 +449,84 @@ tell application "Numbers"
 	end using terms from
 end tell
 return "OK"
+
+-- File > Set Password and Change Password, saved and encrypted; File >
+-- Advanced > Reduce File Size; and File > Save as Template.
+on testFileMenu()
+	set f to POSIX path of (path to temporary items) & "Numbers Test Password.numbers"
+	set t to POSIX path of (path to temporary items) & "Numbers Test.nmbtemplate"
+	do shell script "rm -rf " & quoted form of f & " " & quoted form of t
+	tell application "Numbers"
+		using terms from script "Numbers Scripting"
+			set E to make new document
+			try
+				my check("no password", {password protected of E, password hint of E}, {false, missing value})
+				change password E to "abc123" hint "letters and numbers"
+				my check("password set", {password protected of E, password hint of E}, {true, "letters and numbers"})
+				try
+					change password E to "x"
+					error "Numbers test, password changed without the old one" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				try
+					change password E to "x" old password "wrong"
+					error "Numbers test, password changed with a wrong old one" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				change password E to "def456" old password "abc123"
+				my check("password changed, hint kept", {password protected of E, password hint of E}, {true, "letters and numbers"})
+				save E in POSIX file f
+				set E to document 1
+				my check("saved encrypted", do shell script "cat " & quoted form of (f & "/.iwph"), "letters and numbers")
+				remove password E old password "def456"
+				my check("password removed", {password protected of E, password hint of E}, {false, missing value})
+				save E
+				my check("saved plain", do shell script "test -e " & quoted form of (f & "/.iwph") & " && echo encrypted || echo plain", "plain")
+
+				-- A picture far bigger than it is shown.
+				set I to make new image at sheet 1 of E with properties {file:POSIX file "/Library/Desktop Pictures/Zebras.jpg", position:{100, 300}, width:120}
+				set saved to reduce file size E
+				if saved ≤ 0 then error "Numbers test, reduce file size: nothing saved"
+				my check("reduced already", reduce file size E, 0)
+				my check("image as it was", width of I, 120)
+
+				set theFile to save as template E in POSIX file t
+				my check("template file", {POSIX path of theFile, (do shell script "test -d " & quoted form of t & " && echo yes")}, {t, "yes"})
+				try
+					save as template E in POSIX file f
+					error "Numbers test, template file without .nmbtemplate" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				try
+					save as template E name "a/b"
+					error "Numbers test, template name with a slash" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				set theTemplate to save as template E name "Numbers Test Template"
+				try
+					my check("template in the Template Chooser", name of every template whose name is "Numbers Test Template", {"Numbers Test Template"})
+					try
+						save as template E name "Numbers Test Template"
+						error "Numbers test, second template of the same name" number 9999
+					on error message number n
+						if n is 9999 then error message
+					end try
+				on error message number n
+					do shell script "rm -rf " & quoted form of POSIX path of theTemplate
+					error message number n
+				end try
+				do shell script "rm -rf " & quoted form of POSIX path of theTemplate
+			on error message number n
+				close E saving no
+				do shell script "rm -rf " & quoted form of f & " " & quoted form of t
+				error message number n
+			end try
+			close E saving no
+		end using terms from
+	end tell
+	do shell script "rm -rf " & quoted form of f & " " & quoted form of t
+end testFileMenu

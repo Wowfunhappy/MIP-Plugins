@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd"
+[
+    <!ELEMENT class (cocoa?, access-group*, type?, (contents | documentation | element | property | responds-to | synonym | xref)*)>
+]>
+<dictionary title="iWork Scripting Terminology">
+    <suite name="Document File" code="iWdF" description="What the File menu does to a document, in every iWork app: its password and the size of its file. (Save as Template, Keynote's Save Theme, is in each app's own suite.)">
+
+        <command name="change password" code="PgAdChPw" description="Give the document a password that it asks for when it is opened, as File ▸ Set Password does, or change the one it has (File ▸ Change Password). It takes effect when the document is next saved. The password isn't put in the keychain.">
+            <direct-parameter type="document" description="The document."/>
+            <parameter name="to" code="IWpT" type="text" description="The new password.">
+                <cocoa key="To"/>
+            </parameter>
+            <parameter name="old password" code="IWpO" type="text" optional="yes" description="The password the document has, if it has one.">
+                <cocoa key="OldPassword"/>
+            </parameter>
+            <parameter name="hint" code="IWpH" type="text" optional="yes" description="A hint to the password. (At first, the hint the document had, if any.)">
+                <cocoa key="Hint"/>
+            </parameter>
+        </command>
+        <command name="remove password" code="PgAdRmPw" description="Stop the document asking for a password, as Remove Password in File ▸ Change Password does. It takes effect when the document is next saved.">
+            <direct-parameter type="document" description="The document."/>
+            <parameter name="old password" code="IWpO" type="text" description="The password the document has.">
+                <cocoa key="OldPassword"/>
+            </parameter>
+        </command>
+        <command name="reduce file size" code="PgAdRdFS" description="Make the document's file smaller, as File ▸ Reduce File Size does: lower the resolution of its images to the size they are shown at, and leave out the parts of its movies and sounds that are trimmed away. One undo step.">
+            <direct-parameter type="document" description="The document."/>
+            <result type="integer" description="About how many bytes are saved: 0 if all of its media is at its best size already."/>
+        </command>
+
+        <class-extension extends="document">
+            <property name="password protected" code="IWpP" type="boolean" access="r" description="Does the document ask for a password when it is opened? (After change password or remove password, what it will do once it is saved.)">
+                <cocoa key="scriptPasswordProtected"/>
+            </property>
+            <responds-to command="change password">
+                <cocoa method="handleChangePasswordScriptCommand:"/>
+            </responds-to>
+            <responds-to command="remove password">
+                <cocoa method="handleRemovePasswordScriptCommand:"/>
+            </responds-to>
+            <responds-to command="reduce file size">
+                <cocoa method="handleReduceFileSizeScriptCommand:"/>
+            </responds-to>
+        </class-extension>
+
+    </suite>
+</dictionary>

@@ -2116,149 +2116,23 @@ static BOOL IWSDeleteTablesOfContents(NSDeleteCommand *command)
     return YES;
 }
 
-#pragma mark - File menu
+#pragma mark - The inspector of a new window
 
-// File > Set Password, Change Password (and its Remove Password), Reduce
-// File Size and Save as Template, without their sheets and panels. Like the
-// panels, these change the document as it is open: the password is used
-// when it is next saved, and isn't undone with Undo.
-@interface IWSPagesDocumentFile : NSObject
+// A document made by "make new document" takes the view state of its
+// template, which has the inspector showing and no pane of it (Format or
+// Document) chosen; the window's inspector then says "Nothing selected",
+// whatever is selected, till Format is clicked twice. (A document made
+// from the template chooser has no view state, and shows Format.) An
+// inspector that shows keeps the pane the window starts with.
+@interface IWSPagesCanvasViewState : NSObject
 @end
 
-@implementation IWSPagesDocumentFile
+@implementation IWSPagesCanvasViewState
 
-- (BOOL)scriptPasswordProtected
+- (void)archivedViewState:(id)viewState setSelectedInspectorSwitchSegmentIdentifier:(NSString *)identifier
 {
-    return [self encryptionKey] != nil;
-}
-
-- (id)scriptPasswordHint
-{
-    NSString *hint = [self documentPasswordHint];
-    return [self encryptionKey] && [hint length] ? hint : nil;
-}
-
-// As the panel does, the key that the old password makes with the salt of
-// the document's key is compared with that key.
-- (BOOL)iws_checkOldPassword:(id)old
-{
-    id key = [self encryptionKey];
-    if (!key) return YES;
-    if (![old isKindOfClass:[NSString class]]) {
-        IWSFail(errAEEventFailed, @"The document has a password: give it as the old password.");
-        return NO;
-    }
-    id given = [[NSClassFromString(@"SFUCryptoKey") alloc] initAes128KeyFromPassphrase:old withIterationCountAndSaltDataFromCryptoKey:key];
-    if (!given || [given keyLength] != [key keyLength] || memcmp([given keyData], [key keyData], (size_t)[key keyLength]) != 0) {
-        IWSFail(errAEEventFailed, @"The old password isn’t the document’s password.");
-        return NO;
-    }
-    return YES;
-}
-
-// change password document 1 to "…" [old password "…"] [hint "…"]: Set
-// Password, or Change Password for a document that has one. The password
-// isn't put in the keychain. A new password keeps the hint there was,
-// unless another is given.
-- (id)handleChangePasswordScriptCommand:(NSScriptCommand *)command
-{
-    NSDictionary *arguments = [command evaluatedArguments];
-    NSString *password = arguments[@"To"];
-    id hint = arguments[@"Hint"];
-    if (![password isKindOfClass:[NSString class]] || ![password length]) return IWSFail(errAEEventFailed, @"The new password is some text, of one character or more.");
-    if (hint && ![hint isKindOfClass:[NSString class]]) return IWSFail(errAECoercionFail, @"The hint is some text.");
-    if (![self iws_checkOldPassword:arguments[@"OldPassword"]]) return nil;
-    NSString *keptHint = [self encryptionKey] ? [self documentPasswordHint] : nil;
-    [self setEncryptionKeyWithPassphrase:password updateKeychain:NO];
-    [self setDocumentPasswordHint:hint ?: keptHint ?: @""];
-    return nil;
-}
-
-// remove password document 1 old password "…": Change Password's
-// Remove Password, which also takes the password out of the keychain.
-- (id)handleRemovePasswordScriptCommand:(NSScriptCommand *)command
-{
-    if (![self encryptionKey]) return nil;
-    if (![self iws_checkOldPassword:[command evaluatedArguments][@"OldPassword"]]) return nil;
-    [self setEncryptionKeyWithPassphrase:nil updateKeychain:YES];
-    [self setDocumentPasswordHint:nil];
-    return nil;
-}
-
-// Runs the run loop until a block that something else calls back says it
-// is done, or a minute has gone by.
-static BOOL IWSWaitUntil(BOOL (^done)(void))
-{
-    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:60];
-    while (!done() && [limit timeIntervalSinceNow] > 0) {
-        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
-    }
-    return done();
-}
-
-// reduce file size document 1: what the menu item does once its alert is
-// answered with Reduce: lower the resolution of images to the size they are
-// shown at, and leave out the parts of movies and sounds that are trimmed
-// away. One undo step. The answer is about how many bytes are saved, 0 if
-// all the media is at its best size already.
-- (id)handleReduceFileSizeScriptCommand:(NSScriptCommand *)command
-{
-    id root = [self documentRoot];
-    id controller = [[NSClassFromString(@"TSDReduceFileSizeController") alloc] initWithInteractiveCanvasController:[self interactiveCanvasControllerForInfoProxy:nil]];
-    if (!controller) return IWSFail(errAEEventFailed, @"The file size can’t be reduced.");
-    __block BOOL finished = NO;
-    [controller beginReductionForInfos:nil withCompletionHandler:^{ finished = YES; }];
-    if (!IWSWaitUntil(^BOOL { return finished; })) {
-        [controller cancel];
-        return IWSFail(errAEEventFailed, @"Reducing the file size took too long, and was stopped.");
-    }
-    NSArray *commands = [controller commandsToReduce];
-    if (![commands count]) return @0;
-    IWSPerformGrouped(root, ^{
-        for (id reduction in commands) IWSEnqueue(root, reduction);
-    });
-    return @([controller cumulativeSizeReduction]);
-}
-
-// save as template document 1 [in file] [name "…"]: Save as Template's
-// Save…, to the file given, or its Add to Template Chooser, under the name
-// given (else the document's), without opening the Template Chooser. The
-// answer is the template file.
-- (id)handleSaveAsTemplateScriptCommand:(NSScriptCommand *)command
-{
-    NSDictionary *arguments = [command evaluatedArguments];
-    NSURL *file = arguments[@"File"];
-    id name = arguments[@"Name"];
-    id saver = [[NSClassFromString(@"TMATemplateSaveController") alloc] initWithDocument:self];
-    if (!saver) return IWSFail(errAEEventFailed, @"The document can’t be saved as a template.");
-    BOOL toChooser = !file;
-    if (file && ![file isKindOfClass:[NSURL class]]) return IWSFail(errAECoercionFail, @"Give the file to save the template in as a file: in POSIX file \"…\".");
-    if (name && (![name isKindOfClass:[NSString class]] || ![name length] || [name rangeOfString:@"/"].location != NSNotFound || [name rangeOfString:@":"].location != NSNotFound)) return IWSFail(errAECoercionFail, @"The name of a template is some text without slashes or colons.");
-    if (toChooser) {
-        NSURL *directory = [[NSClassFromString(@"TSATemplateManager") sharedManager] userTemplateDirectoryURL];
-        if (![directory checkResourceIsReachableAndReturnError:NULL] && ![[NSFileManager defaultManager] createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:NULL]) {
-            return IWSFail(errAEEventFailed, @"The folder of the Template Chooser’s templates can’t be made.");
-        }
-        file = [saver uniqueTemplateURLInDirectoryURL:directory];
-        if (name) {
-            file = [directory URLByAppendingPathComponent:[name stringByAppendingPathExtension:[file pathExtension]]];
-            if ([file checkResourceIsReachableAndReturnError:NULL]) return IWSFail(errAEEventFailed, @"There is a template named “%@” already.", name);
-        }
-    } else {
-        // Pages may write to the file the script names, and only to that,
-        // so the name has to be right as given.
-        NSString *extension = [[saver uniqueTemplateURLInDirectoryURL:[file URLByDeletingLastPathComponent]] pathExtension];
-        if ([extension length] && ![[[file pathExtension] lowercaseString] isEqualToString:extension]) return IWSFail(errAEEventFailed, @"The name of a template file ends in “.%@”.", extension);
-    }
-    __block BOOL finished = NO, saved = NO;
-    [saver saveToURL:file completion:^(BOOL success) {
-        saved = success;
-        finished = YES;
-    }];
-    IWSWaitUntil(^BOOL { return finished; });
-    if (!saved) return IWSFail(errAEEventFailed, @"The template couldn’t be saved.");
-    if (toChooser) [[NSClassFromString(@"TSATemplateManager") sharedManager] invalidateUserTemplates];
-    return file;
+    if (!identifier && ![self macInspectorHidden]) identifier = [self macSelectedInspectorSwitchSegmentIdentifier];
+    ZKOrig(void, viewState, identifier);
 }
 
 @end
@@ -2296,7 +2170,7 @@ static BOOL IWSWaitUntil(BOOL (^done)(void))
     IWSSectionMasterClass();
     IWSCopyMethods("IWSSectionMasters", "TPSection");
     IWSCopyMethods("IWSPageSectionMaster", "TPPageScriptInfoProxy");
-    IWSCopyMethods("IWSPagesDocumentFile", "TPMacDocument");
+    IWSAddMethods("IWSPagesCanvasViewState", "TPInteractiveCanvasController");
 }
 
 @end

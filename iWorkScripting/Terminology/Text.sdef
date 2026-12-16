@@ -504,10 +504,15 @@
             <property name="author name" code="PAuN" type="text" description="The name that new comments, and in Pages tracked changes, are made under: the Author of the General preferences. Changing it changes the author of the comments and changes that open documents have under the old name, as the preferences do; to make a comment by someone else, give its author.">
                 <cocoa key="scriptAuthorName"/>
             </property>
+            <property name="scripting author" code="PAuS" description="The name that comments, cell comments and tracked changes made by scripts are by while it is set, or missing value (the default) for the author name. What scripts add is then by a second author, with a color of its own in each document; the author name, the comments and changes under it, and what is done by hand meanwhile, stay as they are. A comment that is changed keeps its author, as it does in the window. It is not saved: it is missing value again once the app has quit.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptScriptingAuthor"/>
+            </property>
         </class-extension>
 
         <class-extension extends="document" description="Whose comments are in which color.">
-            <property name="author color" code="IWAc" description="The color of the comments and changes made under the author name in the document, as View &gt; Comments and Changes &gt; Author Color sets it, or missing value if the document has none by that name yet. Each document gives its authors their own colors.">
+            <property name="author color" code="IWAc" description="The color of the comments and changes made under the author name (or the scripting author, while it is set) in the document, as View &gt; Comments and Changes &gt; Author Color sets it, or missing value if the document has none by that name yet. Each document gives its authors their own colors.">
                 <type type="author color kind"/>
                 <type type="missing value"/>
                 <cocoa key="scriptAuthorColor"/>

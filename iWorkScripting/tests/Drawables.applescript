@@ -42,6 +42,7 @@ on run
 		try
 			my testItems(theDocument)
 			my testMoreItems(theDocument)
+			my testQuiet(theDocument, imagePath)
 		on error message number errorNumber
 			close theDocument saving no
 			error message number errorNumber
@@ -50,6 +51,46 @@ on run
 	end tell
 	return "OK"
 end run
+
+-- Making, resizing, turning, moving and locking items, on the slide shown, another or a master slide, leaves the
+-- current slide and the selection where they were.
+on testQuiet(theDocument, imagePath)
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			set theSlide to make new slide at end of slides of theDocument
+			set other to make new slide at end of slides of theDocument
+			set current slide of theDocument to theSlide
+			set theSelection to selection of theDocument
+			repeat with theContainer in {theSlide, other, base slide of other}
+				tell theContainer
+					set s1 to make new shape with properties {position:{100, 300}, width:90, height:60}
+					make new text item with properties {object text:"Hi", position:{300, 300}, width:150}
+					make new image with properties {file:POSIX file imagePath, position:{60, 420}, width:100}
+					make new line with properties {start point:{10, 600}, end point:{200, 620}}
+					make new line
+					make new table with properties {row count:3, column count:3, position:{40, 650}}
+					make new chart with properties {position:{300, 450}, width:200}
+					set s2 to make new shape with properties {position:{400, 600}}
+					make new line with properties {connected from:s1, connected to:s2}
+					set theGroup to make new group at theContainer with data {s1, s2}
+					move every iWork item of theGroup to theContainer
+				end tell
+				my check("selection kept: making", {selection of theDocument, current slide of theDocument}, {theSelection, theSlide})
+				set theShape to last shape of theContainer
+				set width of theShape to 120
+				set height of theShape to 80
+				set rotation of theShape to 30
+				set position of theShape to {110, 310}
+				set locked of theShape to true
+				set locked of theShape to false
+				set properties of theShape to {width:100, height:70, rotation:0, position:{100, 300}}
+				duplicate theShape
+				my check("selection kept: changes", {selection of theDocument, current slide of theDocument}, {theSelection, theSlide})
+				my check("changed", {width, height, rotation, position} of theShape, {100, 70, 0, {100, 300}})
+			end repeat
+		end using terms from
+	end tell
+end testQuiet
 
 on testItems(theDocument)
 	tell application "Keynote"
@@ -84,6 +125,39 @@ on testItems(theDocument)
 			on error message number errorNumber
 				if errorNumber is not -10000 then error message number errorNumber
 			end try
+
+			-- The fill of cells and charts: advanced gradients and images, and the kind of fill.
+			set gradient stops of theShape to {{color:{65535, 0, 0}, location:0}, {color:{65535, 65535, 0}, location:40, midpoint:30}, {color:{0, 0, 65535}, location:100, opacity:50}}
+			my check("advanced gradient", {background fill type of theShape, gradient type of theShape, count of gradient stops of theShape}, {advanced gradient fill, linear, 3})
+			my check("stop", {location, midpoint, opacity} of item 2 of (get gradient stops of theShape), {40.0, 30.0, 100})
+			my check("stop opacity", opacity of item 3 of (get gradient stops of theShape), 50)
+			set gradient type of theShape to radial
+			my check("radial gradient", gradient type of theShape, radial)
+			set fill image of theShape to POSIX file "/Library/Desktop Pictures/Galaxy.jpg"
+			my check("image fill", {background fill type of theShape, image fill type of theShape, image scale of theShape, image tint color of theShape}, {image fill, scale fill, missing value, missing value})
+			set theFillImage to fill image of theShape
+			-- iWork keeps a smaller copy of a large picture, named after it.
+			my check("fill image file", (POSIX path of theFillImage) contains "/Galaxy", true)
+			set image fill type of theShape to tile
+			set image scale of theShape to 50
+			set image tint color of theShape to {0, 65535, 0}
+			set image tint opacity of theShape to 40
+			my check("advanced image fill", {background fill type of theShape, image fill type of theShape, image scale of theShape, image tint opacity of theShape}, {advanced image fill, tile, 50, 40})
+			my checkColor("image tint color", image tint color of theShape, {0, 65535, 0})
+			set background fill type of theShape to color fill
+			my check("back to a color", {background fill type of theShape, fill image of theShape, gradient stops of theShape}, {color fill, missing value, missing value})
+			set background fill type of theShape to no fill
+			my check("no fill again", {background fill type of theShape, fill color of theShape}, {no fill, missing value})
+			try
+				set image scale of theShape to 50
+				error "Drawables test failed: image scale without an image accepted"
+			on error message number errorNumber
+				if errorNumber is not -10000 then error message number errorNumber
+			end try
+			set theTextItem to make new text item at theSlide with properties {object text:"Filled"}
+			set gradient stops of theTextItem to {{color:{65535, 0, 0}}, {color:{0, 0, 65535}}}
+			my check("text item gradient", {background fill type of theTextItem, location of item 2 of (get gradient stops of theTextItem)}, {advanced gradient fill, 100.0})
+			delete theTextItem
 		
 			-- Stroke
 			repeat with aType in {solid, short dash, medium dash, long dash, round dash, calligraphy, chalk, dry brush, feathered brush, pen, no stroke}

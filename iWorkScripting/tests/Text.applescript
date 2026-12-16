@@ -558,6 +558,10 @@ on testMaking(D)
 			my check("tab stops in the properties", tab stops of (get properties of paragraph 1 of body text of D), {{position:100.0, alignment:left}, {position:250.5, alignment:decimal}, {position:400.0, alignment:right, leader:"."}})
 			set tab stops of paragraph 1 of body text of D to {{position:72, alignment:center}}
 			my check("tab stops replaced", tab stops of paragraph 1 of body text of D, {{position:72.0, alignment:center}})
+			-- Those of another paragraph, as a script reads them: a list of records.
+			set tab stops of paragraph 2 of body text of D to tab stops of paragraph 1 of body text of D
+			my check("tab stops copied", tab stops of paragraph 2 of body text of D, {{position:72.0, alignment:center}})
+			set tab stops of paragraph 2 of body text of D to {}
 			try
 				set tab stops of paragraph 1 of body text of D to {{alignment:right}}
 				my refused("tab stop without a position")

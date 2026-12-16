@@ -645,6 +645,11 @@
                 <type type="missing value"/>
                 <cocoa key="scriptComment"/>
             </property>
+            <property name="comment author" code="TbCA" access="r" description="Who the comment on the cell is by, or missing value if there is none.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptCommentAuthor"/>
+            </property>
             <property name="object text" code="pDTx" type="rich text" description="The text of the cell as rich text: its words, paragraphs and attribute runs, with formatting that can differ from one part to another, links, and line and paragraph breaks. Each change is made as if typed in the cell, and so is one step for Undo. Formatting all of the text formats the cell, which keeps its value (a number stays one); otherwise text that has no formatting of its own goes back into the cell as plain text, as typed. (The value of the cell is this text, without the formatting.) Setting it replaces the text, which takes the formatting of the start of the old.">
                 <cocoa key="scriptObjectText"/>
             </property>

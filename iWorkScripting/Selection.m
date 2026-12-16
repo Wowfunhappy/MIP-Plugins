@@ -120,6 +120,218 @@ static NSArray *IWSObjectsOfSelectionValue(id value, NSInsertionPosition *positi
     return [value isKindOfClass:[NSArray class]] ? value : @[value];
 }
 
+#pragma mark Properties of the selection
+
+// "bold of selection of document 1", "word 1 of selection of document 1",
+// "set font of selection of document 1 to …", "count cells of selection of
+// document 1".
+//
+// The selection is a property whose value is a reference (or a list of
+// them), which is what "get selection" answers. It is given as the
+// reference's descriptor, for Cocoa has no other way to answer a property
+// of type any with a reference, or with a place in text. A script that asks
+// for a property or element of it then fails in Cocoa, twice over:
+// - Cocoa turns the codes of "bold of …" into keys with the class
+//   description of what "…" is, and a property of type any has none: the
+//   event is refused ("Can't make … into type specifier");
+// - the descriptor would be the container of what is asked for, and a
+//   descriptor has no bold.
+// AppleScript's rule is that a reference that is the container of another
+// is evaluated: "bold of sel" works once "set sel to selection of document
+// 1" has evaluated it, and sends "bold of characters 7 thru 11 of body text
+// of document 1". So it is here, in the app:
+// - a property of type any whose value is a reference has the class of
+//   what it refers to (for a list, the nearest class of them all);
+// - before a command is run, such a property, where it is the container of
+//   another in what the command is sent to or given, is replaced with the
+//   reference it gives: the command is the one the two steps send; and so
+//   is a command other than get and set that is sent to the property;
+// - a list of references, which isn't one reference, gives the objects it
+//   refers to as the containers, as "every shape of page 1" does.
+
+// The value of a property of type any, as it is, if the specifier is of
+// one; nil otherwise.
+static id IWSValueOfAnyProperty(NSScriptObjectSpecifier *specifier)
+{
+    if (![specifier isKindOfClass:[NSPropertySpecifier class]]) return nil;
+    NSString *key = [specifier key];
+    if (![[[specifier containerClassDescription] typeForKey:key] isEqualToString:@"any"]) return nil;
+    id container = [[specifier containerSpecifier] objectsByEvaluatingSpecifier];
+    if (!container || [container isKindOfClass:[NSArray class]] || ![container respondsToSelector:NSSelectorFromString(key)]) return nil;
+    return [container valueForKey:key];
+}
+
+// The references a value is: a reference, or a list of one or more; nil
+// for any other value.
+static NSArray *IWSReferencesInValue(id value)
+{
+    if (![value isKindOfClass:[NSAppleEventDescriptor class]]) return nil;
+    NSAppleEventDescriptor *descriptor = value;
+    if ([descriptor descriptorType] == typeObjectSpecifier) {
+        id reference = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:descriptor];
+        return reference ? @[reference] : nil;
+    }
+    if ([descriptor descriptorType] != typeAEList || [descriptor numberOfItems] == 0) return nil;
+    NSMutableArray *references = [NSMutableArray array];
+    for (NSInteger index = 1; index <= [descriptor numberOfItems]; index++) {
+        NSAppleEventDescriptor *item = [descriptor descriptorAtIndex:index];
+        id reference = [item descriptorType] == typeObjectSpecifier ? [NSScriptObjectSpecifier objectSpecifierWithDescriptor:item] : nil;
+        if (!reference) return nil;
+        [references addObject:reference];
+    }
+    return references;
+}
+
+static BOOL IWSIsOfClassDescription(NSScriptClassDescription *description, NSScriptClassDescription *ancestor)
+{
+    for (; description; description = [description superclassDescription]) {
+        if ([description appleEventCode] == [ancestor appleEventCode]) return YES;
+    }
+    return NO;
+}
+
+// What the command is sent to or given: where a property of type any that
+// is a reference is the container of another, the reference takes its
+// place. YES if one did.
+static BOOL IWSReplaceReferenceContainers(id specifier)
+{
+    if (![specifier isKindOfClass:[NSScriptObjectSpecifier class]]) return NO;
+    BOOL replaced = NO;
+    for (NSScriptObjectSpecifier *child = specifier; [child containerSpecifier]; child = [child containerSpecifier]) {
+        NSArray *references = IWSReferencesInValue(IWSValueOfAnyProperty([child containerSpecifier]));
+        if ([references count] != 1) continue;
+        [child setContainerSpecifier:references[0]];
+        replaced = YES;
+    }
+    return replaced;
+}
+
+@interface IWSReferenceCommand : NSObject
+@end
+
+@implementation IWSReferenceCommand
+
+- (id)executeCommand
+{
+    NSScriptCommand *command = (NSScriptCommand *)self;
+    // Delete, duplicate, move and set keep what they are sent to apart: the
+    // last part as a key specifier, the rest as the receivers. Put together,
+    // it is what the script gave, and it is given back as that.
+    NSScriptObjectSpecifier *receivers = [command receiversSpecifier];
+    NSScriptObjectSpecifier *key = [command respondsToSelector:@selector(keySpecifier)] ? [(NSSetCommand *)command keySpecifier] : nil;
+    BOOL apart = key && receivers && ![key containerSpecifier];
+    if (apart) [key setContainerSpecifier:receivers];
+    NSScriptObjectSpecifier *target = key ?: receivers;
+    BOOL replaced = NO;
+    // "count characters of selection of document 1", "delete selection of
+    // document 1": a command other than get and set, which are about the
+    // property itself, is sent to what it refers to.
+    NSArray *references = nil;
+    if (![command isKindOfClass:[NSGetCommand class]] && ![command isKindOfClass:[NSSetCommand class]]) {
+        references = IWSReferencesInValue(IWSValueOfAnyProperty(target));
+        if ([references count] == 1) {
+            target = references[0];
+            replaced = YES;
+        }
+    }
+    if (IWSReplaceReferenceContainers(target)) replaced = YES;
+    if (replaced) [command setReceiversSpecifier:target];
+    else if (apart) [key setContainerSpecifier:nil];
+    for (id argument in [[command arguments] allValues]) IWSReplaceReferenceContainers(argument);
+    BOOL eachOnItsOwn = [command isKindOfClass:[NSDeleteCommand class]] || [command isKindOfClass:[NSCloneCommand class]] || [command isKindOfClass:[NSMoveCommand class]];
+    if ([references count] > 1 && eachOnItsOwn) return [self iws_performForEachReference:references];
+    return ZKOrig(id);
+}
+
+// "delete selection of document 1" with several items selected: the
+// command is performed for each of them, in one step for Undo; a delete
+// from the last, so that deleting one doesn't change the references to
+// those before it. The answer is a list of the answers (references to the
+// copies, for duplicate).
+- (id)iws_performForEachReference:(NSArray *)references
+{
+    NSScriptCommand *command = (NSScriptCommand *)self;
+    id first = [[references firstObject] objectsByEvaluatingSpecifier];
+    if ([first isKindOfClass:[NSArray class]]) first = [first firstObject];
+    id root = first ? IWSDocumentRootForScriptObject(first) : nil;
+    if (!root) return IWSFail(errAENoSuchObject, @"What is selected can't be found.");
+    BOOL fromLast = [command isKindOfClass:[NSDeleteCommand class]];
+    NSMutableArray *results = [NSMutableArray array];
+    // The plugin's duplicate and move answer with the reply itself.
+    NSAppleEventDescriptor *reply = [[NSAppleEventManager sharedAppleEventManager] currentReplyAppleEvent];
+    NSAppleEventDescriptor *replies = [NSAppleEventDescriptor listDescriptor];
+    IWSOpenGroup(root);
+    for (NSScriptObjectSpecifier *reference in fromLast ? [references reverseObjectEnumerator] : [references objectEnumerator]) {
+        [command setReceiversSpecifier:reference];
+        id result = [command performDefaultImplementation];
+        if ([command scriptErrorNumber] != noErr) break;
+        if (result) [results insertObject:result atIndex:fromLast ? 0 : [results count]];
+        NSAppleEventDescriptor *answer = [reply paramDescriptorForKeyword:keyDirectObject];
+        if (!answer) continue;
+        if ([answer descriptorType] != typeAEList) [replies insertDescriptor:answer atIndex:0];
+        for (NSInteger index = 1; [answer descriptorType] == typeAEList && index <= [answer numberOfItems]; index++) [replies insertDescriptor:[answer descriptorAtIndex:index] atIndex:0];
+        [reply removeParamDescriptorWithKeyword:keyDirectObject];
+    }
+    IWSCloseGroup(root);
+    if ([replies numberOfItems] && ![results count]) [reply setParamDescriptor:replies forKeyword:keyDirectObject];
+    return [results count] ? results : nil;
+}
+
+@end
+
+@interface IWSReferenceContainer : NSObject
+@end
+
+@implementation IWSReferenceContainer
+
+- (id)objectsByEvaluatingWithContainers:(id)containers
+{
+    id result = ZKOrig(id, containers);
+    if (![(NSScriptObjectSpecifier *)self childSpecifier]) return result;
+    NSArray *references = IWSReferencesInValue(result);
+    if (!references) return result;
+    NSMutableArray *objects = [NSMutableArray array];
+    for (NSScriptObjectSpecifier *reference in references) {
+        id object = [reference objectsByEvaluatingSpecifier];
+        if (!object) return result;
+        [objects addObject:object];
+    }
+    return [objects count] == 1 ? objects[0] : objects;
+}
+
+// A list of references as the container of a property: the property has a
+// value for each, a list, as for the items of an element specifier. (Cocoa
+// asks each container of what a command gets, with this method of its own,
+// whether the answer is one value or a list.)
+- (BOOL)_specifiesMultipleObjectsPerContainer
+{
+    if ([(NSScriptObjectSpecifier *)self childSpecifier] && [IWSReferencesInValue(IWSValueOfAnyProperty((NSScriptObjectSpecifier *)self)) count] > 1) return YES;
+    return ZKOrig(BOOL);
+}
+
+- (NSScriptClassDescription *)keyClassDescription
+{
+    static BOOL finding;
+    NSScriptClassDescription *description = ZKOrig(NSScriptClassDescription *);
+    if (description || finding) return description;
+    finding = YES;
+    for (NSScriptObjectSpecifier *reference in IWSReferencesInValue(IWSValueOfAnyProperty((NSScriptObjectSpecifier *)self))) {
+        NSScriptClassDescription *each = [reference keyClassDescription];
+        if (!description) description = each;
+        while (description && !IWSIsOfClassDescription(each, description)) description = [description superclassDescription];
+    }
+    finding = NO;
+    return description;
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSReferenceContainer", "NSPropertySpecifier");
+    IWSAddMethods("IWSReferenceCommand", "NSScriptCommand");
+}
+
+@end
+
 #pragma mark - Pages
 
 @interface IWSPagesSelection : NSObject
@@ -178,12 +390,14 @@ static id IWSPagesTextForStorage(id document, id storage)
             if (selected) return selected;
         }
     }
-    // The items, in the order they have on their pages.
-    NSSet *infos = [[[controller canvasEditor] selection] infos];
+    // The items, in the order they have on their pages; then those inline
+    // in the text, which are items of the document and of no page.
+    NSMutableSet *infos = [[[[controller canvasEditor] selection] infos] mutableCopy];
     NSAppleEventDescriptor *items = [NSAppleEventDescriptor listDescriptor];
-    for (id page in [self scriptAllPages]) {
+    for (id page in [[self scriptAllPages] arrayByAddingObject:self]) {
         for (id proxy in [page scriptAllItems]) {
             if (![infos containsObject:[proxy info]]) continue;
+            [infos removeObject:[proxy info]];
             id item = IWSItemForInfo(@[page], [proxy info]) ?: proxy;
             NSAppleEventDescriptor *specifier = [[item objectSpecifier] descriptor];
             if (specifier) [items insertDescriptor:specifier atIndex:0];
@@ -228,11 +442,13 @@ static id IWSPagesTextForStorage(id document, id storage)
     } else if ([first isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")] && [objects count] == 1) {
         [[first tableInfoProxy] setScriptSelection:first];
     } else {
+        // An item inline in the text is selected as a click selects it: as
+        // an item, with the handles it has there.
         NSMutableSet *infos = [NSMutableSet set];
         for (id object in objects) {
             BOOL isItem = [object isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] && ![object isKindOfClass:NSClassFromString(@"TPPageScriptInfoProxy")];
-            if (!isItem || [[object info] isInlineWithText]) {
-                IWSFail(errAEEventFailed, @"The selection is set to text, a place in text, a range of a table, items that aren’t inline, or an empty list.");
+            if (!isItem) {
+                IWSFail(errAEEventFailed, @"The selection is set to text, a place in text, a range of a table, items, or an empty list.");
                 return;
             }
             [infos addObject:[object info]];

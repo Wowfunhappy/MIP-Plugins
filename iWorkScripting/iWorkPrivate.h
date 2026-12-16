@@ -614,6 +614,7 @@ typedef struct {
 - (id)copyWithContext:(id)context;
 - (id)commandToFlipWithOrientation:(int)orientation;
 - (id)owningAttachmentNoRecurse;
+- (BOOL)isLockable;
 // TSDStyledInfo (TSDShapeInfo, TSDMediaInfo)
 - (id)commandForSettingBoxedValue:(id)value forProperty:(int)property;
 // TSDShapeInfo
@@ -651,6 +652,10 @@ typedef struct {
 - (void)setSize:(CGSize)size;
 - (void)setAngle:(CGFloat)angle;
 - (void)setTransformedBoundsOrigin:(CGPoint)origin;
+- (id)initWithPosition:(CGPoint)position size:(CGSize)size widthValid:(BOOL)widthValid heightValid:(BOOL)heightValid horizontalFlip:(BOOL)horizontalFlip verticalFlip:(BOOL)verticalFlip angle:(CGFloat)angle;
+- (void)setCenter:(CGPoint)center;
+// TSDMutableInfoGeometry: a width of the item's own, not fitted to its text
+- (void)setWidthValid:(BOOL)valid;
 // TSDLayout and subclasses
 - (id)inspectorGeometry;
 - (BOOL)supportsInspectorPositioning;
@@ -761,6 +766,8 @@ typedef struct {
 - (CGFloat)cornerRadius;
 - (void)setCornerRadius:(CGFloat)radius;
 - (CGFloat)maxCornerRadius;
+- (CGPoint)minPointValue;
+- (CGPoint)maxPointValue;
 - (id)bezierPathWithoutFlips;
 // TSDBezierPath
 - (NSInteger)elementCount;
@@ -885,8 +892,10 @@ typedef struct {
 + (id)commentInfoWithContext:(id)context size:(CGSize)size storage:(id)storage;
 - (id)commentStorage;
 - (NSDate *)creationDate;
-// TSDInsertionContext
+// TSDInsertionContext, TPCanvasEditor
 + (id)nonInteractiveFloatingInsertionContext;
++ (id)dragInsertionContextWithPreferredCenter:(CGPoint)center required:(BOOL)required fromDragToInsertController:(id)controller insertFloating:(BOOL)floating;
+- (CGPoint)pDefaultInsertionPoint;
 // TSADrawableFactory
 - (id)shapeInfoWithType:(int)type preset:(id)preset targetInteractiveCanvasController:(id)controller;
 - (id)chartInfoWithType:(id)type stylePresetIndex:(NSUInteger)index drawable:(id)drawable selection:(id)selection;
@@ -1157,6 +1166,12 @@ typedef struct {
 - (id)initWithSlideNode:(id)slideNode infos:(NSArray *)infos indexes:(NSIndexSet *)indexes coalesceable:(BOOL)coalesceable;
 // TNCommandSheetMoveDrawableZOrder
 - (id)initWithSheet:(id)sheet drawableInfos:(NSArray *)infos indexes:(NSIndexSet *)indexes coalesceable:(BOOL)coalesceable;
+// TNCommandSheetInsertDrawables, TNCommandSheetRemoveDrawables
+- (id)initWithSheet:(id)sheet drawable:(id)info context:(id)context insertionContext:(id)insertionContext;
+- (id)initWithSheet:(id)sheet drawables:(NSArray *)infos atIndex:(NSUInteger)index context:(id)context insertionContext:(id)insertionContext;
+- (id)initWithDrawables:(NSSet *)infos onSheet:(id)sheet inContext:(id)context;
+// TNCanvasEditor, KNCanvasEditor: the sheet or slide they edit
+- (id)p_slideNode;
 @end
 
 @interface NSObject (TSTables)
@@ -1445,6 +1460,8 @@ typedef struct {
 - (NSRange)range;
 - (void)beginEditingRepForInfo:(id)info;
 - (BOOL)isEmpty;
+// TSTTableEditor: editing the selected cell, as Return begins it
+- (void)p_beginEditingCellWithText:(NSString *)text ignoreExplicitTextFormat:(BOOL)ignore selectedRange:(NSRange)range;
 // TMAScriptCellRangeWrapper, TMAScriptInfoProxy, TMAScriptShapeInfoProxy
 - (void)select;
 - (id)drawableContainer;
@@ -1503,6 +1520,7 @@ typedef struct {
 - (void)layoutThroughPageIndex:(NSUInteger)index;
 - (NSUInteger)sectionIndexForPageIndex:(NSUInteger)index forceLayout:(BOOL)force;
 - (CGPoint)pageOriginForPageIndex:(NSUInteger)index;
+- (NSUInteger)pageIndexFromCanvasPoint:(CGPoint)point;
 - (NSUInteger)pageCount;
 - (NSUInteger)pageIndexForCharIndex:(NSUInteger)index forceLayout:(BOOL)force;
 - (NSUInteger)pageIndexForAnchoredCharIndex:(NSUInteger)index forceLayout:(BOOL)force;
@@ -1531,6 +1549,11 @@ typedef struct {
 - (void)setTextWrapAlpha:(double)alpha forInfos:(NSArray *)infos;
 - (double)textWrapAlphaForInfos:(NSArray *)infos;
 - (id)sectionEditingController;
+// TPInteractiveCanvasController: the inspector of the window, and its view
+// state
+- (BOOL)macInspectorHidden;
+- (NSString *)macSelectedInspectorSwitchSegmentIdentifier;
+- (void)archivedViewState:(id)viewState setSelectedInspectorSwitchSegmentIdentifier:(NSString *)identifier;
 // TPDrawablePositioner: the size Insert gives an item at the insertion point
 - (id)initWithCanvasEditor:(id)editor;
 - (CGRect)boundsByFittingDrawable:(id)info;
@@ -1637,6 +1660,7 @@ typedef struct {
 - (id)show;
 - (id)slideTree;
 - (NSArray *)slideNodes;
+- (id)rootSlideNode;
 - (id)slideNodeWithUniqueIdentifier:(NSString *)identifier;
 - (BOOL)containsMasterWithName:(NSString *)name;
 - (void)changeShowSizeTo:(CGSize)size;
@@ -1664,6 +1688,8 @@ typedef struct {
 - (BOOL)hasNote;
 - (BOOL)isCollapsed;
 - (BOOL)hasChildren;
+// KNCommandShowInsertSlide
+- (id)initWithShow:(id)show slideNode:(id)node parent:(id)parent childIndex:(NSUInteger)index;
 // KNSlide, KNCommandSlideNodeSetProperty
 - (id)note;
 - (id)initWithSlideNode:(id)node property:(NSString *)property value:(id)value;
@@ -1869,6 +1895,7 @@ typedef struct {
 // TMAScriptDrawableContainerInfoProxy, and the documents
 - (id)interactiveCanvasControllerForInfoProxy:(id)proxy;
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command;
+- (id)p_imageInfoWithSourceURL:(NSURL *)url context:(id)context theme:(id)theme error:(NSError **)error;
 - (NSArray *)scriptAllItems;
 - (NSArray *)scriptAllCharts;
 - (NSArray *)scriptAllTables;
@@ -1929,6 +1956,7 @@ typedef struct {
 @protocol TSDInfoGeometry
 - (CGPoint)position;
 - (void)setPosition:(CGPoint)position;
+- (CGPoint)center;
 @end
 
 @protocol TSDLayoutGeometry

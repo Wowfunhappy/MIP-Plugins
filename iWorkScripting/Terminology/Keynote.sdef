@@ -180,6 +180,16 @@
             </property>
         </record-type>
 
+        <command name="save theme" code="KnAdSvTh" description="Save the document's theme, as File ▸ Save Theme does: in the Theme Chooser (Add to Theme Chooser), or in a file (Save…).">
+            <direct-parameter type="document" description="The document."/>
+            <parameter name="in" code="kfil" type="file" optional="yes" description="The file to save the theme in, whose name ends in .kth. Without it, the theme goes in the Theme Chooser, with the user's themes.">
+                <cocoa key="File"/>
+            </parameter>
+            <parameter name="name" code="pnam" type="text" optional="yes" description="The name of the theme in the Theme Chooser. (At first, the document's name.)">
+                <cocoa key="Name"/>
+            </parameter>
+            <result type="file" description="The theme file."/>
+        </command>
         <command name="reapply master" code="KnAdRMas" description="Put slides back as their master slides have them, as Format ▸ Reapply Master to Slide does: their title, body and other placeholders go back to the places, sizes and look they have on the master slide; their text and pictures stay. Given items of a slide, Reapply Master to Selection: those items only. One step for Undo.">
             <cocoa class="IWSReapplyMasterCommand"/>
             <direct-parameter description="Slides, or items of one slide, as a list: reapply master {slide 2, slide 3}.">
@@ -437,9 +447,6 @@
                 <type type="real" list="yes"/>
                 <cocoa key="scriptVerticalGuides"/>
             </property>
-            <property name="background fill type" code="bkft" type="item fill options" access="r" description="The kind of background the slide has.">
-                <cocoa key="scriptBackgroundFillType"/>
-            </property>
             <property name="fill color" code="pFlC" description="The color of the slide's background, or missing value if it is a gradient, an image or nothing. Set it to missing value to give the slide the background of its master slide.">
                 <type type="color"/>
                 <type type="missing value"/>
@@ -460,10 +467,43 @@
                 <type type="missing value"/>
                 <cocoa key="scriptGradientAngle"/>
             </property>
-            <property name="fill image" code="pFlI" description="The image of the slide's background, as a file, or missing value if the background isn't an image. Set it to an image file, which is scaled to fill the slide.">
+            <property name="fill image" code="pFlI" description="The image of the slide's background, as a file, or missing value if the background isn't an image. Set it to an image file, which is scaled to fill the slide (or, in place of an image, is shown as that one was), or to missing value to give the slide the background of its master slide.">
                 <type type="file"/>
                 <type type="missing value"/>
                 <cocoa key="scriptFillImage"/>
+            </property>
+            <property name="background fill type" code="bkft" type="item fill options" description="The kind of background the slide has. Setting it changes the background as the Fill menu of the Background section of the Format inspector does: what can be kept of the colors, the angle and the image is kept, the rest comes from the theme. A slide always has a background: no fill is refused.">
+                <cocoa key="scriptBackgroundFillType"/>
+            </property>
+            <property name="gradient stops" code="IWgS" description="The colors of the gradient of the slide's background, from the start, or missing value if it has none. Setting it to two or more color stops fills the background with an advanced gradient.">
+                <type type="color stop" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStops"/>
+            </property>
+            <property name="gradient type" code="IWgT" description="Whether the gradient of the slide's background is linear or radial, or missing value if it has none. Setting it fills the background with an advanced gradient.">
+                <type type="gradient kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientType"/>
+            </property>
+            <property name="image fill type" code="pSIT" description="How the image of the slide's background fills it, or missing value if it has none.">
+                <type type="image fill type"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageFillType"/>
+            </property>
+            <property name="image scale" code="IWiS" description="The size the image of the slide's background is shown at, in percent of its own, from 10 to 200; missing value unless its image fill type is original or tile, the two that have one.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageScale"/>
+            </property>
+            <property name="image tint color" code="pITC" description="The color the image of the slide's background is tinted with (an advanced image fill), or missing value if it has no tint. Set it to missing value to take the tint away.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintColor"/>
+            </property>
+            <property name="image tint opacity" code="IWiO" description="The opacity of the tint of the image of the slide's background, in percent, or missing value if it has no tint.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintOpacity"/>
             </property>
             <property name="transition direction" code="tTDr" description="Where the slide's transition comes from or goes to, as the Animate inspector's menu names it: &quot;Left to Right&quot;, &quot;From Top&quot;, … Missing value for a transition without one.">
                 <type type="text"/>
@@ -524,6 +564,14 @@
         </class-extension>
 
         <class-extension extends="document" description="The size of the slides and the theme, how the slideshow plays and its soundtrack; the slide that the window shows, and what is selected in it.">
+            <property name="password hint" code="KxPH" access="r" description="The hint to the document's password, or missing value.">
+                <type type="text"/>
+                <type type="missing value"/>
+                <cocoa key="scriptPasswordHint"/>
+            </property>
+            <responds-to command="save theme">
+                <cocoa method="handleSaveAsTemplateScriptCommand:"/>
+            </responds-to>
             <property name="presentation type" code="Kpty" type="presentation type" description="How the slideshow goes from one slide or build to the next (Document inspector, Presentation Type).">
                 <cocoa key="scriptPresentationType"/>
             </property>

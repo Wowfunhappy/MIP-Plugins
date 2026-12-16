@@ -69,6 +69,7 @@ on run
 			my testGeometry(theDocument)
 			my testText(theDocument)
 			my testSize()
+			my testFileMenu()
 			if frontmost and not wasFrontmost then error "Keynote test failed: Keynote came to the front"
 		on error message number errorNumber
 			close theDocument saving no
@@ -219,6 +220,21 @@ on testSlides(theDocument)
 			move slide 1 of theDocument to after slide 3 of theDocument
 			my check("order after groups", name of base slide of every slide of theDocument, {"Title & Bullets", "Quote", "Blank", "Photo"})
 
+			-- A new slide after an indented one is on its level, as New Slide puts it; after a slide with slides
+			-- indented under it, it is the first of them.
+			set indent level of slide 4 of theDocument to 2
+			set made to make new slide at end of slides of theDocument
+			my check("new slide after an indented one", indent level of every slide of theDocument, {1, 1, 1, 2, 2})
+			delete made
+			set made to make new slide at after slide 3 of theDocument
+			my check("new slide after one with slides under it", indent level of every slide of theDocument, {1, 1, 1, 2, 2})
+			delete made
+			set made to make new slide at after slide 4 of theDocument
+			my check("new slide after the last", indent level of every slide of theDocument, {1, 1, 1, 2, 2})
+			delete made
+			set indent level of slide 4 of theDocument to 1
+			my check("outline back", {count of slides of theDocument, indent level of every slide of theDocument}, {4, {1, 1, 1, 1}})
+
 			-- skipped, slide number
 			set skipped of slide 2 of theDocument to true
 			my check("skipped", skipped of every slide of theDocument, {false, true, false, false})
@@ -351,6 +367,21 @@ on testBackgrounds(theDocument)
 			on error message number errorNumber
 				my checkFailed("text file as fill image", errorNumber)
 			end try
+			set image fill type of theSlide to tile
+			set image scale of theSlide to 50
+			set image tint color of theSlide to {0, 65535, 0}
+			my check("advanced image background", {background fill type of theSlide, image fill type of theSlide, image scale of theSlide, image tint opacity of theSlide}, {advanced image fill, tile, 50, 50})
+			set gradient stops of theSlide to {{color:{65535, 0, 0}, location:0}, {color:{0, 0, 65535}, location:100, opacity:50}}
+			my check("advanced gradient background", {background fill type of theSlide, gradient type of theSlide, opacity of item 2 of (get gradient stops of theSlide)}, {advanced gradient fill, linear, 50})
+			set background fill type of theSlide to color fill
+			my check("background fill type set", background fill type of theSlide, color fill)
+			try
+				set background fill type of theSlide to no fill
+				error "Keynote test failed: a slide without a background"
+			on error message number errorNumber
+				my checkFailed("no fill for a slide", errorNumber)
+			end try
+			set fill image of theSlide to POSIX file imagePath
 
 			set fill color of theSlide to missing value
 			my check("back to the master's background", fill color of theSlide, masterColor)
@@ -468,6 +499,12 @@ on testLayout(theDocument)
 			my check("guides of a master", count of vertical guides of theMaster, (count of masterGuides) + 1)
 			set vertical guides of theMaster to masterGuides
 			my check("guides of a master set back", vertical guides of theMaster, masterGuides)
+			-- The guides of another slide, as a script reads them.
+			set vertical guides of theSlide to masterGuides & {512}
+			set horizontal guides of theMaster to horizontal guides of theSlide
+			set vertical guides of theSlide to vertical guides of theMaster
+			my check("guides copied", {horizontal guides of theMaster, vertical guides of theSlide}, {horizontal guides of theSlide, masterGuides})
+			set horizontal guides of theMaster to {}
 			try
 				set horizontal guides of theSlide to {"top"}
 				error "Keynote test failed: a guide that isn't a number"
@@ -792,6 +829,31 @@ on testBuilds(theDocument)
 				my checkFailed("delivery end before the start", errorNumber)
 			end try
 			delete every build of theSlide
+
+			-- Moving a build keeps the steps of the others where they are and as they are: here those of a build by
+			-- paragraph that starts at its second paragraph, around the step of another build.
+			tell theSlide
+				set textShape to make new shape with properties {position:{50, 400}, width:300, height:200, object text:"One" & return & "Two" & return & "Three"}
+				set outShape to make new shape with properties {position:{400, 400}, width:100, height:100}
+				set turnShape to make new shape with properties {position:{550, 400}, width:100, height:100}
+			end tell
+			make new build at theSlide with properties {target:textShape, effect:"Dissolve", delivery:"By Paragraph"}
+			make new build at theSlide with properties {target:outShape, kind:build out, effect:"Dissolve"}
+			make new build at theSlide with properties {target:turnShape, kind:action, effect:"Rotate"}
+			set delivery start of build 1 of theSlide to 2
+			set trigger of build step 2 of build 1 of theSlide to after previous build
+			set build delay of build step 2 of build 1 of theSlide to 0.5
+			set order of build step 1 of build 2 of theSlide to 2
+			my check("steps around another build", order of every build step of every build of theSlide, {{1, 3}, {2}, {4}})
+			move build 3 of theSlide to before build 1 of theSlide
+			my check("a build moved before them", {effect of every build of theSlide, order of every build step of every build of theSlide}, {{"Rotate", "Dissolve", "Dissolve"}, {{1}, {2, 4}, {3}}})
+			my check("their steps as they were", {trigger of every build step of build 2 of theSlide, build delay of every build step of build 2 of theSlide, delivery start of build 2 of theSlide}, {{on click, after previous build}, {0.0, 0.5}, 2})
+			move build 1 of theSlide to end of builds of theSlide
+			my check("a build moved after them", order of every build step of every build of theSlide, {{1, 3}, {2}, {4}})
+			delete every build of theSlide
+			delete turnShape
+			delete outShape
+			delete textShape
 		end using terms from
 	end tell
 end testBuilds
@@ -865,6 +927,24 @@ on testComments(theDocument)
 			delete masterShape
 			delete comment 1 of theShape
 			my check("delete item comment", {count of comments of theShape, exists theShape}, {0, true})
+
+			-- Under a scripting author, comments on the slide, on items and on text are by it.
+			set theAuthor to author name
+			make new comment at theSlide with properties {text:"By the user"}
+			try
+				set scripting author to "Scripting Author Test"
+				make new comment at theSlide with properties {text:"By the script", position:{300, 40}}
+				make new comment at theShape with properties {text:"On the shape"}
+				set object text of theShape to "Some words"
+				make new comment at word 2 of object text of theShape with properties {text:"On the text"}
+				my check("comments under a scripting author", {author of every comment of theSlide, author of comment 1 of theShape, author of comment 1 of object text of theShape}, {{theAuthor, "Scripting Author Test"}, "Scripting Author Test", "Scripting Author Test"})
+				set scripting author to missing value
+			on error message number errorNumber
+				set scripting author to missing value
+				error message number errorNumber
+			end try
+			my check("author name kept", {author name, scripting author}, {theAuthor, missing value})
+			delete every comment of theSlide
 			delete theShape
 		end using terms from
 	end tell
@@ -1316,6 +1396,36 @@ on testSelection(theDocument)
 			set selection of theDocument to range "B2:C3" of table 1 of theSlide
 			set theCells to selection of theDocument
 			my check("cells selected", theCells, range "B2:C3" of table 1 of theSlide)
+
+			-- Properties and elements of the selection, directly: as they are of what it refers to.
+			set value of (selection of theDocument) to 9
+			my check("value of the selection", {value of cell "B2" of table 1 of theSlide, value of cell "C3" of table 1 of theSlide, value of cell "A1" of table 1 of theSlide}, {9.0, 9.0, missing value})
+			my check("cells of the selection", {count cells of (selection of theDocument), value of cell 1 of (selection of theDocument)}, {4, 9.0})
+			set object text of shape 2 of theSlide to "Hello wide world"
+			set selection of theDocument to words 2 thru 3 of object text of shape 2 of theSlide
+			set italic of (selection of theDocument) to true
+			my check("italic of the selection", {italic of (selection of theDocument), italic of word 1 of object text of shape 2 of theSlide, italic of word 3 of object text of shape 2 of theSlide}, {true, false, true})
+			my check("words of the selection", {word 1 of (selection of theDocument), count words of (selection of theDocument)}, {"wide", 2})
+			-- Selected text follows its text when a script changes the text before it or in it.
+			set selection of theDocument to word 2 of object text of shape 2 of theSlide
+			set word 1 of object text of shape 2 of theSlide to "Goodbye"
+			my check("selection after a word set before it", {(get selection of theDocument) as text, character offset of (get selection of theDocument)}, {"wide", 9})
+			set word 2 of object text of shape 2 of theSlide to "narrow"
+			my check("selection with its word changed", (get selection of theDocument) as text, "narrow")
+			delete word 1 of object text of shape 2 of theSlide
+			my check("selection after a word deleted before it", {(get selection of theDocument) as text, character offset of (get selection of theDocument)}, {"narrow", 2})
+			set presenter notes of theSlide to "One two three"
+			set selection of theDocument to word 3 of presenter notes of theSlide
+			set word 1 of presenter notes of theSlide to "Eleven"
+			my check("selected notes after a word set before them", (get selection of theDocument) as text, "three")
+			set selection of theDocument to {shape 1 of theSlide, shape 2 of theSlide}
+			set opacity of (selection of theDocument) to 40
+			my check("opacity of the selected items", {opacity of (selection of theDocument), opacity of shape 1 of theSlide}, {{40, 40}, 40})
+			set selection of theDocument to {shape 1 of theSlide}
+			my check("one selected item", opacity of (selection of theDocument), 40)
+			set opacity of shape 1 of theSlide to 100
+			set opacity of shape 2 of theSlide to 100
+			set selection of theDocument to {}
 			delete table 1 of theSlide
 
 			-- master slides and their items are selected as the window edits
@@ -1353,6 +1463,8 @@ on testSelection(theDocument)
 			set selection of theDocument to word 2 of presenter notes of theSlide
 			set theText to selection of theDocument
 			my check("text of notes selected", {character offset of theText, length of theText, theText as text, current slide of theDocument}, {6, 5, "notes", theSlide})
+			set bold of (selection of theDocument) to true
+			my check("bold of the selected notes", {bold of word 1 of presenter notes of theSlide, bold of word 2 of presenter notes of theSlide}, {false, true})
 			set selection of theDocument to slide 3 of theDocument
 			set presenter notes of theSlide to ""
 			try
@@ -1519,3 +1631,84 @@ on geometryOf(theSlide)
 	end tell
 	return theGeometry
 end geometryOf
+
+-- File > Set Password and Change Password, saved and encrypted; File >
+-- Advanced > Reduce File Size; and File > Save Theme.
+on testFileMenu()
+	set f to POSIX path of (path to temporary items) & "Keynote Test Password.key"
+	set t to POSIX path of (path to temporary items) & "Keynote Test.kth"
+	do shell script "rm -rf " & quoted form of f & " " & quoted form of t
+	tell application "Keynote"
+		using terms from script "Keynote Scripting"
+			set E to make new document
+			try
+				my check("no password", {password protected of E, password hint of E}, {false, missing value})
+				change password E to "abc123" hint "letters and numbers"
+				my check("password set", {password protected of E, password hint of E}, {true, "letters and numbers"})
+				try
+					change password E to "x"
+					error "Keynote test failed: password changed without the old one" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				try
+					change password E to "x" old password "wrong"
+					error "Keynote test failed: password changed with a wrong old one" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				change password E to "def456" old password "abc123"
+				my check("password changed, hint kept", {password protected of E, password hint of E}, {true, "letters and numbers"})
+				save E in POSIX file f
+				set E to document 1
+				my check("saved encrypted", do shell script "cat " & quoted form of (f & "/.iwph"), "letters and numbers")
+				remove password E old password "def456"
+				my check("password removed", {password protected of E, password hint of E}, {false, missing value})
+				save E
+				my check("saved plain", do shell script "test -e " & quoted form of (f & "/.iwph") & " && echo encrypted || echo plain", "plain")
+
+				-- A picture far bigger than it is shown.
+				set I to make new image at slide 1 of E with properties {file:POSIX file "/Library/Desktop Pictures/Zebras.jpg", position:{100, 300}, width:120}
+				set saved to reduce file size E
+				if saved ≤ 0 then error "Keynote test failed: reduce file size: nothing saved"
+				my check("reduced already", reduce file size E, 0)
+				my check("image as it was", width of I, 120)
+
+				set theFile to save theme E in POSIX file t
+				my check("theme file", {POSIX path of theFile, (do shell script "test -d " & quoted form of t & " && echo yes")}, {t, "yes"})
+				try
+					save theme E in POSIX file f
+					error "Keynote test failed: theme file without .kth" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				try
+					save theme E name "a/b"
+					error "Keynote test failed: theme name with a slash" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				set theTemplate to save theme E name "Keynote Test Theme"
+				try
+					my check("theme in the Theme Chooser", name of every theme whose name is "Keynote Test Theme", {"Keynote Test Theme"})
+					try
+						save theme E name "Keynote Test Theme"
+						error "Keynote test failed: second theme of the same name" number 9999
+					on error message number n
+						if n is 9999 then error message
+					end try
+				on error message number n
+					do shell script "rm -rf " & quoted form of POSIX path of theTemplate
+					error message number n
+				end try
+				do shell script "rm -rf " & quoted form of POSIX path of theTemplate
+			on error message number n
+				close E saving no
+				do shell script "rm -rf " & quoted form of f & " " & quoted form of t
+				error message number n
+			end try
+			close E saving no
+		end using terms from
+	end tell
+	do shell script "rm -rf " & quoted form of f & " " & quoted form of t
+end testFileMenu

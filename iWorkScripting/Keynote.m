@@ -20,6 +20,7 @@
 
 #import "iWorkScripting.h"
 #import "Text.h"
+#import "Tables.h"
 
 #define IWSBuildsKey        @"scriptBuilds"
 #define IWSBuildStepsKey    @"scriptBuildSteps"
@@ -51,8 +52,6 @@ enum { IWSDirectionClockwise = 31, IWSDirectionCounterclockwise = 32 };
 #define IWSChartRotationAttribute       @"TSCH3DBuildAttributesRotation"
 // The effect of the Move action.
 #define IWSMoveEffect                   @"apple:action-motion-path"
-// TSDImageFillTechnique: the image covers the slide, keeping its proportions.
-enum { IWSImageFillScaleToFill = 3 };
 // TSTTableSelection's type when the table is selected as an item, not its cells.
 enum { IWSTableSelectionWholeTable = 5 };
 // The export styles, as scripts give them; grid is this plugin's.
@@ -176,33 +175,6 @@ static void IWSReplyWithObjects(NSArray *objects)
     }
     NSAppleEventDescriptor *reply = [[NSAppleEventManager sharedAppleEventManager] currentReplyAppleEvent];
     if ([list numberOfItems]) [reply setParamDescriptor:[list numberOfItems] == 1 ? [list descriptorAtIndex:1] : list forKeyword:keyDirectObject];
-}
-
-// A copy of a piece of data of the document (an image, say) in the app's
-// temporary folder, under the name of the file it came from. It is written
-// the first time it is asked for.
-static NSURL *IWSFileForData(id data)
-{
-    static NSMutableDictionary *copies;
-    if (!copies) copies = [NSMutableDictionary dictionary];
-    if (!data) return nil;
-    NSString *key = [NSString stringWithFormat:@"%p-%p", [data context], data];
-    NSURL *url = copies[key];
-    if (url && [url checkResourceIsReachableAndReturnError:NULL]) return url;
-    NSString *folder = [NSString stringWithFormat:@"%@iWork Scripting %d/%@", NSTemporaryDirectory(), getpid(), key];
-    [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL];
-    url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:[data filename] ?: @"Image"]];
-    if (![data writeToURL:url error:NULL]) return nil;
-    copies[key] = url;
-    return url;
-}
-
-// The file a script named, as a file or as a path.
-static NSURL *IWSFileURL(id value)
-{
-    if ([value isKindOfClass:[NSURL class]]) return value;
-    if ([value isKindOfClass:[NSString class]] && [value hasPrefix:@"/"]) return [NSURL fileURLWithPath:value];
-    return nil;
 }
 
 #pragma mark - The window
@@ -452,37 +424,39 @@ static void IWSSetSlideFill(id proxy, id fill)
     if (command) IWSEnqueue(IWSDocumentRoot(slide), command);
 }
 
-static id IWSSlideGradient(id proxy)
-{
-    id fill = IWSSlideFill(proxy);
-    return [fill isKindOfClass:NSClassFromString(@"TSDGradient")] ? fill : nil;
-}
-
-// The slide's gradient to change. A background that isn't a gradient becomes
-// one that runs from top to bottom, from and to the colour it had (or white);
-// a gradient with free end points becomes a linear one at the same angle.
-static id IWSMutableSlideGradient(id proxy)
-{
-    id gradient = IWSSlideGradient(proxy);
-    Class angleGradient = NSClassFromString(@"TSDAngleGradient");
-    if ([gradient isKindOfClass:angleGradient]) return [gradient mutableCopy];
-    if (gradient) {
-        return [[angleGradient alloc] initWithGradientStops:[gradient gradientStops] type:[gradient gradientType] opacity:[(id <TSDGradient>)gradient opacity] angle:[gradient gradientAngleInDegrees] * M_PI / 180];
-    }
-    id fill = IWSSlideFill(proxy);
-    id color = [fill isKindOfClass:NSClassFromString(@"TSDColorFill")] ? [fill color] : IWSModelColor([NSColor whiteColor]);
-    return [[angleGradient alloc] initWithStartColor:color endColor:color type:0 angle:M_PI_2];
-}
-
 static id IWSOpaqueModelColor(NSColor *color)
 {
     return IWSModelColor([color colorWithAlphaComponent:1.0]);
 }
 
-// The kinds of fill of iWork's own "background fill type" of shapes.
-- (long long)scriptBackgroundFillType
+// The fill, for the fill properties of Tables.m (IWSAddFillProperties):
+// background fill type, start color, end color, color angle, gradient
+// stops, gradient type, fill image and the rest, as cells, charts and items
+// have them, and as the Background section of the Format inspector sets them.
+- (id)iwsFill
 {
-    return [NSClassFromString(@"TMAFillInspectorUtilities") fillTypeForFill:IWSSlideFill(self)];
+    return IWSSlideFill(self);
+}
+
+- (void)iwsSetFill:(id)fill
+{
+    IWSSetSlideFill(self, fill);
+}
+
+- (id)iwsFillDocumentRoot
+{
+    return IWSDocumentRoot(IWSSlide(self));
+}
+
+// The Fill menu of the Background section has no No Fill: a slide always
+// has a background.
+- (void)setScriptBackgroundFillType:(id)kind
+{
+    if ([kind isKindOfClass:[NSNumber class]] && [kind longLongValue] == IWSNoFill) {
+        IWSFail(errAEEventFailed, @"A slide always has a background. Set its fill color to missing value to give it the background of its master slide.");
+        return;
+    }
+    ZKOrig(void, kind);
 }
 
 - (id)scriptFillColor
@@ -500,63 +474,6 @@ static id IWSOpaqueModelColor(NSColor *color)
     } else {
         IWSSetSlideFill(self, [NSClassFromString(@"TSDColorFill") colorWithColor:IWSOpaqueModelColor(color)]);
     }
-}
-
-- (id)scriptGradientStartColor { return [IWSColorFromModel([IWSSlideGradient(self) firstColor]) colorWithAlphaComponent:1.0]; }
-- (id)scriptGradientEndColor { return [IWSColorFromModel([IWSSlideGradient(self) lastColor]) colorWithAlphaComponent:1.0]; }
-
-- (id)scriptGradientAngle
-{
-    id gradient = IWSSlideGradient(self);
-    if (!gradient) return nil;
-    double degrees = fmod([gradient gradientAngleInDegrees], 360);
-    return @(round((degrees < 0 ? degrees + 360 : degrees) * 100) / 100);
-}
-
-- (void)setScriptGradientStartColor:(id)color
-{
-    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"Start color must be a color."); return; }
-    id gradient = IWSMutableSlideGradient(self);
-    [gradient setFirstColor:IWSOpaqueModelColor(color)];
-    IWSSetSlideFill(self, gradient);
-}
-
-- (void)setScriptGradientEndColor:(id)color
-{
-    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"End color must be a color."); return; }
-    id gradient = IWSMutableSlideGradient(self);
-    [gradient setLastColor:IWSOpaqueModelColor(color)];
-    IWSSetSlideFill(self, gradient);
-}
-
-- (void)setScriptGradientAngle:(id)angle
-{
-    if (![angle isKindOfClass:[NSNumber class]] || [angle doubleValue] < 0 || [angle doubleValue] > 360) {
-        IWSFail(errAEEventFailed, @"Color angle must be a number of degrees between 0 and 360.");
-        return;
-    }
-    id gradient = IWSMutableSlideGradient(self);
-    [gradient setGradientAngle:[angle doubleValue] * M_PI / 180];
-    IWSSetSlideFill(self, gradient);
-}
-
-- (id)scriptFillImage
-{
-    id fill = IWSSlideFill(self);
-    return [fill isKindOfClass:NSClassFromString(@"TSDImageFill")] ? IWSFileForData([fill imageData]) : nil;
-}
-
-- (void)setScriptFillImage:(id)file
-{
-    if (!IWSNilForNull(file)) {
-        if ([IWSSlideFill(self) isKindOfClass:NSClassFromString(@"TSDImageFill")]) IWSSetSlideFill(self, nil);
-        return;
-    }
-    NSURL *url = IWSFileURL(file);
-    if (!url) { IWSFail(errAECoercionFail, @"Fill image must be a file or missing value."); return; }
-    id data = [NSImageRep imageRepClassForType:[[NSWorkspace sharedWorkspace] typeOfFile:[url path] error:NULL] ?: @""] ? [NSClassFromString(@"TSPData") dataFromURL:url context:[IWSSlide(self) context]] : nil;
-    if (!data) { IWSFail(errAEEventFailed, @"The file “%@” isn’t an image that can be read.", [url lastPathComponent]); return; }
-    IWSSetSlideFill(self, [[NSClassFromString(@"TSDImageFill") alloc] initWithImageData:data technique:IWSImageFillScaleToFill tintColor:nil size:CGSizeZero originalImageData:nil]);
 }
 
 @end
@@ -1562,8 +1479,15 @@ static BOOL IWSMoveBuild(IWSBuild *build, NSUInteger index)
     [others removeObjectsInArray:chunks];
     [otherBuilds removeObjectAtIndex:from];
     NSUInteger chunkIndex = index < [otherBuilds count] ? [others indexOfObjectIdenticalTo:[otherBuilds[index] chunks][0]] : [others count];
-    // Zero from the validation is a move that can be made.
-    id command = [slide validateMoveBuildChunks:chunks toIndex:chunkIndex] == 0 ? [slide commandToMoveBuildChunksFromIndexes:[slide indexesOfBuildChunks:chunks] toBuildChunkIndex:chunkIndex reverseEnumerate:NO] : nil;
+    // The steps are counted among all those of the slide, those that aren't
+    // delivered (a build by bullet that starts at a later bullet) included,
+    // as the move counts them. (The slide's indexesOfBuildChunks: counts the
+    // delivered ones only.) Zero from the validation is a move that can be
+    // made.
+    NSIndexSet *indexes = [[slide buildChunks] indexesOfObjectsPassingTest:^BOOL(id chunk, NSUInteger i, BOOL *stop) {
+        return [chunks indexOfObjectIdenticalTo:chunk] != NSNotFound;
+    }];
+    id command = [slide validateMoveBuildChunks:chunks toIndex:chunkIndex] == 0 ? [slide commandToMoveBuildChunksFromIndexes:indexes toBuildChunkIndex:chunkIndex reverseEnumerate:NO] : nil;
     if (!command) {
         IWSFail(errAEEventFailed, @"The build can’t be moved there.");
         return NO;
@@ -1770,26 +1694,6 @@ static BOOL IWSDeleteBuilds(NSDeleteCommand *command)
 
 #pragma mark - Comments
 
-// The author of new comments: the name in the app's preferences, which iWork
-// asks for the first time a comment is made by hand, or failing that the name
-// of the user's account.
-static id IWSCommentAuthor(id root, NSString *name)
-{
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    if (![name length]) name = [defaults stringForKey:@"TSDAnnotationAuthorName"];
-    if (![name length]) {
-        name = [NSFullUserName() length] ? NSFullUserName() : NSUserName();
-        [defaults setObject:name forKey:@"TSDAnnotationAuthorName"];
-    }
-    id authors = [root annotationAuthorStorage];
-    id author = [authors authorWithName:name];
-    if (!author) {
-        author = [[NSClassFromString(@"TSKAnnotationAuthor") alloc] initWithContext:[root context] name:name color:[authors nextAuthorColor]];
-        IWSEnqueue(root, [[NSClassFromString(@"TSKAddAnnotationAuthorCommand") alloc] initWithDocumentRoot:root annotationAuthor:author]);
-    }
-    return author;
-}
-
 // A comment on a slide. It has the terms of a comment on text (IWSComment,
 // in Annotations.m; a subclass of that, because Cocoa finds the scripting
 // class of an object by its class) and, being a note stuck on the slide, a
@@ -1937,7 +1841,7 @@ static id IWSMakeSlideComment(NSCreateCommand *command, id slideProxy)
     id slide = IWSSlide(slideProxy), root = IWSDocumentRoot(slide);
     NSString *text = properties[@"scriptText"], *name = properties[@"scriptAuthor"];
     if (text && ![text isKindOfClass:[NSString class]]) return IWSFail(errAECoercionFail, @"The text of a comment is text.");
-    id author = IWSCommentAuthor(root, [name isKindOfClass:[NSString class]] ? name : nil);
+    id author = IWSCurrentAuthor(root, name);
     id storage = [[NSClassFromString(@"TSDCommentStorage") alloc] initWithContext:[root context] text:text ?: @"" creationDate:[NSDate date] author:author];
     IWSNoteScriptAnnotation(storage);
     id info = [NSClassFromString(@"TSWPCommentInfo") commentInfoWithContext:[root context] size:CGSizeMake(200, 120) storage:storage];
@@ -2069,14 +1973,6 @@ static NSString *IWSLinkForScriptLink(NSString *link, id root)
 
 #pragma mark - Making items
 
-// The node of the master slide that "make" is putting items on. iWork's
-// "make", and this plugin's, insert by way of the canvas editor of the window,
-// which edits what the window shows: a master slide only once the window has
-// gone to it (View ▸ Edit Master Slides), and back again. While this is set
-// the window stays as it is, and the canvas editor puts what it is given on
-// the master slide with the same command, without selecting it.
-static id IWSMasterForNewItems;
-
 // Keynote puts what is inserted without a place of its own around the middle
 // of what the window shows of the slide, or of the slide when the window
 // shows all of it; the middle of a window scrolled or zoomed in can be off
@@ -2094,122 +1990,7 @@ static id IWSMasterForNewItems;
     return CGPointMake(size.width / 2, size.height / 2);
 }
 
-- (void)prepareGeometryForInsertingDrawables:(NSArray *)drawables withInsertionContext:(id)context
-{
-    if (!IWSMasterForNewItems) {
-        ZKOrig(void, drawables, context);
-        return;
-    }
-    // In the middle of the slide, a picture or a movie scaled down to fit
-    // on it as Keynote scales them.
-    CGSize size = [[IWSDocumentRoot(IWSMasterForNewItems) show] size];
-    for (id info in drawables) {
-        id geometry = [[info geometry] mutableCopy];
-        CGSize itemSize = [(NSObject *)geometry size];
-        if ([info isKindOfClass:NSClassFromString(@"TSDMediaInfo")]) {
-            itemSize = [self sizeForInsertingMediaOfSize:itemSize];
-            [geometry setSize:itemSize];
-        }
-        [(id <TSDInfoGeometry>)geometry setPosition:CGPointMake(round((size.width - itemSize.width) / 2), round((size.height - itemSize.height) / 2))];
-        [info setGeometry:geometry];
-    }
-}
-
-- (void)insertDrawables:(NSArray *)drawables withInsertionContext:(id)context
-{
-    if (!IWSMasterForNewItems) {
-        ZKOrig(void, drawables, context);
-        return;
-    }
-    // A table gets a name no other table of the master slide has, as it
-    // does on a slide.
-    for (id info in drawables) {
-        if ([info isKindOfClass:NSClassFromString(@"TSTTableInfo")]) [[info tableModel] chooseUniqueNameInContainer:IWSMasterForNewItems forPaste:NO];
-    }
-    // -1: after the items the master slide has.
-    IWSEnqueue(IWSDocumentRoot(IWSMasterForNewItems), [[NSClassFromString(@"KNCommandSlideInsertDrawables") alloc] initWithSlideNode:IWSMasterForNewItems drawables:drawables atIndex:-1 forDrag:NO]);
-}
-
-- (void)setSelection:(id)selection withFlags:(NSUInteger)flags
-{
-    if (!IWSMasterForNewItems) ZKOrig(void, selection, flags);
-}
-
 @end
-
-// Nor does the window go to the master slide, or to the item, to select it.
-@interface IWSKeynoteMasterTarget : NSObject
-@end
-
-@implementation IWSKeynoteMasterTarget
-
-- (void)becomeSelected
-{
-    if (!IWSMasterForNewItems) ZKOrig(void);
-}
-
-@end
-
-// The importer of a movie or sound file loads it on a queue of its own.
-static id IWSImportMedia(NSURL *url, id root, NSError **error)
-{
-    id importer = [[NSClassFromString(@"TSDInfoImporter") alloc] initWithContext:[root context] URL:url theme:[root theme]];
-    if (!importer) return nil;
-    __block BOOL finished = NO;
-    [importer importInfoWithCompletionHandler:^{ finished = YES; }];
-    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:60];
-    while (!finished && [limit timeIntervalSinceNow] > 0) {
-        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
-    }
-    if (!finished) {
-        [importer cancel];
-        return nil;
-    }
-    if (error) *error = [importer error];
-    return [importer info];
-}
-
-// make new movie at slide 1 with properties {file:POSIX file "…"}
-// iWork's "make" has movies and audio clips in its dictionary and no code to
-// make them. They are made from a file, like an image: given as their "file",
-// or as their "file name" as iWork's dictionary has it.
-static id IWSMakeMedia(id container, NSCreateCommand *command, BOOL isAudio)
-{
-    NSMutableDictionary *properties = [[command resolvedKeyDictionary] mutableCopy];
-    NSURL *url = IWSFileURL(properties[@"sourceURL"] ?: properties[@"scriptFileName"]);
-    NSString *kind = isAudio ? @"An audio clip" : @"A movie";
-    if (!url) return IWSFail(errAEParamMissed, @"%@ is made from a file: with properties {file:…}.", kind);
-    [properties removeObjectsForKeys:@[@"sourceURL", @"scriptFileName"]];
-    id root = IWSDocumentRoot([container info]);
-    NSError *error = nil;
-    id movie = IWSImportMedia(url, root, &error);
-    if (![movie isKindOfClass:NSClassFromString(@"TSDMovieInfo")] || [movie isAudioOnly] != isAudio) {
-        if (error && !movie) return IWSFail(errAEEventFailed, @"%@", [error localizedDescription]);
-        return IWSFail(errAEEventFailed, @"The file “%@” isn’t %@.", [url lastPathComponent], isAudio ? @"sound" : @"a movie");
-    }
-
-    id editor = [[container interactiveCanvasControllerForInfoProxy:container] canvasEditor];
-    id context = [NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext];
-    IWSOpenGroup(root);
-    [container becomeSelected];
-    [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
-    [editor prepareGeometryForInsertingDrawables:@[movie] withInsertionContext:context];
-    [editor insertDrawables:@[movie] withInsertionContext:context];
-    // The properties that iWork sets on the item as it is laid out wait
-    // until the item is: until the group of commands that put it in is closed.
-    NSArray *layoutKeys = @[@"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptPosition", @"scriptLocked"];
-    NSMutableDictionary *layout = [NSMutableDictionary dictionary];
-    for (NSString *key in layoutKeys) {
-        if (properties[key]) layout[key] = properties[key];
-    }
-    [properties removeObjectsForKeys:layoutKeys];
-    id proxy = IWSItemProxy(movie);
-    if ([properties count]) [proxy setScriptingProperties:properties];
-    IWSCloseGroup(root);
-    if (!proxy) return IWSFail(errAEEventFailed, @"%@ couldn’t be put there.", kind);
-    if ([layout count]) [proxy setScriptingProperties:layout];
-    return [proxy objectSpecifier];
-}
 
 // The file of a movie or a sound, as an image has it: a copy of its data.
 @interface IWSKeynoteMediaItem : NSObject
@@ -2292,87 +2073,32 @@ static BOOL IWSIsOnMaster(id info)
 
 @implementation IWSKeynoteItemContainer
 
-// iWork's "make" puts the new item on the canvas of the window. For a master
-// slide that is the canvas the window has when it is editing master slides;
-// otherwise the item lands on the slide the window is showing.
+// iWork's "make" puts the new item on the canvas of the window. The plugin
+// puts it on its slide or master slide in the model (Drawables.m), but for
+// an item made in a group, which goes in on the canvas: that of the window
+// editing master slides for a group of a master slide, and otherwise that
+// of the slide the window shows.
 - (id)scriptHandleCreateCommand:(NSScriptCommand *)command
 {
-    NSString *className = [[(NSCreateCommand *)command createClassDescription] implementationClassName];
-    BOOL isAudio = [className isEqualToString:@"TMAScriptAudioInfoProxy"];
-    BOOL isMedia = isAudio || [className isEqualToString:@"TMAScriptMovieInfoProxy"];
-    NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
-    BOOL placesLine = [className isEqualToString:@"TMAScriptLineInfoProxy"] && !properties[@"scriptStartPoint"] && !properties[@"scriptEndPoint"];
-    id root = IWSDocumentRoot([self info]);
+    if (![self isKindOfClass:NSClassFromString(@"TMAScriptGroupInfoProxy")]) return ZKOrig(id, command);
     __block id result = nil;
-    void (^make)(void) = ^{
-        result = isMedia ? IWSMakeMedia(self, (NSCreateCommand *)command, isAudio) : ZKOrig(id, command);
-    };
-    if (placesLine) IWSOpenGroup(root);
-    if (IWSIsMasterProxy(self)) {
-        IWSMasterForNewItems = [self slideNode];
-        @try {
-            make();
-        }
-        @finally {
-            IWSMasterForNewItems = nil;
-        }
-    } else if (IWSIsOnMaster([self info])) {
-        // A group of a master slide is filled on the canvas.
-        IWSWhileEditingMasters(root, ^{
+    if (IWSIsOnMaster([self info])) {
+        IWSWhileEditingMasters(IWSDocumentRoot([self info]), ^{
             [self becomeSelected];
-            make();
+            result = ZKOrig(id, command);
         });
     } else {
         IWSShowSlideForMaking(self);
-        make();
-    }
-    if (placesLine) {
-        // A line given no ends goes in the middle of the slide, where
-        // Insert ▸ Line puts one.
-        id line = [[result objectsByEvaluatingSpecifier] info];
-        id geometry = [[line geometry] mutableCopy];
-        if (geometry) {
-            CGSize size = [[root show] size], lineSize = [(NSObject *)geometry size];
-            [(id <TSDInfoGeometry>)geometry setPosition:CGPointMake(round((size.width - lineSize.width) / 2), round((size.height - lineSize.height) / 2))];
-            IWSEnqueue(root, [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:line newGeometry:geometry context:[line context]]);
-        }
-        IWSCloseGroup(root);
+        result = ZKOrig(id, command);
     }
     return result;
 }
 
 @end
 
-// iWork's setters of the size and the lock of an item select it and work on
-// the canvas, as "make" does. The items of a master slide are changed in the
-// model instead, by the commands the canvas would make, where the model has
-// all there is to change: the box of a shape, a text item, a line, an image
-// or a movie (a text item that grows with its text keeps the height its text
-// gives it, as it does in the Arrange inspector). Charts, tables, groups and
-// masked images are resized on the canvas of the master slide.
-static BOOL IWSResizeInModel(id info, long long value, BOOL isWidth)
-{
-    BOOL isShape = [info isKindOfClass:NSClassFromString(@"TSDShapeInfo")] && ![info isKindOfClass:NSClassFromString(@"TSDConnectionLineInfo")];
-    BOOL isMedia = ([info isKindOfClass:NSClassFromString(@"TSDImageInfo")] && ![info isMasked]) || [info isKindOfClass:NSClassFromString(@"TSDMovieInfo")];
-    if ((!isShape && !isMedia) || ![[info parentInfo] isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) return NO;
-    if (value < 1) {
-        IWSFail(errAECoercionFail, @"The width and height of an item are at least 1 point.");
-        return YES;
-    }
-    id geometry = [[info geometry] mutableCopy];
-    if (!isWidth && ![geometry heightValid]) return YES;
-    CGSize size = [(NSObject *)geometry size], resized = size;
-    if (isWidth) resized.width = value; else resized.height = value;
-    if ([info aspectRatioLocked] && size.width > 0 && size.height > 0) {
-        if (isWidth) resized.height = size.height * value / size.width;
-        else resized.width = size.width * value / size.height;
-    }
-    if (CGSizeEqualToSize(resized, size)) return YES;
-    [geometry setSize:resized];
-    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:info newGeometry:geometry context:[info context]]);
-    return YES;
-}
-
+// The few sizes that iWork's setter sets (IWSSetsWithInspector) are set on
+// the canvas, which, for an item of a master slide, is that of the window
+// editing master slides.
 @interface IWSKeynoteMasterItem : NSObject
 @end
 
@@ -2380,24 +2106,14 @@ static BOOL IWSResizeInModel(id info, long long value, BOOL isWidth)
 
 - (void)setScriptWidth:(long long)width
 {
-    if (!IWSIsOnMaster([self info])) { ZKOrig(void, width); return; }
-    if (IWSResizeInModel([self info], width, YES)) return;
+    if (!IWSIsOnMaster([self info]) || !IWSSetsWithInspector(self, @"scriptWidth")) { ZKOrig(void, width); return; }
     IWSWhileEditingMasters(IWSDocumentRoot([self info]), ^{ ZKOrig(void, width); });
 }
 
 - (void)setScriptHeight:(long long)height
 {
-    if (!IWSIsOnMaster([self info])) { ZKOrig(void, height); return; }
-    if (IWSResizeInModel([self info], height, NO)) return;
+    if (!IWSIsOnMaster([self info]) || !IWSSetsWithInspector(self, @"scriptHeight")) { ZKOrig(void, height); return; }
     IWSWhileEditingMasters(IWSDocumentRoot([self info]), ^{ ZKOrig(void, height); });
-}
-
-// An item of a group isn't locked by itself; iWork says so.
-- (void)setScriptLocked:(BOOL)flag
-{
-    id info = [self info];
-    if (!IWSIsOnMaster(info) || ![[info parentInfo] isKindOfClass:NSClassFromString(@"KNAbstractSlide")]) { ZKOrig(void, flag); return; }
-    if (flag != [info isLocked]) IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDDrawableLockCommand") alloc] initWithDrawableInfo:info lock:flag]);
 }
 
 @end
@@ -3008,6 +2724,36 @@ static id IWSPrintPDF(NSDocument *document, NSURL *url, NSDictionary *options)
 @end
 
 @implementation IWSKeynoteDocument
+
+#pragma mark New slides
+
+// make new slide at end of slides (or after slide 3): the new slide goes
+// where New Slide puts it after the slide before it, on that slide's level,
+// or as the first of the slides indented under it. (iWork counted the place
+// among the slides of the first level, and failed after an indented one.)
+// The slide the window shows stays shown.
+- (void)insertObject:(id)object inOrderedSlidesAtIndex:(NSUInteger)index
+{
+    id node = [object isKindOfClass:NSClassFromString(@"KNMacScriptingSlide")] ? [object slideNode] : nil;
+    id root = [self documentRoot], show = [root show];
+    NSArray *nodes = IWSSlideNodes(root);
+    if (!node || !show || index > [nodes count] || [nodes indexOfObjectIdenticalTo:node] != NSNotFound) {
+        ZKOrig(void, object, index);
+        return;
+    }
+    id parent = [[show slideTree] rootSlideNode];
+    NSUInteger childIndex = 0;
+    if (index > 0) {
+        id before = nodes[index - 1];
+        if ([before hasChildren]) {
+            parent = before;
+        } else {
+            parent = [before parent];
+            childIndex = [[parent children] indexOfObjectIdenticalTo:before] + 1;
+        }
+    }
+    IWSEnqueue(root, [[NSClassFromString(@"KNCommandShowInsertSlide") alloc] initWithShow:show slideNode:node parent:parent childIndex:childIndex]);
+}
 
 #pragma mark Slide size and theme
 
@@ -3713,6 +3459,7 @@ enum { IWSMovieCompatibleWithAllDevices = 4 };
 {
     if (!IWSIsKeynote()) return;
     IWSAddMethods("IWSKeynoteWindowController", "KNMacDocumentWindowController");
+    IWSAddFillProperties("KNMacAbstractScriptingSlide");
     IWSAddMethods("IWSKeynoteSlide", "KNMacAbstractScriptingSlide");
     IWSCopyMethods("IWSKeynoteSlideBuilds", "KNMacAbstractScriptingSlide");
     IWSCopyMethods("IWSKeynoteSlideComments", "KNMacAbstractScriptingSlide");
@@ -3724,7 +3471,6 @@ enum { IWSMovieCompatibleWithAllDevices = 4 };
     IWSCopyMethods("IWSKeynoteItemLink", "TMAScriptInfoProxy");
     IWSAddMethods("IWSKeynoteItemContainer", "TMAScriptDrawableContainerInfoProxy");
     IWSAddMethods("IWSKeynoteCanvasEditor", "KNCanvasEditor");
-    IWSAddMethods("IWSKeynoteMasterTarget", "TMAScriptInfoProxy");
     IWSAddMethods("IWSKeynoteDocument", "KNMacDocument");
     IWSAddMethods("IWSKeynoteApplication", "KNMacApplication");
     IWSAddMethods("IWSKeynoteDocumentController", "TMADocumentController");

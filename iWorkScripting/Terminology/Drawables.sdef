@@ -147,7 +147,7 @@
             </property>
         </class-extension>
         <class-extension extends="shape">
-            <property name="fill color" code="pFlC" description="The color the item is filled with, or missing value if it has no fill or is filled with a gradient or an image. Set it to missing value to remove the fill.">
+            <property name="fill color" code="pFlC" description="The color the item is filled with, or missing value if it has no fill or is filled with a gradient or an image. Set it to missing value to remove the fill. (The fill has the same properties as that of cells and charts: background fill type, start color, end color, color angle, gradient stops, gradient type, fill image, image fill type, image scale, image tint color and image tint opacity.)">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptFillColor"/>
@@ -166,6 +166,44 @@
                 <type type="real"/>
                 <type type="missing value"/>
                 <cocoa key="scriptGradientAngle"/>
+            </property>
+            <property name="background fill type" code="bkft" type="item fill options" description="The kind of fill the item has. Setting it changes the fill as the Fill menu of the Style inspector does: what can be kept of the colors, the angle and the image is kept, the rest comes from the theme.">
+                <cocoa key="scriptBackgroundFillType"/>
+            </property>
+            <property name="gradient stops" code="IWgS" description="The colors of the gradient the item is filled with, from the start, or missing value if it has none. Setting it to two or more color stops fills the item with an advanced gradient.">
+                <type type="color stop" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStops"/>
+            </property>
+            <property name="gradient type" code="IWgT" description="Whether the gradient the item is filled with is linear or radial, or missing value if it has none. Setting it fills the item with an advanced gradient.">
+                <type type="gradient kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientType"/>
+            </property>
+            <property name="fill image" code="pFlI" description="The image the item is filled with, as a file, or missing value if it has none. Set it to an image file, which is scaled to fill (or, in place of an image, is shown as that one was), or to missing value to take the image away.">
+                <type type="file"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillImage"/>
+            </property>
+            <property name="image fill type" code="pSIT" description="How the image the item is filled with fills it, or missing value if it has none.">
+                <type type="image fill type"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageFillType"/>
+            </property>
+            <property name="image scale" code="IWiS" description="The size the image the item is filled with is shown at, in percent of its own, from 10 to 200; missing value unless its image fill type is original or tile, the two that have one.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageScale"/>
+            </property>
+            <property name="image tint color" code="pITC" description="The color the image the item is filled with is tinted with (an advanced image fill), or missing value if it has no tint. Set it to missing value to take the tint away.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintColor"/>
+            </property>
+            <property name="image tint opacity" code="IWiO" description="The opacity of the tint of the image the item is filled with, in percent, or missing value if it has no tint.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintOpacity"/>
             </property>
             <property name="flipped horizontally" code="IWfh" type="boolean" description="Is the item mirrored left to right? (To flip an item top to bottom, as Flip Vertically does, flip it horizontally and add 180 to its rotation.)">
                 <cocoa key="scriptFlippedHorizontally"/>
@@ -271,7 +309,7 @@
             </responds-to>
         </class-extension>
         <class-extension extends="text item">
-            <property name="fill color" code="pFlC" description="The color the item is filled with, or missing value if it has no fill or is filled with a gradient or an image. Set it to missing value to remove the fill.">
+            <property name="fill color" code="pFlC" description="The color the item is filled with, or missing value if it has no fill or is filled with a gradient or an image. Set it to missing value to remove the fill. (The fill has the same properties as that of cells and charts: background fill type, start color, end color, color angle, gradient stops, gradient type, fill image, image fill type, image scale, image tint color and image tint opacity.)">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptFillColor"/>
@@ -290,6 +328,44 @@
                 <type type="real"/>
                 <type type="missing value"/>
                 <cocoa key="scriptGradientAngle"/>
+            </property>
+            <property name="background fill type" code="bkft" type="item fill options" description="The kind of fill the item has. Setting it changes the fill as the Fill menu of the Style inspector does: what can be kept of the colors, the angle and the image is kept, the rest comes from the theme.">
+                <cocoa key="scriptBackgroundFillType"/>
+            </property>
+            <property name="gradient stops" code="IWgS" description="The colors of the gradient the item is filled with, from the start, or missing value if it has none. Setting it to two or more color stops fills the item with an advanced gradient.">
+                <type type="color stop" list="yes"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientStops"/>
+            </property>
+            <property name="gradient type" code="IWgT" description="Whether the gradient the item is filled with is linear or radial, or missing value if it has none. Setting it fills the item with an advanced gradient.">
+                <type type="gradient kind"/>
+                <type type="missing value"/>
+                <cocoa key="scriptGradientType"/>
+            </property>
+            <property name="fill image" code="pFlI" description="The image the item is filled with, as a file, or missing value if it has none. Set it to an image file, which is scaled to fill (or, in place of an image, is shown as that one was), or to missing value to take the image away.">
+                <type type="file"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillImage"/>
+            </property>
+            <property name="image fill type" code="pSIT" description="How the image the item is filled with fills it, or missing value if it has none.">
+                <type type="image fill type"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageFillType"/>
+            </property>
+            <property name="image scale" code="IWiS" description="The size the image the item is filled with is shown at, in percent of its own, from 10 to 200; missing value unless its image fill type is original or tile, the two that have one.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageScale"/>
+            </property>
+            <property name="image tint color" code="pITC" description="The color the image the item is filled with is tinted with (an advanced image fill), or missing value if it has no tint. Set it to missing value to take the tint away.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintColor"/>
+            </property>
+            <property name="image tint opacity" code="IWiO" description="The opacity of the tint of the image the item is filled with, in percent, or missing value if it has no tint.">
+                <type type="integer"/>
+                <type type="missing value"/>
+                <cocoa key="scriptImageTintOpacity"/>
             </property>
             <property name="stroke type" code="pSST" type="stroke kind" description="The kind of line drawn around the item.">
                 <cocoa key="scriptStrokeType"/>

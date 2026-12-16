@@ -590,6 +590,26 @@ tell application "Numbers"
 			my check("comment of lines", comment of cell "B2" of T, "Checked" & linefeed & "Twice")
 			set comment of cell "B2" of T to missing value
 			my check("comment removed", comment of cell "B2" of T, missing value)
+			my check("no comment author", comment author of cell "B2" of T, missing value)
+
+			-- Under a scripting author a new comment is by it; one that is changed keeps its author.
+			set theAuthor to author name of application "Numbers"
+			set comment of cell "B2" of T to "By the user"
+			try
+				set scripting author of application "Numbers" to "Scripting Author Test"
+				set comment of cell "C3" of T to "By the script"
+				set comment of cell "B2" of T to "By the user, changed"
+				my check("comment authors", {comment author of cell "B2" of T, comment author of cell "C3" of T}, {theAuthor, "Scripting Author Test"})
+				set scripting author of application "Numbers" to missing value
+			on error message number n
+				set scripting author of application "Numbers" to missing value
+				error message number n
+			end try
+			set comment of cell "D4" of T to "By the user again"
+			my check("comment author after", {comment author of cell "D4" of T, author name of application "Numbers"}, {theAuthor, theAuthor})
+			set comment of cell "B2" of T to missing value
+			set comment of cell "C3" of T to missing value
+			set comment of cell "D4" of T to missing value
 			
 			-- A row that isn't there can't be deleted, and the error says which it is.
 			try

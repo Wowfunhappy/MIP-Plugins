@@ -484,6 +484,39 @@ on testChanges(D)
 			my check("tracking off", {change tracking of D, count of changes of body text of D}, {false, 0})
 			set word 1 of body text of D to "x"
 			my check("not tracked", count of changes of body text of D, 0)
+
+			-- A scripting author: what scripts add is by a second author, with a color of its own; the author
+			-- name, and what was added under it, stay as they are.
+			set theAuthor to author name
+			my check("no scripting author", scripting author, missing value)
+			set body text of D to "One two three. Four five six."
+			set change tracking of D to true
+			make new comment at word 1 of body text of D with properties {text:"By the user"}
+			set word 2 of body text of D to "TWO"
+			set userColor to author color of D
+			try
+				set scripting author to "Scripting Author Test"
+				my check("scripting author", scripting author, "Scripting Author Test")
+				make new comment at word 4 of body text of D with properties {text:"By the script"}
+				set word 5 of body text of D to "FIVE"
+				tell body text of D
+					my check("comments by both", author of every comment, {theAuthor, "Scripting Author Test"})
+					my check("changes by both", author of every change, {theAuthor, theAuthor, "Scripting Author Test", "Scripting Author Test"})
+				end tell
+				my check("author name kept", author name, theAuthor)
+				if author color of D is userColor then error "Pages test, scripting author: the same color as the user's"
+				set scripting author to missing value
+			on error message number n
+				set scripting author to missing value
+				error message number n
+			end try
+			my check("scripting author off", scripting author, missing value)
+			my check("the user's color", author color of D, userColor)
+			set word 6 of body text of D to "SIX"
+			my check("changes by the author name again", author of changes 5 thru 6 of body text of D, {theAuthor, theAuthor})
+			reject every change of body text of D
+			my check("rejected", {count of changes of body text of D, body text of D as text}, {0, "One two three. Four five six."})
+			set change tracking of D to false
 		end using terms from
 	end tell
 end testChanges
@@ -546,6 +579,11 @@ on testPlacement(D)
 			set width of shape 1 of D to 90
 			set height of shape 1 of D to 60
 			my check("size of an inline item", {width of shape 1 of D, height of shape 1 of D, placement of shape 1 of D}, {90, 60, inline})
+			-- An inline item is selected as a click selects it.
+			set selectedBefore to selection of D
+			set selection of D to shape 1 of D
+			my check("inline item selected", {selection of D, width of (selection of D)}, {{shape 1 of D}, 90})
+			set selection of D to selectedBefore
 			try
 				set wrap of shape 1 of D to wrap around
 				my refused("wrap of an inline item")
@@ -678,6 +716,12 @@ on testItemsInText(D)
 			set c1 to make new chart at after paragraph 40 of body text of D with properties {title showing:true}
 			my check("chart made in the text at Insert's size", {placement of c1, width of c1, height of c1}, {inline, 428, 342})
 			my check("its title above its legend", (item 2 of (get legend position of c1)) - (item 2 of (get position of c1)) > 10, true)
+			-- Its legend moved to the right goes as far as a drag takes it, past the column: the chart is around it, and
+			-- its body stays.
+			set {legendX, legendY} to legend position of c1
+			set chartPlace to position of c1
+			set legend position of c1 to {legendX + 240, legendY}
+			my check("an inline chart's legend moved right", {legend position of c1, position of c1, width of c1}, {{legendX + 240, legendY}, chartPlace, legendX + 240 + (legend width of c1) - (item 1 of chartPlace)})
 			set c2 to make new chart at after paragraph 44 of body text of D with properties {width:440, height:280, title showing:true, placement:moving}
 			my check("chart of a given size made in the text", {placement of c2, position of c2, width of c2, height of c2}, {moving, {72 + (468 - 440) / 2, item 2 of (get position of c2)}, 440, 280})
 			my check("its title above its legend too", (item 2 of (get legend position of c2)) - (item 2 of (get position of c2)) > 10, true)
@@ -845,6 +889,11 @@ on testFieldElements(D)
 			set column count of paragraph 2 of body text of D to 3
 			set sel to selection of D
 			my check("the selection stays where it was", {character offset of sel, length of sel}, {1, 3})
+			-- Properties and elements of the selection, directly: as they are of what it refers to.
+			set bold of (selection of D) to true
+			my check("bold of the selection", {bold of (selection of D), bold of paragraph 1 of body text of D, bold of paragraph 2 of body text of D}, {true, true, false})
+			my check("words of the selection", {word 1 of (selection of D), count characters of (selection of D)}, {"One", 3})
+			set bold of (selection of D) to false
 			my check("three columns, for the whole section", {column count of body text of D, column count of paragraph 1 of body text of D, class of (get column gutter of body text of D)}, {3, 3, real})
 			set column gutter of body text of D to 36
 			my near("gutter", column gutter of body text of D, 36)
@@ -1069,6 +1118,8 @@ on testSectionMasters(D)
 		using terms from script "Pages Scripting"
 			set body text of D to "One" & linefeed & "Two"
 			make new page break at after paragraph 1 of body text of D
+			set selection of D to word 1 of body text of D
+			set theSelection to selection of D
 			my check("one master", count of section masters of section 1 of D, 1)
 			set SM to section master 1 of section 1 of D
 			my check("master properties", properties of SM, {class:section master, shown on:all pages})
@@ -1139,7 +1190,7 @@ on testSectionMasters(D)
 			my check("one deleted", count of iWork items of SM, 4)
 			delete every shape of SM
 			my check("every shape deleted", {count of iWork items of SM, class of iWork item 1 of SM}, {1, text item})
-			my check("selection untouched", selection of D, {})
+			my check("selection untouched", selection of D, theSelection)
 		end using terms from
 	end tell
 end testSectionMasters

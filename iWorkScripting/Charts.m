@@ -3507,6 +3507,20 @@ static void IWSSetChartFrame(id info, CGRect frame)
     }
 }
 
+// The Arrange inspector's Width and Height of a chart, without selecting
+// it: the size of its frame, title, labels and legend and all, with its top
+// left corner where it was. The legend goes along as when the chart is
+// dragged to another size. A negative width or height stays as it is.
+void IWSResizeChart(id info, CGFloat width, CGFloat height)
+{
+    CGRect frame = [info visibleBoundsForPositioning];
+    if (width >= 0) frame.size.width = width;
+    if (height >= 0) frame.size.height = height;
+    IWSPerformGrouped(IWSDocumentRoot(info), ^{
+        IWSSetChartFrame(info, frame);
+    });
+}
+
 static void IWSSetChartProperties(NSScriptCommand *command, id chart, NSMutableDictionary *properties, NSArray *keys)
 {
     for (NSString *key in keys) {
@@ -3516,17 +3530,12 @@ static void IWSSetChartProperties(NSScriptCommand *command, id chart, NSMutableD
     [properties removeObjectsForKeys:keys];
 }
 
-// Puts a new chart or table into a slide, sheet or page as iWork's own
-// "make" does: by its canvas editor, with nothing selected, where the
-// editor finds room.
+// Puts a new chart or table into a slide, sheet or page where iWork's own
+// "make" would, without selecting it (Drawables.m).
 static void IWSInsertNewInfo(id container, id info)
 {
-    id editor = [[container interactiveCanvasControllerForInfoProxy:container] canvasEditor];
-    id context = [NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext];
-    [container becomeSelected];
-    [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
-    [editor prepareGeometryForInsertingDrawables:@[info] withInsertionContext:context];
-    [editor insertDrawables:@[info] withInsertionContext:context];
+    IWSPlaceNewItems(container, @[info]);
+    IWSInsertItems(container, @[info]);
 }
 
 // A chart in Numbers shows cells. For one that is made with data of its

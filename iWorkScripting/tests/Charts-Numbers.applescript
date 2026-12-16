@@ -525,6 +525,9 @@ on testFills(theDocument)
 			my checkColor("series stop color", color of item 2 of theStops, {65535, 65535, 0})
 			set gradient type of theSeries to radial
 			my check("series radial gradient", {gradient type of theSeries, background fill type of theSeries, count of (get gradient stops of theSeries)}, {radial, advanced gradient fill, 3})
+			-- The stops of a series, as a script reads them.
+			set gradient stops of theSeries to gradient stops of theSeries
+			my check("gradient stops copied", {count of (get gradient stops of theSeries), location of item 2 of (get gradient stops of theSeries)}, {3, 40.0})
 			set color angle of series 2 of theChart to 45
 			set start color of series 2 of theChart to {0, 65535, 0}
 			my check("series gradient", {background fill type of series 2 of theChart, color angle of series 2 of theChart}, {gradient fill, 45.0})
