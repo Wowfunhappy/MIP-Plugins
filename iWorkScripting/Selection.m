@@ -11,18 +11,20 @@
 //    body text of document 1" or "beginning of …", which is what "make … at"
 //    takes;
 //  - cells of a table: the range (the table's "selection range");
+//  - the words of a comment, being typed: the comment;
 //  - items: a list of them;
 //  - nothing: an empty list.
 //
-//  Setting it to any of those selects that in the window, which may scroll
-//  to show it. Neither brings the app forward.
+//  Setting it to any of those but a comment selects that in the window,
+//  which may scroll to show it. Neither brings the app forward.
 //
 //  The selection belongs to the editors of the window's canvas: a stack of
 //  them (TSDEditorController), the most particular last. One that edits
 //  text is a TSWPEditingController, with a storage and a range in it; the
 //  canvas editor at the bottom has the selected items.
 //
-//  So far for Pages; the first part is what the other apps would share.
+//  The first part is what the three apps share; Keynote and Numbers read
+//  and set their selection in Keynote.m and Numbers.m, with it.
 //
 
 #import "iWorkScripting.h"
@@ -49,7 +51,7 @@ static id IWSInsertionPoint(id text, NSUInteger location)
 // A range of a text object, or the place in it if the range is empty. (The
 // property is of any type, and for that Cocoa wants the reference as it
 // goes into the reply.)
-static id IWSSelectedText(id text, NSRange range)
+NSAppleEventDescriptor *IWSTextSelectionDescriptor(id text, NSRange range)
 {
     NSRange whole = [text storageRange];
     range.location = MIN(MAX(range.location, whole.location), NSMaxRange(whole));
@@ -118,6 +120,56 @@ static NSArray *IWSObjectsOfSelectionValue(id value, NSInsertionPosition *positi
     if ([value isKindOfClass:[NSScriptObjectSpecifier class]]) value = [value objectsByEvaluatingSpecifier];
     if (!value || value == [NSNull null]) return nil;
     return [value isKindOfClass:[NSArray class]] ? value : @[value];
+}
+
+// A place in text, given as the selection: where it is, in the text object
+// it is in.
+BOOL IWSSelectionPlace(id value, id *text, NSUInteger *location)
+{
+    // Anything else is left to be evaluated as the caller does, so that what
+    // isn't there is named by it.
+    BOOL given = [value isKindOfClass:[NSPositionalSpecifier class]] || ([value isKindOfClass:[NSAppleEventDescriptor class]] && [value descriptorType] == typeInsertionLoc);
+    if (!given) return NO;
+    NSInsertionPosition position = NSPositionReplace;
+    BOOL isPlace = NO;
+    NSArray *objects = IWSObjectsOfSelectionValue(value, &position, &isPlace);
+    id first = [objects firstObject], last = [objects lastObject];
+    if (!isPlace || !IWSIsText(first) || !IWSIsText(last) || [first storage] != [last storage]) return NO;
+    BOOL atStart = position == NSPositionBefore || position == NSPositionBeginning;
+    *location = atStart ? [first storageRange].location : NSMaxRange([last storageRange]);
+    *text = first;
+    return YES;
+}
+
+// A comment's words are typed in a popover, whose text view is the first
+// responder of the document's window while it has the keyboard; the
+// popover's controller, its delegate, has the comment.
+static id IWSEditedAnnotation(NSWindow *window)
+{
+    id responder = [window firstResponder];
+    if (![responder isKindOfClass:NSClassFromString(@"TSDMacAnnotationPopoverTextView")]) return nil;
+    id popover = [responder delegate];
+    return [popover respondsToSelector:@selector(annotation)] ? [popover annotation] : nil;
+}
+
+// A comment is on text (TSWPHighlight, whose model is the storage), on an
+// item (TSDDrawableComment, whose parent is the item's info), or on a cell
+// (TSTCommentHosting), which a script sees as the comment property of the
+// cell.
+NSAppleEventDescriptor *IWSEditedComment(NSWindow *window, id (^scriptObject)(id model))
+{
+    id annotation = IWSEditedAnnotation(window), comment = nil;
+    if ([annotation isKindOfClass:NSClassFromString(@"TSWPHighlight")]) {
+        comment = IWSCommentOn(scriptObject([annotation model]), annotation);
+    } else if ([annotation isKindOfClass:NSClassFromString(@"TSDDrawableComment")]) {
+        comment = IWSCommentOn(scriptObject([annotation parent]), annotation);
+    } else if ([annotation isKindOfClass:NSClassFromString(@"TSTCommentHosting")]) {
+        id table = scriptObject([annotation tableInfo]);
+        id cell = table ? [[NSClassFromString(@"TMAScriptCellWrapper") alloc] initWithTableInfoProxy:table cellID:[annotation cellID]] : nil;
+        NSScriptObjectSpecifier *specifier = [cell objectSpecifier];
+        if (specifier) return [[[NSPropertySpecifier alloc] initWithContainerSpecifier:specifier key:@"scriptComment"] descriptor];
+    }
+    return [[comment objectSpecifier] descriptor];
 }
 
 #pragma mark Properties of the selection
@@ -394,6 +446,19 @@ static NSArray *IWSElementsOfProperty(NSScriptObjectSpecifier *specifier)
 {
     IWSAddMethods("IWSReferenceContainer", "NSPropertySpecifier");
     IWSAddMethods("IWSReferenceCommand", "NSScriptCommand");
+    // A place in text, given as the value of a property, is something Cocoa
+    // tries to find a container to insert into for, and fails. The command
+    // is taken as it comes: in Pages always, elsewhere for a place.
+    IWSRegisterCommandHandler([NSSetCommand class], ^BOOL(id command) {
+        if (![[[command keySpecifier] key] isEqualToString:@"scriptSelection"]) return NO;
+        id value = [[(NSScriptCommand *)command arguments] objectForKey:@"Value"];
+        BOOL isPlace = [value isKindOfClass:[NSPositionalSpecifier class]] || ([value isKindOfClass:[NSAppleEventDescriptor class]] && [value descriptorType] == typeInsertionLoc);
+        if (!isPlace && !IWSIsPages()) return NO;
+        id document = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
+        if (![document isKindOfClass:[NSDocument class]] || ![document respondsToSelector:@selector(setScriptSelection:)]) return NO;
+        [document setScriptSelection:value];
+        return YES;
+    });
 }
 
 @end
@@ -440,6 +505,12 @@ static id IWSPagesTextForStorage(id document, id storage)
 
 - (id)scriptSelection
 {
+    NSWindow *window = [[[(NSDocument *)self windowControllers] firstObject] window];
+    NSAppleEventDescriptor *comment = IWSEditedComment(window, ^id(id model) {
+        if ([model isKindOfClass:NSClassFromString(@"TSWPStorage")]) return IWSPagesTextForStorage(self, model);
+        return IWSItemForInfo([[self scriptAllPages] arrayByAddingObject:self], model);
+    });
+    if (comment) return comment;
     id controller = IWSPagesCanvasController(self);
     NSArray *editors = [[controller editorController] currentEditors];
     for (id editor in [editors reverseObjectEnumerator]) {
@@ -452,7 +523,7 @@ static id IWSPagesTextForStorage(id document, id storage)
             id selection = [editor selection], storage = [editor storage];
             NSRange range = [selection respondsToSelector:@selector(range)] ? [selection range] : NSMakeRange(NSNotFound, 0);
             id text = range.location != NSNotFound && storage ? IWSPagesTextForStorage(self, storage) : nil;
-            id selected = text ? IWSSelectedText(text, range) : nil;
+            id selected = text ? IWSTextSelectionDescriptor(text, range) : nil;
             if (selected) return selected;
         }
     }
@@ -528,16 +599,6 @@ static id IWSPagesTextForStorage(id document, id storage)
 {
     if (!IWSIsPages()) return;
     IWSCopyMethods("IWSPagesSelection", "TPMacDocument");
-    // A place in text, given as the value of a property, is something Cocoa
-    // tries to find a container to insert into for, and fails. The command
-    // is taken as it comes.
-    IWSRegisterCommandHandler([NSSetCommand class], ^BOOL(id command) {
-        if (![[[command keySpecifier] key] isEqualToString:@"scriptSelection"]) return NO;
-        id document = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
-        if (![document isKindOfClass:[NSDocument class]]) return NO;
-        [document setScriptSelection:[[(NSScriptCommand *)command arguments] objectForKey:@"Value"]];
-        return YES;
-    });
 }
 
 @end

@@ -847,13 +847,20 @@ static NSAppleEventDescriptor *IWSSelectionDescriptor(NSArray *objects, BOOL asL
 
 // What is selected in the document's window: the selected cells of a table,
 // as a range (a list of ranges, if they are apart); or the selected text of
-// a shape or text item; or a list of the selected items, which is empty if
-// nothing is selected. Text that is being edited without any of it selected
-// gives the item it is in, and a cell that is being edited the cell.
+// a shape or text item, or the place of the insertion point in it; or the
+// comment whose words are being typed; or a list of the selected items,
+// which is empty if nothing is selected. A cell that is being edited gives
+// the cell: what is typed in it isn't the cell's until it is done.
 - (id)scriptSelection
 {
     id editors = [[self p_scriptingDocumentWindowController] editorController];
     id sheet = [self iws_activeSheetProxy];
+    NSAppleEventDescriptor *comment = IWSEditedComment([[self p_scriptingDocumentWindowController] window], ^id(id model) {
+        if (![model isKindOfClass:NSClassFromString(@"TSWPStorage")]) return IWSSelectionProxy(sheet, model);
+        id item = IWSSelectionProxy(sheet, [model parentInfo]);
+        return [item respondsToSelector:@selector(scriptObjectText)] ? [item scriptObjectText] : nil;
+    });
+    if (comment) return comment;
     NSSet *infos = [[[editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSDCanvasEditor")] selection] infos];
     NSMutableArray *items = [NSMutableArray array];
     // In the order of the sheet's items, from the back.
@@ -871,8 +878,11 @@ static NSAppleEventDescriptor *IWSSelectionDescriptor(NSArray *objects, BOOL asL
     id textEditor = [editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSWPEditingController")];
     id storage = [textEditor storage];
     if (storage && [storage parentInfo] == [item info]) {
-        NSScriptObjectSpecifier *text = IWSSelectedTextSpecifier(item, [storage string], [[textEditor selection] range]);
+        NSRange range = [[textEditor selection] range];
+        NSScriptObjectSpecifier *text = IWSSelectedTextSpecifier(item, [storage string], range);
         if (text) return [text descriptor];
+        id whole = range.length == 0 && [item respondsToSelector:@selector(scriptObjectText)] ? [item scriptObjectText] : nil;
+        if (IWSIsText(whole) && [whole storage] == storage) return IWSTextSelectionDescriptor(whole, range);
     }
     id tableSelection = [item isKindOfClass:NSClassFromString(@"TMAScriptTableInfoProxy")] ? [[editors mostSpecificCurrentEditorOfClass:NSClassFromString(@"TSTTableEditor")] selection] : nil;
     id region = [tableSelection cellRegion];
@@ -966,6 +976,12 @@ static BOOL IWSCollectSelection(id value, NSMutableArray *ranges, NSMutableArray
         if ([text storage] != storage) return NO;
         range = NSUnionRange(range, [text storageRange]);
     }
+    return [self iws_selectRange:range ofStorage:storage];
+}
+
+// A range with no length is the insertion point there.
+- (BOOL)iws_selectRange:(NSRange)range ofStorage:(id)storage
+{
     id info = [storage parentInfo];
     id controller = [self p_scriptingDocumentWindowController];
     id item = nil;
@@ -987,6 +1003,14 @@ static BOOL IWSCollectSelection(id value, NSMutableArray *ranges, NSMutableArray
 // Selecting shows the sheet that the cells, items or text are on.
 - (void)setScriptSelection:(id)value
 {
+    // "after word 2 of object text of shape 1 of sheet 1": the insertion point.
+    id placeText = nil;
+    NSUInteger place = 0;
+    if (IWSSelectionPlace(value, &placeText, &place)) {
+        if (IWSDocumentRootForScriptObject(placeText) != [self documentRoot]) IWSFail(errAEEventFailed, @"What is to be selected must be in this document.");
+        else if (![self iws_selectRange:NSMakeRange(place, 0) ofStorage:[placeText storage]]) IWSFail(errAEEventFailed, @"Only text of one shape or text item, which isn’t locked, can be selected.");
+        return;
+    }
     NSMutableArray *ranges = [NSMutableArray array], *texts = [NSMutableArray array], *items = [NSMutableArray array];
     if (!IWSCollectSelection(value, ranges, texts, items)) {
         IWSFail(errAECoercionFail, @"The selection is a range of a table, text of a shape or text item, or a list of the items of a sheet.");

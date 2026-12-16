@@ -3,7 +3,7 @@
 //  What is particular to Pages: the page and its margins, sections with
 //  their headers and footers, the columns of the text, breaks, page number
 //  fields, tables of contents, items made at, or moved to, a place in the
-//  text, and the page that some text is on.
+//  text, the page that some text is on, and the options of an ePub book.
 //
 //  A Pages document has one page size and one set of margins (TPDocumentRoot)
 //  and one or more sections (TPSection, which is also the object scripts see
@@ -2499,6 +2499,61 @@ static BOOL IWSDeleteTablesOfContents(NSDeleteCommand *command)
     return YES;
 }
 
+#pragma mark - Export as ePub
+
+#define IWSExportEPub @"com.apple.iWork.Pages.exportEPub"
+
+// The Export panel lists languages by their names in the user's language,
+// and the ePub exporter looks the name it is given up in that list to write
+// its code (taking the user's own language for a name it doesn't know). A
+// script gives the name or the ISO 639 code: this is the name for either,
+// or nil.
+static NSString *IWSEPubLanguageName(NSString *given)
+{
+    NSLocale *locale = [NSLocale currentLocale];
+    for (NSString *code in [NSLocale ISOLanguageCodes]) {
+        NSString *name = [locale displayNameForKey:NSLocaleLanguageCode value:code];
+        if (!name) continue;
+        if ([given caseInsensitiveCompare:name] == NSOrderedSame || [given caseInsensitiveCompare:code] == NSOrderedSame) return name;
+    }
+    return nil;
+}
+
+@interface IWSPagesExport : NSObject
+@end
+
+@implementation IWSPagesExport
+
+// export document 1 to file "…" as epub with properties {title:…, author:…,
+// genre:…, language:…, cover:…}
+// The exporter takes the options of the panel under its own keys, which the
+// dictionary's record now names. What a script leaves out starts as the
+// panel starts it: the document's name for the title and the user's full
+// name for the author.
+- (id)handleExportScriptCommand:(NSScriptCommand *)command
+{
+    NSDictionary *arguments = [command evaluatedArguments];
+    if (![arguments[@"ExportFormat"] isEqual:IWSExportEPub]) return ZKOrig(id, command);
+    id given = arguments[@"ExportProperties"];
+    NSMutableDictionary *options = [given isKindOfClass:[NSDictionary class]] ? [given mutableCopy] : [NSMutableDictionary dictionary];
+    for (NSString *key in @[@"title", @"author", @"genre", @"language"]) {
+        if (options[key] && ![options[key] isKindOfClass:[NSString class]]) return IWSFail(errAECoercionFail, @"The %@ of an ePub book is text.", key);
+    }
+    if (!options[@"title"]) options[@"title"] = [[(NSDocument *)self displayName] stringByDeletingPathExtension];
+    if (!options[@"author"]) options[@"author"] = NSFullUserName();
+    if (options[@"language"]) {
+        NSString *name = IWSEPubLanguageName(options[@"language"]);
+        if (!name) return IWSFail(errAEEventFailed, @"The language of an ePub book is a language’s name, as the Export panel lists it (\"French\"), or its ISO 639 code (\"fr\").");
+        options[@"language"] = name;
+    }
+    NSMutableDictionary *changed = [[command arguments] mutableCopy];
+    changed[@"ExportProperties"] = options;
+    [command setArguments:changed];
+    return ZKOrig(id, command);
+}
+
+@end
+
 #pragma mark - The inspector of a new window
 
 // A document made by "make new document" takes the view state of its
@@ -2555,6 +2610,7 @@ static BOOL IWSDeleteTablesOfContents(NSDeleteCommand *command)
     IWSCopyMethods("IWSSectionMasters", "TPSection");
     IWSCopyMethods("IWSPageSectionMaster", "TPPageScriptInfoProxy");
     IWSAddMethods("IWSPagesCanvasViewState", "TPInteractiveCanvasController");
+    IWSAddMethods("IWSPagesExport", "TPMacDocument");
 }
 
 @end

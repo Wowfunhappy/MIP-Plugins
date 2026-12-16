@@ -336,6 +336,15 @@ void IWSNoteScriptAnnotation(id annotation)
 
 @end
 
+id IWSCommentOn(id owner, id annotation)
+{
+    if (!annotation || ![owner respondsToSelector:@selector(scriptComments)]) return nil;
+    for (IWSComment *comment in [owner scriptComments]) {
+        if ([comment isKindOfClass:[IWSComment class]] && comment.highlight == annotation) return comment;
+    }
+    return nil;
+}
+
 // The comment of an item, as an element.
 @interface IWSItemComments : NSObject
 @end

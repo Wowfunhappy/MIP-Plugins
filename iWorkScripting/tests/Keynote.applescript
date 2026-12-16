@@ -1540,6 +1540,26 @@ on testSelection(theDocument)
 			set selection of theDocument to word 3 of presenter notes of theSlide
 			set word 1 of presenter notes of theSlide to "Eleven"
 			my check("selected notes after a word set before them", (get selection of theDocument) as text, "three")
+			-- Just the insertion point, in the notes or on the slide: a place, which make takes.
+			set selection of theDocument to after word 1 of presenter notes of theSlide
+			set thePlace to selection of theDocument
+			make new word at thePlace with data "!"
+			my check("making text at the insertion point in notes", presenter notes of theSlide as text, "Eleven! two three")
+			set selection of theDocument to beginning of presenter notes of theSlide
+			set thePlace to selection of theDocument
+			make new word at thePlace with data "Oh, "
+			my check("the beginning of the notes", presenter notes of theSlide as text, "Oh, Eleven! two three")
+			-- (the notes have the keyboard now; text on the slide takes it from them)
+			set selection of theDocument to after word 1 of object text of shape 2 of theSlide
+			set thePlace to selection of theDocument
+			make new character at thePlace with data "?"
+			my check("the insertion point on the slide after the notes", object text of shape 2 of theSlide as text, " narrow? world")
+			set selection of theDocument to word 2 of presenter notes of theSlide
+			set selection of theDocument to word 2 of object text of shape 2 of theSlide
+			my check("text on the slide selected after the notes", (get selection of theDocument) as text, "world")
+			set selection of theDocument to word 2 of presenter notes of theSlide
+			set selection of theDocument to {}
+			my check("nothing selected after the notes", selection of theDocument, {theSlide})
 			set selection of theDocument to {shape 1 of theSlide, shape 2 of theSlide}
 			set opacity of (selection of theDocument) to 40
 			my check("opacity of the selected items", {opacity of (selection of theDocument), opacity of shape 1 of theSlide}, {{40, 40}, 40})

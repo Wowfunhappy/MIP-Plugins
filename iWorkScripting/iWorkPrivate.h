@@ -854,6 +854,7 @@ typedef struct {
 - (void)teardown;
 // TSDInteractiveCanvasController
 - (id)canvasEditor;
+- (id)canvasView;
 - (void)layoutIfNeeded;
 - (id)layoutForInfo:(id)info;
 - (void)invalidateComments;
@@ -1341,6 +1342,8 @@ typedef struct {
 - (BOOL)booleanAtIndex:(NSUInteger)index;
 - (NSDate *)dateAtIndex:(NSUInteger)index;
 - (id)initWithItems:(NSArray *)items context:(id)context;
+// TSTCommentHosting: the cell of a comment
+- (IWSCellID)cellID;
 // The commands
 - (id)initWithTableInfo:(id)tableInfo newCell:(id)cell cellID:(IWSCellID)cellID;
 - (id)initWithTableInfo:(id)tableInfo selection:(id)selection desiredAutomaticState:(BOOL)automatic;
@@ -1521,6 +1524,8 @@ typedef struct {
 - (id)selection;
 - (NSSet *)infos;
 - (void)setSelectionToInfos:(NSSet *)infos;
+// TSDMacAnnotationPopoverController: the comment it shows
+- (id)annotation;
 // TMAScriptShapeInfoProxy, TMAScriptTableInfoProxy
 - (id)scriptObjectText;
 - (id)scriptSelection;

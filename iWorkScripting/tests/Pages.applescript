@@ -1,7 +1,7 @@
 -- Pages: the page and its margins, sections with their headers and footers, breaks and page number fields,
 -- footnotes, tracked changes, how items sit in the text, items made at and moved to places in the text,
 -- documents without body text, tables of contents, section masters, comments on items, placeholders,
--- passwords, reducing the file size and saving as a template.
+-- passwords, reducing the file size, saving as a template, and the options of export.
 -- Makes its documents, checks everything of Pages.sdef, closes them without saving.
 -- Returns "OK", or fails with an error that names the check.
 
@@ -35,7 +35,7 @@ end refused
 
 -- Each part has a document of its own.
 on run
-	repeat with part from 1 to 20
+	repeat with part from 1 to 21
 		tell application "Pages" to set D to make new document
 		try
 			if part is 1 then my testPage(D)
@@ -1597,3 +1597,41 @@ on testImageQuality(D)
 	do shell script "rm -f " & quoted form of f & "*"
 	if goodSize * 2 > bestSize then error "Pages test, image quality: Good isn't smaller than Best"
 end testImageQuality
+
+-- The options of the Export panel's ePub pane: title, author, primary category, language and the first page as the
+-- cover image, read back from the book's package file. Left out, they start as the panel starts them.
+on testEPub(D)
+	set f to POSIX path of (path to temporary items) & "Pages Test Book "
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set body text of D to "The cover" & return & "Chapter one" & return & "Some text."
+			make new page break at after paragraph 1 of body text of D
+			export D to POSIX file (f & "a.epub") as epub with properties {title:"Kitchen", author:"Jo Writer", genre:"Humor", language:"French", cover:true}
+			export D to POSIX file (f & "b.epub") as epub with properties {cover:false, language:"de"}
+			export D to POSIX file (f & "c.epub") as epub
+			set docName to name of D
+			try
+				export D to POSIX file (f & "d.epub") as epub with properties {language:"Nowhere Speech"}
+				my refused("an unknown language")
+			on error message number n
+				if n is 9999 then error message
+			end try
+		end using terms from
+	end tell
+	my check("book with every option", my bookFacts(f & "a.epub"), {"Kitchen", "Jo Writer", "Humor", "fr", true, false})
+	my check("book with a language code", my bookFacts(f & "b.epub"), {docName, long user name of (system info), "", "de", false, true})
+	my check("book as the panel starts", my bookFacts(f & "c.epub"), {docName, long user name of (system info), "", text 1 thru 2 of user locale of (system info), false, true})
+	do shell script "rm -f " & quoted form of f & "*"
+end testEPub
+
+-- {title, author, subject, language, has a cover image, the first page is in the text}
+on bookFacts(thePath)
+	set unzipped to "unzip -p " & quoted form of thePath & " '*.opf' | sed -n "
+	set facts to {}
+	repeat with element in {"dc:title", "dc:creator", "dc:subject", "dc:language"}
+		set end of facts to do shell script unzipped & quoted form of ("s/.*<" & element & "[^>]*>\\([^<]*\\)<.*/\\1/p")
+	end repeat
+	set opf to do shell script "unzip -p " & quoted form of thePath & " '*.opf'"
+	set chapter to do shell script "unzip -p " & quoted form of thePath & " OPS/chapter-1.xhtml"
+	return facts & {opf contains "<meta name=\"cover\"", chapter contains "The cover"}
+end bookFacts

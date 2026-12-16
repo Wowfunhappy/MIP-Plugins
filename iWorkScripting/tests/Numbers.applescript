@@ -404,6 +404,16 @@ tell application "Numbers"
 			set word 2 of object text of theShape to "bold"
 			my check("selection with its word changed", (selection of D) as text, "bold")
 			set object text of theShape to theWords
+			-- Just the insertion point: a place, which make takes.
+			set selection of D to after word 1 of object text of theBox
+			set thePlace to selection of D
+			make new character at thePlace with data "!"
+			my check("making text at the insertion point", object text of theBox as text, "Words! in a box")
+			set selection of D to beginning of object text of theBox
+			set thePlace to selection of D
+			make new word at thePlace with data "Some "
+			my check("the beginning of the text", object text of theBox as text, "Some Words! in a box")
+			set object text of theBox to "Words in a box"
 			set selection of D to characters 7 thru 11 of object text of theShape
 			set selection of D to range "A5:B6" of T
 			set value of (selection of D) to 7

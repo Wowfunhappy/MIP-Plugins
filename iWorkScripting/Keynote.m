@@ -3088,10 +3088,10 @@ static BOOL IWSSelectItems(id root, id item, NSSet *infos, id node)
 // being edited, the one for the canvas, the one for the navigator. Each has
 // its selection, and the most particular one that has something counts.
 
-static id IWSSelectedText(id editor)
+// The text object of a storage of a slide: the presenter notes, or the text
+// of an item; and the slide or item it belongs to. nil for any other.
+static id IWSTextOfStorage(id storage, id *owner)
 {
-    id storage = [editor storage];
-    NSRange range = [(id <TSWPSelection>)[editor selection] range];
     id parent = [storage parentInfo], text = nil, item = nil;
     if ([parent isKindOfClass:NSClassFromString(@"KNNoteInfo")]) {
         item = IWSSlideProxy([[parent parentInfo] slideNode]);
@@ -3101,10 +3101,28 @@ static id IWSSelectedText(id editor)
         text = [item respondsToSelector:@selector(scriptObjectText)] ? [item scriptObjectText] : nil;
     }
     if (!IWSIsText(text) || [text storage] != storage) return nil;
-    NSRange whole = [text storageRange];
-    if (range.length == 0 || range.location < whole.location || NSMaxRange(range) > NSMaxRange(whole)) return item;
     // Text doesn't keep its container either, and these are new.
     objc_setAssociatedObject(text, &IWSItemProxyContainerKey, item, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (owner) *owner = item;
+    return text;
+}
+
+// Selected text, or the place of the insertion point; a comment stuck on a
+// slide (TSWPCommentInfo) whose words are being typed.
+static id IWSSelectedText(id editor)
+{
+    id storage = [editor storage];
+    NSRange range = [(id <TSWPSelection>)[editor selection] range];
+    id parent = [storage parentInfo];
+    if ([parent isKindOfClass:NSClassFromString(@"TSWPCommentInfo")]) {
+        id slide = [parent parentInfo];
+        return [slide isKindOfClass:NSClassFromString(@"KNAbstractSlide")] ? IWSSlideCommentObject(IWSSlideProxy([slide slideNode]), parent) : nil;
+    }
+    id item = nil, text = IWSTextOfStorage(storage, &item);
+    if (!text) return nil;
+    NSRange whole = [text storageRange];
+    if (range.location < whole.location || NSMaxRange(range) > NSMaxRange(whole)) return item;
+    if (range.length == 0) return IWSTextSelectionDescriptor(text, range);
     if (NSEqualRanges(range, whole)) return text;
     id stretch = IWSTextRange(text, range);
     objc_setAssociatedObject(stretch, &IWSItemProxyContainerKey, text, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -3150,6 +3168,10 @@ static id IWSNotesCanvasController(id root)
 static id IWSSelection(id root)
 {
     id controller = IWSWindowController(root);
+    NSAppleEventDescriptor *comment = IWSEditedComment([controller window], ^id(id model) {
+        return [model isKindOfClass:NSClassFromString(@"TSWPStorage")] ? IWSTextOfStorage(model, NULL) : IWSItemProxy(model);
+    });
+    if (comment) return comment;
     BOOL notesHaveKeyboard = [[[controller window] firstResponder] isKindOfClass:NSClassFromString(@"KNNoteCanvasView")];
     if (notesHaveKeyboard) {
         controller = IWSNotesCanvasController(root);
@@ -3192,19 +3214,81 @@ static id IWSSelection(id root)
 - (id)scriptSelection
 {
     id selection = IWSSelection([self documentRoot]);
+    if ([selection isKindOfClass:[NSAppleEventDescriptor class]]) return selection;
     if ([selection isKindOfClass:[NSArray class]]) return IWSDescriptorForObjects(selection);
     return [[selection objectSpecifier] descriptor] ?: [NSAppleEventDescriptor listDescriptor];
+}
+
+// While the notes have the keyboard, the window leaves the slide as it is:
+// text there gets no editor, and an empty selection doesn't take the notes
+// away. A click on the slide gives the slide the keyboard, with nothing on
+// it selected. YES if the notes had it.
+static BOOL IWSTakeKeyboardFromNotes(id root)
+{
+    id controller = IWSWindowController(root);
+    NSWindow *window = [controller window];
+    if (![[window firstResponder] isKindOfClass:NSClassFromString(@"KNNoteCanvasView")]) return NO;
+    id canvas = [[controller uiLayout] isShowingMasterSlides] ? IWSShownCanvasController(root) : [controller interactiveCanvasController];
+    id node = [[controller slideTreeEditor] slideNodeToEdit];
+    if (![canvas canvasView] || !node) return NO;
+    [window makeFirstResponder:[canvas canvasView]];
+    IWSSelect(root, [NSClassFromString(@"TSDCanvasSelection") emptySelection], node);
+    return YES;
+}
+
+// Text, or the insertion point at a place in it (a range with no length),
+// is selected in an editor of the window. Notes are selected in the notes
+// pane, which is shown for them first as View ▸ Show Presenter Notes shows
+// it.
+static void IWSSelectText(id root, id storage, NSRange range)
+{
+    id controller = IWSWindowController(root), slide = [storage parentInfo];
+    BOOL isNote = [slide isKindOfClass:NSClassFromString(@"KNNoteInfo")];
+    while ([slide isKindOfClass:NSClassFromString(@"TSDDrawableInfo")] || [slide isKindOfClass:NSClassFromString(@"KNNoteInfo")]) slide = [slide parentInfo];
+    BOOL onMaster = [slide isKindOfClass:NSClassFromString(@"KNMasterSlide")];
+    if (onMaster) {
+        IWSSelectSlides(root, @[IWSSlideProxy([slide slideNode])]);
+    } else {
+        IWSShowMasterSlides(root, NO);
+    }
+    if (isNote && ![[controller uiLayout] isShowingPresenterNotes]) [controller showOrHidePresenterNotes:nil];
+    BOOL fromNotes = !isNote && IWSTakeKeyboardFromNotes(root);
+    id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:range];
+    IWSSelect(root, selection, storage);
+    // Text is selected in an editor, which the window makes if it can. Just
+    // after the notes have given up the keyboard it can't for a moment (about
+    // a quarter of a second), and is asked again until it does.
+    id canvas = isNote ? [controller interactiveCanvasControllerForModel:storage] : onMaster ? IWSShownCanvasController(root) : controller;
+    NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:fromNotes ? 2 : 0];
+    do {
+        for (id editor in [[canvas editorController] currentEditors]) {
+            if ([editor isKindOfClass:NSClassFromString(@"TSWPEditingController")] && [editor storage] == storage) return;
+        }
+        if ([limit timeIntervalSinceNow] <= 0) break;
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        IWSSelect(root, selection, storage);
+    } while (YES);
+    IWSFail(errAEEventFailed, @"That text can’t be selected in the window as it is.");
 }
 
 - (void)setScriptSelection:(id)value
 {
     id root = [self documentRoot];
+    // "after word 2 of presenter notes of slide 3": the insertion point.
+    id placeText = nil;
+    NSUInteger place = 0;
+    if (IWSSelectionPlace(value, &placeText, &place)) {
+        if (IWSDocumentRoot([placeText storage]) != root) IWSFail(errAEEventFailed, @"What is to be selected must be in this document.");
+        else IWSSelectText(root, [placeText storage], NSMakeRange(place, 0));
+        return;
+    }
     NSMutableArray *objects = [NSMutableArray array];
     IWSCollectObjects(value, objects);
     id first = [objects firstObject];
     Class itemClass = NSClassFromString(@"TMAScriptInfoProxy");
 
     if ([objects count] == 0) {
+        IWSTakeKeyboardFromNotes(root);
         id node = [IWSShownCanvasController(root) slideNode];
         if (node) IWSSelect(root, [NSClassFromString(@"TSDCanvasSelection") emptySelection], node);
     } else if (IWSIsSlideProxy(first) || IWSIsMasterProxy(first)) {
@@ -3219,25 +3303,7 @@ static id IWSSelection(id root)
             }
             range = NSUnionRange(range, [object storageRange]);
         }
-        // Notes are selected in the notes pane, which is shown for them first
-        // as View ▸ Show Presenter Notes shows it.
-        id controller = IWSWindowController(root), slide = [[first storage] parentInfo];
-        BOOL isNote = [slide isKindOfClass:NSClassFromString(@"KNNoteInfo")];
-        while ([slide isKindOfClass:NSClassFromString(@"TSDDrawableInfo")] || [slide isKindOfClass:NSClassFromString(@"KNNoteInfo")]) slide = [slide parentInfo];
-        BOOL onMaster = [slide isKindOfClass:NSClassFromString(@"KNMasterSlide")];
-        if (onMaster) {
-            IWSSelectSlides(root, @[IWSSlideProxy([slide slideNode])]);
-        } else {
-            IWSShowMasterSlides(root, NO);
-        }
-        if (isNote && ![[controller uiLayout] isShowingPresenterNotes]) [controller showOrHidePresenterNotes:nil];
-        IWSSelect(root, [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:range], [first storage]);
-        // Text is selected in an editor, which the window makes if it can.
-        id canvas = isNote ? [controller interactiveCanvasControllerForModel:[first storage]] : onMaster ? IWSShownCanvasController(root) : controller;
-        for (id editor in [[canvas editorController] currentEditors]) {
-            if ([editor isKindOfClass:NSClassFromString(@"TSWPEditingController")] && [editor storage] == [first storage]) return;
-        }
-        IWSFail(errAEEventFailed, @"That text can’t be selected in the window as it is.");
+        IWSSelectText(root, [first storage], range);
     } else if ([first isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")] && [objects count] == 1) {
         [[first tableInfoProxy] setScriptSelection:first];
     } else if ([first isKindOfClass:itemClass]) {

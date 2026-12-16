@@ -117,14 +117,20 @@
             <property name="image quality" code="PxPI" type="image quality" description="The quality of the images of a PDF, as the Export panel offers it: Good, Better or Best. Without, they are as they are in the document (Best); the panel starts at Good.">
                 <cocoa key="TSKExportOptionsImageQuality"/>
             </property>
-            <property name="title" code="Pxet" type="text" description="The title of an ePub book.">
-                <cocoa key="PGExportEpubTitle"/>
+            <property name="title" code="Pxet" type="text" description="The title of an ePub book. Without, the document’s name, as the Export panel starts with.">
+                <cocoa key="title"/>
             </property>
-            <property name="author" code="Pxea" type="text" description="The author of an ePub book.">
-                <cocoa key="PGExportEpubAuthor"/>
+            <property name="author" code="Pxea" type="text" description="The author of an ePub book. Without, the full name of the user, as the Export panel starts with.">
+                <cocoa key="author"/>
             </property>
-            <property name="cover" code="Pxec" type="boolean" description="Is the first page of the document the cover of an ePub book?">
-                <cocoa key="PGExportEpubCoverPage"/>
+            <property name="genre" code="Pxeg" type="text" description="The primary category of an ePub book: one of those the Export panel offers (“Fiction &amp; Literature”) or any other. Without, none.">
+                <cocoa key="genre"/>
+            </property>
+            <property name="language" code="Pxel" type="text" description="The language of an ePub book: its name, as the Export panel lists it (“French”), or its ISO 639 code (“fr”). Without, the language of the user.">
+                <cocoa key="language"/>
+            </property>
+            <property name="cover" code="Pxec" type="boolean" description="Is the first page of the document the cover image of an ePub book, as Use the first page as the book cover image of the Export panel makes it? The page is then left out of the book’s text. Without, false.">
+                <cocoa key="firstPageIsCoverImage"/>
             </property>
             <property name="password" code="PxPW" type="text" description="A password that the exported file asks for before it opens, as Require password to open of the Export panel gives one.">
                 <cocoa key="TSKExportOptionsPassphrase"/>
@@ -358,7 +364,7 @@
             <element type="table of contents">
                 <cocoa key="scriptTablesOfContents"/>
             </element>
-            <property name="selection" code="sele" type="any" description="What is selected in the document's window: a reference to the selected text; the place of the insertion point (as in &quot;make … at&quot;) if no text is selected; the range of selected table cells; a list of the selected items; or an empty list. Set it to any of those to select it.">
+            <property name="selection" code="sele" type="any" description="What is selected in the document's window: a reference to the selected text; the place of the insertion point (as in &quot;make … at&quot;) if no text is selected; the range of selected table cells, or the cell being edited; the comment, or the comment of a cell, whose words are being typed; a list of the selected items; or an empty list. Set it to any of those but a comment to select it.">
                 <cocoa key="scriptSelection"/>
             </property>
             <property name="document body" code="pDbo" type="boolean" description="Does the document have body text? A document without it is made of separate pages, which are made and deleted like other objects: make new page at end of pages of document 1. Turning it off deletes the body text; the items in it stay on their pages.">

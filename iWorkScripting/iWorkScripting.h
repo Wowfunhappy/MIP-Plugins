@@ -133,6 +133,22 @@ NSString *IWSNormalizedText(NSString *string);
 // TSDCommentStorage, or its date.
 void IWSNoteScriptAnnotation(id annotation);
 
+// The comment of a text object or item (a scripting object) that is this
+// annotation (a TSWPHighlight or TSDDrawableComment), or nil (Annotations.m).
+id IWSCommentOn(id owner, id annotation);
+
+// The selection (Selection.m). How the selection property gives a range of
+// a text object: a reference to it, or the place in the text if the range
+// is empty. The place in text that a script gave as the selection ("after
+// word 3 of …"): the whole text object and the place in its storage; NO if
+// it gave something else. The comment whose words are being typed in the
+// popover of the window, as a reference; nil if none is. scriptObject gives
+// the scripting object for a model object: the text object of a storage,
+// the item of a drawable's info.
+NSAppleEventDescriptor *IWSTextSelectionDescriptor(id text, NSRange range);
+BOOL IWSSelectionPlace(id value, id *text, NSUInteger *location);
+NSAppleEventDescriptor *IWSEditedComment(NSWindow *window, id (^scriptObject)(id model));
+
 // Hands a block the layout of an item of a Pages document, laid out on its
 // page whether the window shows the page or not, and where on the canvas
 // the page begins. NO if the item has no layout on a page (in Keynote and
