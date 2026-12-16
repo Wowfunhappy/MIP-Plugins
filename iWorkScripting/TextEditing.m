@@ -55,7 +55,7 @@ static NSArray *IWSRangesFromLast(NSArray *elements)
 // iWork ends paragraphs with a line feed. AppleScript's `return` is a
 // carriage return, which iWork also breaks paragraphs at but otherwise
 // treats as part of the paragraph before it.
-static NSString *IWSNormalizedText(NSString *string)
+NSString *IWSNormalizedText(NSString *string)
 {
     if ([string rangeOfString:@"\r"].location == NSNotFound) return string;
     string = [string stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];

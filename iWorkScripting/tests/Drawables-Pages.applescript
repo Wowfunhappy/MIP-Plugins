@@ -24,6 +24,14 @@ on checkNear(what, actual, expected)
 	if actual < expected - 0.01 or actual > expected + 0.01 then error "Drawables test failed: " & what
 end checkNear
 
+-- Points read back within a point of what was set: a chart in the text isn't at a whole point.
+on checkPoint(what, actual, expected)
+	repeat with i from 1 to 2
+		set difference to (item i of actual) - (item i of expected)
+		if difference < -1 or difference > 1 then error "Drawables test failed: " & what
+	end repeat
+end checkPoint
+
 on checkSameFile(what, aFile, aPath)
 	try
 		do shell script "cmp " & quoted form of POSIX path of aFile & " " & quoted form of aPath
@@ -104,7 +112,14 @@ on testLaterPages(hasBody)
 					set position of shape 1 to {100, 100}
 					set position of table 1 to {72, 300}
 					set position of chart 1 to {72, 400}
+					-- The legend is on the page, as the chart is, and sits in it.
+					set legendSpot to legend position of chart 1
+					my check("legend of a chart on the third page", {(item 1 of legendSpot) ≥ 72, (item 1 of legendSpot) < 372, (item 2 of legendSpot) ≥ 400, (item 2 of legendSpot) < 600}, {true, true, true, true})
+					set legend position of chart 1 to {(item 1 of legendSpot) + 20, item 2 of legendSpot}
+					my check("legend moved on the third page", {legend position of chart 1, position of chart 1}, {{(item 1 of legendSpot) + 20, item 2 of legendSpot}, {72, 400}})
+					set legend position of chart 1 to legendSpot
 				end tell
+				set legendOffset to {(item 1 of legendSpot) - 72, (item 2 of legendSpot) - 400}
 
 				save D in theFile
 				close document 1 saving no
@@ -119,9 +134,17 @@ on testLaterPages(hasBody)
 					my check("chart made inline", {placement of c, width of c, height of c, class of (get character offset of c)}, {inline, 300, 200, integer})
 					set spot to position of c
 					my check("position of an inline chart", {(item 1 of spot) ≥ 72, (item 2 of spot) ≥ 72}, {true, true})
+					-- Its legend is on the page too, where it is in a chart fixed on the page.
+					my checkPoint("legend of an inline chart", legend position of c, {(item 1 of spot) + (item 1 of legendOffset), (item 2 of spot) + (item 2 of legendOffset)})
 					set width of c to 360
 					set height of c to 240
 					my check("inline chart resized", {width of c, height of c}, {360, 240})
+					set spot to position of c
+					set legend position of c to {(item 1 of spot) + 20, (item 2 of spot) + 246}
+					-- (A chart that grows may go on to the next page, and takes its legend with it.)
+					set newSpot to position of c
+					my checkPoint("legend of an inline chart set", legend position of c, {(item 1 of newSpot) + 20, (item 2 of newSpot) + 246})
+					my check("the chart is around its legend", {height of c > 240, height of c < 280}, {true, true})
 				end if
 			on error message number errorNumber
 				close document 1 saving no
@@ -430,6 +453,15 @@ on testItems(theDocument)
 			my check("properties of chart", class of theProperties, chart)
 			delete theChart
 			delete theTable
+			
+			-- Position, size and rotation set together, and with other properties.
+			set theProps to {position of theShape, width of theShape, height of theShape, opacity of theShape}
+			set properties of theShape to {width:80, height:90}
+			my check("set properties: size", {width of theShape, height of theShape}, {80, 90})
+			set properties of theShape to {position:{200, 210}, width:60, opacity:50}
+			my check("set properties: position, size and others", {position of theShape, width of theShape, height of theShape, opacity of theShape}, {{200, 210}, 60, 90, 50})
+			set properties of theShape to {position:item 1 of theProps, width:item 2 of theProps, height:item 3 of theProps, opacity:item 4 of theProps}
+			my check("set properties back", {position of theShape, width of theShape, height of theShape, opacity of theShape}, theProps)
 		
 			-- Stacking order: the items are shape, text item, line, image.
 			my check("order", class of iWork items of thePage, {shape, text item, line, image})

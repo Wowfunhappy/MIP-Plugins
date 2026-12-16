@@ -299,7 +299,7 @@ tell application "Pages"
 			set hidden of column 6 of T to false
 			my check("shown", {hidden of row 10 of T, hidden of column 6 of T}, {false, false})
 
-			-- Nothing so far has moved the selection. (merge, unmerge, and making or deleting rows do: those are iWork's.)
+			-- Nothing so far has moved the selection.
 			my check("selection untouched", name of selection range of T, "A1:A2")
 			
 			-- Merged cells.
@@ -310,6 +310,49 @@ tell application "Pages"
 			my check("merged ranges", {count of m, name of item 1 of m}, {1, "C11:D12"})
 			unmerge range "C11:D12" of T
 			my check("unmerged", merged ranges of T, {})
+			my check("selection after merging", name of selection range of T, "A1:A2")
+
+			-- With another table selected, a change goes to the table it names, and the selection stays.
+			set {oldName, oldHeaders} to {name of T, header row count of T}
+			tell page 1 of D to make new table with properties {name:"Other", row count:4, column count:3}
+			set T2 to table "Other" of page 1 of D
+			set selection range of T2 to range "B2:B2" of T2
+			set name of T to "Renamed"
+			set T to table "Renamed" of page 1 of D
+			set header row count of T to 2
+			set footer row count of T to 1
+			set n to row count of T
+			set row count of T to n + 1
+			make new row at end of rows of T
+			set background color of range "C11:D11" of T to {0, 65535, 0}
+			set text color of range "C11:D11" of T to {65535, 0, 0}
+			set font name of range "C11:D11" of T to "Courier-Bold"
+			merge range "C11:D11" of T
+			my check("the named table changed", {name of T, header row count of T, footer row count of T, row count of T, background color of cell "C11" of T, text color of cell "C11" of T, font name of cell "C11" of T, bold of cell "C11" of T, name of merged ranges of T}, {"Renamed", 2, 1, n + 2, {0, 65535, 0}, {65535, 0, 0}, "Courier-Bold", true, {"C11:D11"}})
+			unmerge range "C11:D11" of T
+			delete row (n + 1) of T
+			delete row n of T
+			set footer row count of T to 0
+			set header row count of T to oldHeaders
+			set background color of range "C11:D11" of T to {65535, 65535, 65535}
+			my check("the table back", {row count, header row count, footer row count} of T, {n, oldHeaders, 0})
+			my check("the selected table unchanged", {name, row count, column count, header row count, footer row count, merged ranges} of T2, {"Other", 4, 3, 1, 0, {}})
+			my check("the selection unchanged", name of selection range of T2, "B2:B2")
+			-- Names of tables are unique in a document, whatever the case of their letters.
+			repeat with aName in {"other", ""}
+				try
+					set name of T to aName
+					error "Tables test, name " & aName & ": no error" number 9999
+				on error message number errorNumber
+					if errorNumber is 9999 then error message
+				end try
+			end repeat
+			set name of T to "RENAMED"
+			my check("a name in other letters", name of T, "RENAMED")
+			set name of T to oldName
+			set T to table oldName of page 1 of D
+			delete T2
+			set selection range of T to range "A1:A2" of T
 
 			-- Comments.
 			my check("no comment", comment of cell "B2" of T, missing value)

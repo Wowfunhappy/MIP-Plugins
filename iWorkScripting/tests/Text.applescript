@@ -38,6 +38,12 @@ on refused(what)
 	error "Text test, " & what & ": no error" number 9999
 end refused
 
+-- Something that isn't there can't be got, set or deleted, and the error says which it is.
+on notThere(what, message, n, element)
+	if n is 9999 then error message
+	my check(what, {n, message contains element}, {-1719, true})
+end notThere
+
 -- Each part has a document of its own, so that nothing is left over from the part before.
 on run
 	repeat with part from 1 to 9
@@ -405,6 +411,58 @@ on testEditing(D)
 				set word 1 of paragraph 1 to "Un" & return & linefeed & "Et"
 				my check("return and line feed together", (get every paragraph), {"Un", "Et", "Deux", "Trois"})
 				my check("no carriage returns", it as text, "Un" & linefeed & "Et" & linefeed & "Deux" & linefeed & "Trois")
+
+				try
+					delete paragraph 99
+					my refused("delete a paragraph that isn't there")
+				on error message number n
+					my notThere("delete a paragraph that isn't there", message, n, "paragraph 99")
+				end try
+				try
+					delete paragraphs 2 thru 99
+					my refused("delete paragraphs that aren't there")
+				on error message number n
+					my notThere("delete paragraphs that aren't there", message, n, "paragraphs 2 thru 99")
+				end try
+				try
+					delete word 99
+					my refused("delete a word that isn't there")
+				on error message number n
+					my notThere("delete a word that isn't there", message, n, "word 99")
+				end try
+				try
+					delete character 999 of paragraph 1
+					my refused("delete a character that isn't there")
+				on error message number n
+					my notThere("delete a character that isn't there", message, n, "character 999")
+				end try
+				try
+					delete attribute run 99
+					my refused("delete an attribute run that isn't there")
+				on error message number n
+					my notThere("delete an attribute run that isn't there", message, n, "attribute run 99")
+				end try
+				try
+					delete comment 9
+					my refused("delete a comment that isn't there")
+				on error message number n
+					my notThere("delete a comment that isn't there", message, n, "comment 9")
+				end try
+				try
+					set paragraph 99 to "x"
+					my refused("set a paragraph that isn't there")
+				on error message number n
+					my notThere("set a paragraph that isn't there", message, n, "paragraph 99")
+				end try
+				try
+					get word 99
+					my refused("get a word that isn't there")
+				on error message number n
+					my notThere("get a word that isn't there", message, n, "word 99")
+				end try
+				-- Nothing that a whose clause picks out is nothing to delete.
+				delete (every paragraph whose it is "None")
+				my check("nothing deleted, and the text as it was", (get every paragraph), {"Un", "Et", "Deux", "Trois"})
 			end tell
 		end using terms from
 	end tell
@@ -822,6 +880,9 @@ on testComments(D)
 				set p to properties of comment 3
 				my check("properties of a comment", {class of p, author of p, highlighted text of p, class of creation date of p, (p as list) contains "Second comment"}, {comment, "Alice", "Third one", date, true})
 
+				-- AppleScript's return breaks a line of a comment as a line feed does.
+				set text of comment 1 to "Question?" & return & "Answer" & return & linefeed & "End"
+				my check("comment of lines", text of comment 1, "Question?" & linefeed & "Answer" & linefeed & "End")
 				set text of comment 1 to "Changed"
 				my check("comment changed", text of every comment, {"Changed", "Third comment", "Second comment"})
 				try

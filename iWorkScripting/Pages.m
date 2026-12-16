@@ -790,7 +790,9 @@ static BOOL IWSDeleteFields(NSDeleteCommand *command)
     if (![key isEqualToString:IWSPageNumbersKey] && ![key isEqualToString:IWSPageCountsKey]) return NO;
     id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
     id fields = [[command keySpecifier] objectsByEvaluatingWithContainers:text];
-    if (fields && ![fields isKindOfClass:[NSArray class]]) fields = @[fields];
+    // No such field: the error is the one getting it gives (Commands.m).
+    if (!fields) return NO;
+    if (![fields isKindOfClass:[NSArray class]]) fields = @[fields];
     for (id field in [fields reverseObjectEnumerator]) IWSReplaceText([field storage], [field storageRange], @"");
     return YES;
 }
@@ -1150,7 +1152,8 @@ static BOOL IWSDeleteTablesOfContents(NSDeleteCommand *command)
     if (![[[command keySpecifier] key] isEqualToString:@"scriptTablesOfContents"]) return NO;
     id document = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
     id tables = [[command keySpecifier] objectsByEvaluatingWithContainers:document];
-    if (tables && ![tables isKindOfClass:[NSArray class]]) tables = @[tables];
+    if (!tables) return NO;
+    if (![tables isKindOfClass:[NSArray class]]) tables = @[tables];
     NSMutableIndexSet *places = [NSMutableIndexSet indexSet];
     for (IWSTableOfContents *table in tables) {
         if ([table isKindOfClass:[IWSTableOfContents class]] && [table.attachment findCharIndex] != NSNotFound) [places addIndex:[table.attachment findCharIndex]];

@@ -115,6 +115,34 @@ static NSArray *IWSObjectList(id objects)
     return objects ? @[objects] : @[];
 }
 
+// iWork sets the position, size, rotation and lock of an item by way of the
+// Arrange inspector, as if by hand, with undo groups of its own that close
+// when the event is over. Inside another group they go wrong (a new x comes
+// out as something else and the y is ignored), so those are left alone. So
+// is "set properties" of an item that gives one of them: it sets the others
+// in a group itself, and these after it (Drawables.m).
+static BOOL IWSIsLayoutKey(NSString *key)
+{
+    return [@[@"scriptPosition", @"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptLocked"] containsObject:key];
+}
+
+BOOL IWSSetsItemLayout(NSSetCommand *command)
+{
+    id receivers = [command evaluatedReceivers];
+    id first = [receivers isKindOfClass:[NSArray class]] ? [receivers firstObject] : receivers;
+    if (![first isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return NO;
+    NSString *key = [[command keySpecifier] key];
+    if (IWSIsLayoutKey(key)) return YES;
+    if (![key isEqualToString:@"scriptingProperties"]) return NO;
+    id value = [[command arguments] objectForKey:@"Value"];
+    NSAppleEventDescriptor *record = [value isKindOfClass:[NSAppleEventDescriptor class]] ? [value coerceToDescriptorType:typeAERecord] : nil;
+    NSScriptClassDescription *description = [NSScriptClassDescription classDescriptionForClass:[first class]];
+    for (NSInteger index = 1; index <= [record numberOfItems]; index++) {
+        if (IWSIsLayoutKey([description keyWithAppleEventCode:[record keywordForDescriptorAtIndex:index]])) return YES;
+    }
+    return NO;
+}
+
 @interface IWSSetCommand : NSSetCommand
 @end
 
@@ -145,26 +173,14 @@ static NSArray *IWSObjectList(id objects)
     return YES;
 }
 
-// iWork sets the position, size, rotation and lock of an item by way of the
-// Arrange inspector, as if by hand, with undo groups of its own that close
-// when the event is over. Inside another group they go wrong (a new x comes
-// out as something else and the y is ignored), so those are left alone.
-static BOOL IWSIsLayoutKey(NSString *key)
-{
-    return [@[@"scriptPosition", @"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptLocked"] containsObject:key];
-}
-
 - (id)performDefaultImplementation
 {
     id receivers = [self evaluatedReceivers];
-    id first = [receivers isKindOfClass:[NSArray class]] ? [receivers firstObject] : receivers;
     if ([self iws_valueIsMissing]) return nil;
     for (id receiver in IWSObjectList(receivers)) {
         if (IWSIsLockedText(receiver)) return IWSFail(errAEEventFailed, @"You can’t change the text of a locked iWork item.");
     }
-    if ([first isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")] && IWSIsLayoutKey([[self keySpecifier] key])) {
-        return IWSHandle([NSSetCommand class], self) ? nil : ZKOrig(id);
-    }
+    if (IWSSetsItemLayout(self)) return IWSHandle([NSSetCommand class], self) ? nil : ZKOrig(id);
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject(receivers), ^{
         if (!IWSHandle([NSSetCommand class], self)) result = ZKOrig(id);
@@ -197,12 +213,29 @@ static BOOL IWSIsLayoutKey(NSString *key)
     return NO;
 }
 
+// delete paragraph 99 of a text with fewer paragraphs, row 99 of a table
+// with fewer rows: Cocoa finds nothing to delete, and reports that it can't
+// get the document. The error is made the one that getting the element
+// gives, and names it. (Nothing that a whose clause picks out is nothing to
+// delete, and no error.)
+- (BOOL)iws_findsNothing
+{
+    NSScriptObjectSpecifier *key = [self keySpecifier];
+    if (!key || [key isKindOfClass:[NSWhoseSpecifier class]] || [key isKindOfClass:[NSPropertySpecifier class]]) return NO;
+    id receivers = [self evaluatedReceivers];
+    if (!receivers || [key objectsByEvaluatingWithContainers:receivers]) return NO;
+    BOOL named = [key isKindOfClass:[NSNameSpecifier class]] || [key isKindOfClass:[NSUniqueIDSpecifier class]];
+    [self setScriptErrorNumber:named ? errAENoSuchObject : errAEIllegalIndex];
+    [self setScriptErrorOffendingObjectDescriptor:[[self appleEvent] paramDescriptorForKeyword:keyDirectObject]];
+    return YES;
+}
+
 - (id)performDefaultImplementation
 {
     if ([self iws_refusesLockedObjects]) return nil;
     __block id result = nil;
     IWSPerformGrouped(IWSDocumentRootForScriptObject([self evaluatedReceivers]), ^{
-        if (!IWSHandle([NSDeleteCommand class], self)) result = ZKOrig(id);
+        if (!IWSHandle([NSDeleteCommand class], self) && ![self iws_findsNothing]) result = ZKOrig(id);
     });
     return result;
 }

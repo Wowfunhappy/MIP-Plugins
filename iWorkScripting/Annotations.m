@@ -76,10 +76,12 @@ static id IWSAuthor(id root, NSString *name)
     return [(id <TSDCommentStorage>)[_highlight storage] text] ?: @"";
 }
 
+// A comment drops a carriage return, and keeps a line feed.
 - (void)setScriptText:(NSString *)string
 {
     id root = [self iwsDocumentRoot];
-    IWSEnqueue(root, [[NSClassFromString(@"TSDCommentStorageApplyCommand") alloc] initWithContext:[root context] commentStorage:[_highlight storage] commentString:string ?: @""]);
+    NSString *text = [string isKindOfClass:[NSString class]] ? IWSNormalizedText(string) : @"";
+    IWSEnqueue(root, [[NSClassFromString(@"TSDCommentStorageApplyCommand") alloc] initWithContext:[root context] commentStorage:[_highlight storage] commentString:text]);
 }
 
 - (id)scriptHighlightedText
@@ -169,7 +171,9 @@ static BOOL IWSDeleteComments(NSDeleteCommand *command)
     if (![[[command keySpecifier] key] isEqualToString:IWSCommentsKey]) return NO;
     id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
     id comments = [[command keySpecifier] objectsByEvaluatingWithContainers:text];
-    if (comments && ![comments isKindOfClass:[NSArray class]]) comments = @[comments];
+    // No such comment: the error is the one getting it gives (Commands.m).
+    if (!comments) return NO;
+    if (![comments isKindOfClass:[NSArray class]]) comments = @[comments];
     id storage = [text storage];
     for (IWSComment *comment in [comments reverseObjectEnumerator]) {
         id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:[storage rangeForHighlight:comment.highlight]];
@@ -397,7 +401,8 @@ static BOOL IWSDeleteFootnotes(NSDeleteCommand *command)
     if (![[[command keySpecifier] key] isEqualToString:IWSFootnotesKey]) return NO;
     id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
     id footnotes = [[command keySpecifier] objectsByEvaluatingWithContainers:text];
-    if (footnotes && ![footnotes isKindOfClass:[NSArray class]]) footnotes = @[footnotes];
+    if (!footnotes) return NO;
+    if (![footnotes isKindOfClass:[NSArray class]]) footnotes = @[footnotes];
     for (id footnote in [footnotes reverseObjectEnumerator]) {
         IWSReplaceText([text storage], NSMakeRange(IWSElementOfText(footnote).anchor, 1), @"");
     }

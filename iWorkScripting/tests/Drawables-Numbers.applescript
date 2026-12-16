@@ -185,6 +185,13 @@ on testItems(theDocument)
 			set theText to make new text item at theSheet with properties {object text:"Hello", vertical alignment:bottom}
 			my check("make text item", class of theText, text item)
 			my check("make with vertical alignment", vertical alignment of theText, bottom)
+			try
+				delete paragraph 9 of object text of theText
+				error "Drawables test failed: delete a paragraph that isn't there" number 9999
+			on error message number n
+				if n is 9999 then error message
+				my check("delete a paragraph that isn't there", {n, message contains "paragraph 9"}, {-1719, true})
+			end try
 			repeat with anItem in {theShape, theText}
 				set anItem to contents of anItem
 				repeat with anAlignment in {top, center, bottom}
@@ -539,6 +546,29 @@ on testGeometry(theDocument)
 			set active sheet of theDocument to theSheet
 			my check("geometry of a sheet that isn't showing", notShown, shown)
 			my check("geometry again", my geometryOf(theSheet), shown)
+			
+			-- The ends of a line, and several properties at once, on a sheet that isn't showing: the sheet shown and the selection stay as they are.
+			set newLine to make new line at theSheet with properties {start point:{400, 500}, end point:{500, 550}}
+			set newShape to make new shape at theSheet with properties {position:{400, 600}, width:40, height:40}
+			set active sheet of theDocument to firstSheet
+			set here to make new table at firstSheet with properties {name:"Here", row count:3, column count:3}
+			set selection range of here to range "B2:B2" of here
+			my check("ends of a line on a sheet that isn't showing", {start point of newLine, end point of newLine}, {{400, 500}, {500, 550}})
+			set start point of newLine to {410, 520}
+			set end point of newLine to {520, 600}
+			my check("ends set on a sheet that isn't showing", {start point of newLine, end point of newLine}, {{410, 520}, {520, 600}})
+			set properties of newLine to {start point:{400, 500}, end point:{500, 550}}
+			my check("ends set together", {start point of newLine, end point of newLine}, {{400, 500}, {500, 550}})
+			set properties of newShape to {position:{420, 620}}
+			my check("set properties: position", position of newShape, {420, 620})
+			set properties of newShape to {width:60, height:70, rotation:0}
+			my check("set properties: size", {position of newShape, width of newShape, height of newShape}, {{420, 620}, 60, 70})
+			set properties of newShape to {opacity:50, position:{400, 600}, width:40}
+			my check("set properties: size, position and others", {position of newShape, width of newShape, height of newShape, opacity of newShape}, {{400, 600}, 40, 70, 50})
+			my check("the sheet shown and the selection stay", {name of active sheet of theDocument, name of selection range of here}, {name of firstSheet, "B2:B2"})
+			delete here
+			delete newLine
+			delete newShape
 		end using terms from
 	end tell
 end testGeometry

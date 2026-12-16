@@ -1858,24 +1858,59 @@ static id IWSMakeChart(NSCreateCommand *command, id container)
 - (BOOL)scriptLegendShowing { return IWSChartFlag([self iws_chart], TSCHChartInfoShowLegend); }
 - (void)setScriptLegendShowing:(BOOL)flag { IWSChartSetValue([self iws_chart], @(flag), TSCHChartInfoShowLegend); }
 
-// The legend's frame is kept relative to the middle of the chart's.
+// The legend's frame is kept relative to the middle of the chart's body (the
+// chart without its title, labels and legend), which is where the model's
+// geometry of the chart says. In Pages the position of a chart is where its
+// layout is on its page, and the body is placed from there too: the model's
+// geometry of a chart in the text is no place on the page. NO in Keynote and
+// Numbers.
+- (BOOL)iws_getPlace:(CGPoint *)place body:(CGPoint *)body
+{
+    __block BOOL found = NO;
+    IWSWithPageLayout([self info], ^(id layout, CGPoint pageOrigin) {
+        if (![layout respondsToSelector:@selector(chartLayout)]) return;
+        CGAffineTransform transform = [layout transformInRoot];
+        CGPoint origin = CGPointApplyAffineTransform(CGPointZero, transform);
+        CGPoint bodyOrigin = CGPointApplyAffineTransform([[layout chartLayout] chartBodyFrame].origin, transform);
+        if (place) *place = CGPointMake(origin.x - pageOrigin.x, origin.y - pageOrigin.y);
+        if (body) *body = CGPointMake(bodyOrigin.x - pageOrigin.x, bodyOrigin.y - pageOrigin.y);
+        found = YES;
+    });
+    return found;
+}
+
 - (CGRect)iws_legendFrame
 {
     id legend = [[self iws_chart] legend];
-    id geometry = [[self info] geometry];
-    CGPoint offset = [legend legendOffset], origin = [(id <TSDInfoGeometry>)geometry position];
-    CGSize size = [legend legendSize], chartSize = [geometry size];
+    CGPoint offset = [legend legendOffset], origin;
+    if (![self iws_getPlace:NULL body:&origin]) origin = [(id <TSDInfoGeometry>)[[self info] geometry] position];
+    CGSize size = [legend legendSize], chartSize = [[[self info] geometry] size];
     return CGRectMake(origin.x + chartSize.width / 2 + offset.x, origin.y + chartSize.height / 2 + offset.y, size.width, size.height);
 }
 
+// A chart in the text keeps its place in the line, and its body moves down
+// when the legend goes above it and up when the legend leaves; the chart
+// may also go to another line, or page, as its size changes. Its legend is
+// put where it was asked for from where the chart was, from where the chart
+// is then.
 - (void)iws_setLegendFrame:(CGRect)frame
 {
-    id info = [self info];
-    id geometry = [info geometry];
-    CGPoint origin = [(id <TSDInfoGeometry>)geometry position];
-    CGSize chartSize = [geometry size];
-    CGPoint offset = CGPointMake(frame.origin.x - origin.x - chartSize.width / 2, frame.origin.y - origin.y - chartSize.height / 2);
-    IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSCHCommandSetLegendFrame") alloc] initWithChartInfo:info legendOffset:offset legendSize:frame.size]);
+    id info = [self info], root = IWSDocumentRoot(info);
+    CGPoint first = CGPointZero;
+    BOOL inText = [info owningAttachmentNoRecurse] && [self iws_getPlace:&first body:NULL];
+    IWSPerformGrouped(root, ^{
+        for (int round = 0; round < 4; round++) {
+            if (round > 0 && !inText) break;
+            CGRect now = [self iws_legendFrame];
+            CGPoint place = first;
+            if (inText) [self iws_getPlace:&place body:NULL];
+            CGPoint target = CGPointMake(frame.origin.x + place.x - first.x, frame.origin.y + place.y - first.y);
+            if (round > 0 && fabs(now.origin.x - target.x) < 0.5 && fabs(now.origin.y - target.y) < 0.5) break;
+            CGPoint offset = [[[self iws_chart] legend] legendOffset];
+            offset = CGPointMake(offset.x + target.x - now.origin.x, offset.y + target.y - now.origin.y);
+            IWSEnqueue(root, [[NSClassFromString(@"TSCHCommandSetLegendFrame") alloc] initWithChartInfo:info legendOffset:offset legendSize:frame.size]);
+        }
+    });
 }
 
 - (id)scriptLegendPosition

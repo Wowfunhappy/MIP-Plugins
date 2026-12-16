@@ -355,7 +355,7 @@ static id IWSLayoutOfInfo(id layout, id info)
 
 // Hands a block the layout of an item of a Pages document, and where on the
 // canvas the item's page begins. NO if the item has no layout on a page.
-static BOOL IWSWithPageLayout(id info, void (^block)(id layout, CGPoint pageOrigin))
+BOOL IWSWithPageLayout(id info, void (^block)(id layout, CGPoint pageOrigin))
 {
     id root = IWSDocumentRoot(info);
     if (![root respondsToSelector:@selector(paginatedPageController)]) return NO;
@@ -1057,11 +1057,13 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
     return value;
 }
 
-// In Keynote the window has layouts for the slide it shows only. The line of
-// another slide is laid out with its slide on a canvas of its own.
+// In Keynote the window has layouts for the slide it shows only, and in
+// Numbers for the sheet it shows; iWork has {0, 0} for the ends of a line
+// anywhere else. The line of another slide or sheet is laid out on a canvas
+// of its own (with its slide, in Keynote).
 - (id)iws_endOnSlide:(BOOL)head
 {
-    if (!IWSIsKeynote()) return nil;
+    if (IWSIsPages()) return nil;
     __block id value = nil;
     BOOL (^read)(id) = ^BOOL(id layout) {
         if (![layout respondsToSelector:@selector(tailPoint)]) return NO;
@@ -1081,11 +1083,13 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
 // iWork moves an end by dragging the line's handle, which is there to drag
 // only when the line is on the screen and has been selected for a while. A
 // line on another page than the one the window shows stays as it was, and
-// nothing says so. In Pages the line is given a new place outright instead.
+// nothing says so; in Numbers, one on another sheet fails. In Pages, and
+// on a sheet of Numbers, the line is given a new place outright instead.
 - (BOOL)iws_setStart:(id)startValue end:(id)endValue
 {
     id info = [self info], root = IWSDocumentRoot(info);
-    if (![root respondsToSelector:@selector(floatingDrawables)] || [[root floatingDrawables] pageIndexForDrawable:info] == NSNotFound) return NO;
+    BOOL onPage = [root respondsToSelector:@selector(floatingDrawables)] && [[root floatingDrawables] pageIndexForDrawable:info] != NSNotFound;
+    if (!onPage && ![[info parentInfo] isKindOfClass:NSClassFromString(@"TNSheet")]) return NO;
     CGPoint start, end;
     Class utilities = NSClassFromString(@"TMAScriptUtilities");
     if (![utilities getPoint:&start forScriptValue:startValue ?: [self scriptStartPoint]] || ![utilities getPoint:&end forScriptValue:endValue ?: [self scriptEndPoint]]) {
@@ -1267,12 +1271,15 @@ static id IWSLineGeometry(CGPoint start, CGPoint end, BOOL reversed)
 }
 
 // "make" and "set properties" give several properties at once, in no order;
-// those of the layout are set in theirs.
+// those of the layout are set in theirs, after the others. The others are
+// set in a group of commands; "set properties" that gives a position, size,
+// rotation or lock calls this outside any group (Commands.m), and those are
+// then set as a script that sets one alone has them set.
 - (void)setScriptingProperties:(NSDictionary *)properties
 {
     NSMutableDictionary *others = [properties mutableCopy];
     [others removeObjectsForKeys:IWSLayoutKeys()];
-    if ([others count]) ZKOrig(void, others);
+    if ([others count]) IWSPerformGrouped(IWSDocumentRootForScriptObject(self), ^{ ZKOrig(void, others); });
     for (NSString *key in IWSLayoutKeys()) {
         if ([[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) break;
         if (properties[key]) ZKOrig(void, @{key: properties[key]});
@@ -1542,6 +1549,38 @@ static void IWSInsertInfos(id container, NSArray *infos)
     [editor insertDrawables:infos withInsertionContext:[NSClassFromString(@"TSDInsertionContext") nonInteractiveFloatingInsertionContext]];
 }
 
+// Pages leaves the items that move with the text out of the items of a page
+// from a change to the page until the page is laid out again. A new item is
+// counted without them, and its reference, once they are back, names another
+// item: "image 1 of page 1" for the second image of the page.
+static void IWSLayOutPage(id container)
+{
+    id page = [container info], root = IWSDocumentRootForScriptObject(container);
+    if (![page respondsToSelector:@selector(pageFrame)] || ![root respondsToSelector:@selector(paginatedPageController)]) return;
+    [[root paginatedPageController] layoutThroughPageIndex:[page pageIndex]];
+}
+
+// The items of a page, to tell a new one from them; nil for a slide, a sheet
+// or a group, where iWork's answer is right.
+static NSArray *IWSItemsOfPage(id container)
+{
+    if (![[container info] respondsToSelector:@selector(pageFrame)]) return nil;
+    IWSLayOutPage(container);
+    return [container childInfos];
+}
+
+// A reference to the one item of a page that isn't among those it had.
+static id IWSSpecifierOfNewItem(id container, NSArray *before)
+{
+    id made = nil;
+    for (id info in IWSItemsOfPage(container)) {
+        if ([before containsObject:info]) continue;
+        if (made) return nil;
+        made = info;
+    }
+    return made ? [IWSProxyForInfo(container, made) objectSpecifier] : nil;
+}
+
 // iWork answers nothing, and reports nothing, when it can't make the item:
 // an image from a file that isn't one, for a start.
 static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
@@ -1568,6 +1607,7 @@ static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
     IWSSetProperties(group, properties, NO);
     IWSCloseGroup(root);
     IWSSetProperties(group, properties, YES);
+    IWSLayOutPage(self);
     return [group objectSpecifier];
 }
 
@@ -1603,7 +1643,10 @@ static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
         if ([file isKindOfClass:[NSURL class]] && ![file checkResourceIsReachableAndReturnError:NULL]) {
             return IWSFail(fnfErr, @"The file “%@” doesn’t exist.", [file path]);
         }
-        return IWSMadeOrError(command, file, ZKOrig(id, command));
+        NSArray *before = IWSItemsOfPage(self);
+        id made = ZKOrig(id, command);
+        if (made && before) made = IWSSpecifierOfNewItem(self, before) ?: made;
+        return IWSMadeOrError(command, file, made);
     }
 
     NSDictionary *properties = [(NSCreateCommand *)command resolvedKeyDictionary];
@@ -1633,6 +1676,7 @@ static id IWSMadeOrError(NSScriptCommand *command, NSURL *file, id made)
     IWSSetProperties(proxy, others, NO);
     IWSCloseGroup(root);
     IWSSetProperties(proxy, others, YES);
+    IWSLayOutPage(self);
     return [proxy objectSpecifier];
 }
 

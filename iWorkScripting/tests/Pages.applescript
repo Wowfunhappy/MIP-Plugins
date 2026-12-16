@@ -183,6 +183,21 @@ on testSections(D)
 				end try
 			end tell
 
+			try
+				delete section 9 of D
+				my refused("delete a section that isn't there")
+			on error message number n
+				if n is 9999 then error message
+				my check("delete a section that isn't there", {n, message contains "section 9"}, {-1719, true})
+			end try
+			try
+				delete footnote 9 of body text of D
+				my refused("delete a footnote that isn't there")
+			on error message number n
+				if n is 9999 then error message
+				my check("delete a footnote that isn't there", {n, message contains "footnote 9"}, {-1719, true})
+			end try
+
 			-- A new section begins cleanly with the paragraph after the place it is made at.
 			set s to make new section at after paragraph 2 of body text of D
 			my check("make section", {s, count of sections of D}, {section 2 of D, 2})
@@ -621,6 +636,10 @@ on testItemsInText(D)
 			my check("shape made moving on a page", {class of sh, placement of sh, position of sh, width of sh, height of sh}, {shape, moving, {300, 300}, 20, 20})
 			tell page 1 of D to set sh to make new shape with properties {width:25, height:15, placement:inline}
 			my check("shape made inline on a page", {class of sh, placement of sh, width of sh, height of sh}, {shape, inline, 25, 15})
+			-- The page has a shape that moves with the text: the answer is still the new one.
+			tell page 1 of D to set sh to make new shape with properties {position:{100, 650}, width:33, height:12}
+			my check("shape made beside a moving one", {placement of sh, width of sh, position of sh}, {fixed, 33, {100, 650}})
+			delete sh
 
 			-- Images, inline and anchored.
 			set n to length of body text of D
@@ -630,6 +649,19 @@ on testItemsInText(D)
 			my check("image anchored in the text", {class of img, placement of img, character offset of img, count of images of D}, {image, moving, character offset of paragraph 7 of body text of D, 2})
 			delete every image of D
 			my check("images deleted", {count of images of D, length of body text of D}, {0, n})
+			-- With images in the text already, moving and inline, the new one is the one put in place.
+			make new image at after paragraph 4 of body text of D with properties {file:theImage, width:40, placement:moving}
+			set o to character offset of (first image of D whose width is 40)
+			set img to make new image at after paragraph 2 of body text of D with properties {file:theImage, width:70}
+			my check("image made beside a moving one", {placement of img, width of img, (character offset of img) + 2}, {inline, 70, character offset of paragraph 3 of body text of D})
+			my check("the moving image stays", {placement, character offset} of (first image of D whose width is 40), {moving, o + 1})
+			set img to make new image at after paragraph 1 of body text of D with properties {file:theImage, width:90, placement:moving}
+			my check("moving image made beside both", {placement of img, width of img, (character offset of img) + 2}, {moving, 90, character offset of paragraph 2 of body text of D})
+			my check("the others stay", {placement of (first image of D whose width is 40), character offset of (first image of D whose width is 40), placement of (first image of D whose width is 70)}, {moving, o + 2, inline})
+			tell page 1 of D to set img to make new image with properties {file:theImage, width:55, position:{300, 600}}
+			my check("image made on a page beside them", {placement of img, width of img, count of images of D}, {fixed, 55, 4})
+			delete every image of D
+			my check("images deleted again", {count of images of D, length of body text of D}, {0, n})
 		end using terms from
 	end tell
 	do shell script "rm -f " & quoted form of imagePath

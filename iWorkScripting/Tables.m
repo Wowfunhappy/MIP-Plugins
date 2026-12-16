@@ -865,6 +865,135 @@ static id IWSMergedRanges(id tableModel)
     return ivar ? object_getIvar(dataStore, ivar) : nil;
 }
 
+#pragma mark Changing a table without selecting it
+
+// iWork's setters of a table's name and of its number of rows, columns,
+// header rows and footer rows, of the colors and font of cells, and its
+// commands that add, remove, merge and sort, select the table or the cells
+// in the window and then have the window's table editor do what the menu
+// command would. That shows the table's sheet or slide, and the user's
+// selection is lost; and a window that still has the editor of the table
+// that was selected before (it gets the new one as the run loop turns) makes
+// the change to that other table. Here the commands are made for the table
+// itself, as the editor makes them.
+
+// What TSTCommandSetNumberOfHeadersOrFooters changes.
+enum { IWSHeaderRows = 1, IWSHeaderColumns = 2, IWSFooterRows = 3 };
+enum { IWSMostHeaders = 5 };
+enum { IWSMergeCells = 0, IWSUnmergeCells = 1 };
+
+static NSUInteger IWSCountOf(id tableModel, int direction)
+{
+    return [[tableModel valueForKey:direction == IWSRows ? @"numberOfRows" : @"numberOfColumns"] unsignedIntegerValue];
+}
+
+static NSUInteger IWSMostOf(int direction)
+{
+    id configuration = [NSClassFromString(@"TSTConfiguration") sharedTableConfiguration];
+    return [[configuration valueForKey:direction == IWSRows ? @"maxNumberOfRows" : @"maxNumberOfColumns"] unsignedIntegerValue];
+}
+
+// Does a merged range go across the line before row (or column) index?
+static BOOL IWSMergeCrosses(id tableModel, int direction, NSUInteger index)
+{
+    id iterator = [IWSMergedRanges(tableModel) iterator];
+    while ([iterator hasNextMergeRegion]) {
+        IWSCellRange merged = [iterator nextMergeRegion];
+        NSUInteger first = direction == IWSRows ? merged.origin.row : merged.origin.column;
+        NSUInteger count = direction == IWSRows ? merged.size.rows : merged.size.columns;
+        if (first < index && index < first + count) return YES;
+    }
+    return NO;
+}
+
+// Commands that are performed, and undone, as one.
+static id IWSCommandGroup(id tableInfo, NSArray *commands)
+{
+    id group = [[NSClassFromString(@"TSKCommandGroup") alloc] initWithContext:[[tableInfo tableModel] context]];
+    for (id command in commands) [group addCommand:command];
+    return group;
+}
+
+static id IWSSetNumberOfHeaders(id tableInfo, int kind, NSUInteger number)
+{
+    return [[NSClassFromString(@"TSTCommandSetNumberOfHeadersOrFooters") alloc] initWithTableInfo:tableInfo operatingOn:kind number:number];
+}
+
+// Rows added next to a row that has cells merged across it have the same
+// cells merged, as they do in the window; columns likewise.
+static NSArray *IWSRepeatedMerges(id tableInfo, int direction, NSUInteger source, NSRange added)
+{
+    NSMutableArray *commands = [NSMutableArray array];
+    id iterator = [IWSMergedRanges([tableInfo tableModel]) iterator];
+    while ([iterator hasNextMergeRegion]) {
+        IWSCellRange merged = [iterator nextMergeRegion];
+        BOOL across = direction == IWSRows ? merged.size.rows == 1 && merged.origin.row == source : merged.size.columns == 1 && merged.origin.column == source;
+        if (!across) continue;
+        for (NSUInteger index = added.location; index < NSMaxRange(added); index++) {
+            if (direction == IWSRows) merged.origin.row = (unsigned short)index;
+            else merged.origin.column = (unsigned char)index;
+            [commands addObject:[[NSClassFromString(@"TSTCommandMergeUnmergeCells") alloc] initWithTableInfo:tableInfo selection:IWSSelectionForRange(tableInfo, merged) action:IWSMergeCells setSelection:NO]];
+        }
+    }
+    return commands;
+}
+
+// Adds count rows (or columns) before or after the one at index, as Add Row
+// Above and the others do: they are header rows if that row is one, footer
+// rows if it is one of those, and as high as it is. Answers the index of the
+// first of them, or NSNotFound with the error set if the table can't have
+// them.
+static NSUInteger IWSAddRows(id tableProxy, int direction, NSUInteger index, NSUInteger count, BOOL before)
+{
+    id tableInfo = [tableProxy tableInfo], model = [tableInfo tableModel];
+    NSUInteger total = IWSCountOf(model, direction);
+    NSUInteger headers = direction == IWSRows ? [model numberOfHeaderRows] : [model numberOfHeaderColumns];
+    NSUInteger footers = direction == IWSRows ? [model numberOfFooterRows] : 0;
+    NSString *problem = nil;
+    if (total + count > IWSMostOf(direction)) {
+        problem = [NSString stringWithFormat:direction == IWSRows ? @"A table can have at most %lu rows." : @"A table can have at most %lu columns.", (unsigned long)IWSMostOf(direction)];
+    } else if (index < headers && headers + count > IWSMostHeaders) {
+        problem = direction == IWSRows ? @"A table can have at most 5 header rows." : @"A table can have at most 5 header columns.";
+    } else if (index >= total - footers && footers + count > IWSMostHeaders) {
+        problem = @"A table can have at most 5 footer rows.";
+    }
+    if (problem) {
+        IWSFail(errAEEventFailed, @"%@", problem);
+        return NSNotFound;
+    }
+    id beside = direction == IWSRows ? [tableProxy objectInScriptRowsAtIndex:index] : [tableProxy objectInScriptColumnsAtIndex:index];
+    double size = [[beside valueForKey:direction == IWSRows ? @"scriptHeight" : @"scriptWidth"] doubleValue];
+    BOOL autosize = direction == IWSRows || [[NSClassFromString(@"TSTConfiguration") sharedTableConfiguration] allowHorizontalAutoresize];
+    id insert = [[NSClassFromString(@"TSTCommandInsertColumnsOrRows") alloc] initWithTableInfo:tableInfo rowOrColumn:direction atIndex:index count:count before:before size:size allowHorizontalAutosize:autosize];
+    NSRange added = [insert computeInsertionRange];
+    IWSPerform(tableInfo, IWSCommandGroup(tableInfo, [@[insert] arrayByAddingObjectsFromArray:IWSRepeatedMerges(tableInfo, direction, index, added)]));
+    return added.location;
+}
+
+// Removes rows (or columns), as Delete Row does: header and footer rows
+// among them leave the table with fewer. NO, with the error set, if the
+// table would have no rows of its body left.
+static BOOL IWSRemoveRows(id tableInfo, int direction, NSIndexSet *indexes)
+{
+    id model = [tableInfo tableModel];
+    NSUInteger total = IWSCountOf(model, direction);
+    NSUInteger headers = direction == IWSRows ? [model numberOfHeaderRows] : [model numberOfHeaderColumns];
+    NSUInteger footers = direction == IWSRows ? [model numberOfFooterRows] : 0;
+    NSUInteger inHeaders = [indexes countOfIndexesInRange:NSMakeRange(0, headers)];
+    NSUInteger inFooters = [indexes countOfIndexesInRange:NSMakeRange(total - footers, footers)];
+    if ([indexes count] - inHeaders - inFooters >= total - headers - footers) {
+        IWSFail(errAEEventFailed, direction == IWSRows ? @"A table keeps at least one row that isn't a header or footer row." : @"A table keeps at least one column that isn't a header column.");
+        return NO;
+    }
+    NSMutableArray *commands = [NSMutableArray array];
+    if (inHeaders) [commands addObject:IWSSetNumberOfHeaders(tableInfo, direction == IWSRows ? IWSHeaderRows : IWSHeaderColumns, headers - inHeaders)];
+    if (inFooters) [commands addObject:IWSSetNumberOfHeaders(tableInfo, IWSFooterRows, footers - inFooters)];
+    BOOL autosize = direction == IWSRows || [[NSClassFromString(@"TSTConfiguration") sharedTableConfiguration] allowHorizontalAutoresize];
+    [commands addObject:[[NSClassFromString(@"TSTCommandRemoveColumnsOrRows") alloc] initWithTableInfo:tableInfo rowOrColumn:direction indicesToRemove:indexes allowHorizontalAutosize:autosize]];
+    IWSPerform(tableInfo, IWSCommandGroup(tableInfo, commands));
+    return YES;
+}
+
 #pragma mark - Ranges
 
 @interface IWSTableRange : NSObject
@@ -1036,6 +1165,89 @@ static id IWSMergedRanges(id tableModel)
         }
         return [[NSClassFromString(@"TSTCommandCoerceMultipleCells") alloc] initWithTableInfo:tableInfo selection:selection desiredFormatType:type desiredFormatIsGenericNumber:NO forceExplicit:YES];
     });
+}
+
+- (void)setScriptTextColor:(id)color
+{
+    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"A text color is a color."); return; }
+    IWSStyleCells(self, ^(id map) { [map setObject:IWSModelColor(color) forProperty:TSWPFontColor]; });
+}
+
+- (void)setScriptFillColor:(id)color
+{
+    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"A background color is a color."); return; }
+    if (!IWSCanChange(self)) return;
+    id tableInfo = IWSTableInfo(self);
+    id fill = [NSClassFromString(@"TSDColorFill") colorWithColor:IWSModelColor(color)];
+    IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetFillProperty") alloc] initWithTableInfo:tableInfo selection:IWSSelection(self) fill:fill context:[tableInfo context]]);
+}
+
+// The PostScript name of a font ("Helvetica-Bold"), as iWork's getter gives
+// it. Bold and italic go with the font, as when it is chosen in the Fonts
+// window.
+- (void)setScriptFontName:(id)name
+{
+    NSFont *font = [name isKindOfClass:[NSString class]] ? [NSFont fontWithName:name size:12] : nil;
+    if (!font) {
+        IWSFail(errAEEventFailed, @"There is no font named “%@”.", name);
+        return;
+    }
+    NSFontSymbolicTraits traits = [[font fontDescriptor] symbolicTraits];
+    IWSStyleCells(self, ^(id map) {
+        [map setObject:[font fontName] forProperty:TSWPFontName];
+        [map setIntValue:(traits & NSFontBoldTrait) != 0 forProperty:TSWPBold];
+        [map setIntValue:(traits & NSFontItalicTrait) != 0 forProperty:TSWPItalic];
+    });
+}
+
+#pragma mark Adding rows and columns, merging
+
+// add row above range "B3:C4" of table 1: as many rows as the range has,
+// above it. The answer is the first of them.
+- (id)iwsAdd:(int)direction before:(BOOL)before
+{
+    if (!IWSCanChange(self)) return nil;
+    id proxy = [self tableInfoProxy];
+    IWSCellRange range = [self cellRange];
+    NSUInteger first = direction == IWSRows ? range.origin.row : range.origin.column;
+    NSUInteger count = direction == IWSRows ? range.size.rows : range.size.columns;
+    NSUInteger index = IWSAddRows(proxy, direction, before ? first : first + count - 1, count, before);
+    if (index == NSNotFound) return nil;
+    return [(direction == IWSRows ? [proxy objectInScriptRowsAtIndex:index] : [proxy objectInScriptColumnsAtIndex:index]) objectSpecifier];
+}
+
+- (id)scriptAddRowAboveCommand:(NSScriptCommand *)command { return [self iwsAdd:IWSRows before:YES]; }
+- (id)scriptAddRowBelowCommand:(NSScriptCommand *)command { return [self iwsAdd:IWSRows before:NO]; }
+- (id)scriptAddColumnBeforeCommand:(NSScriptCommand *)command { return [self iwsAdd:IWSColumns before:YES]; }
+- (id)scriptAddColumnAfterCommand:(NSScriptCommand *)command { return [self iwsAdd:IWSColumns before:NO]; }
+
+- (id)scriptMergeCommand:(NSScriptCommand *)command
+{
+    if (!IWSCanChange(self)) return nil;
+    id tableInfo = IWSTableInfo(self), model = [tableInfo tableModel], selection = IWSSelection(self);
+    IWSCellRange range = [self cellRange];
+    if (range.size.rows * range.size.columns < 2) return IWSFail(errAEEventFailed, @"Give two or more cells to merge.");
+    if (![selection areCellsInTheSameRegionInTable:model]) return IWSFail(errAEEventFailed, @"Cells of the header rows, the header columns, the body and the footer rows can’t be merged with one another.");
+    if ([model hasActiveFilters]) return IWSFail(errAEEventFailed, @"The cells of a filtered table can’t be merged.");
+    IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandMergeUnmergeCells") alloc] initWithTableInfo:tableInfo selection:selection action:IWSMergeCells setSelection:NO]);
+    return nil;
+}
+
+- (id)scriptUnmergeCommand:(NSScriptCommand *)command
+{
+    if (!IWSCanChange(self)) return nil;
+    id tableInfo = IWSTableInfo(self);
+    IWSCellRange range = [self cellRange];
+    BOOL merged = NO;
+    id iterator = [IWSMergedRanges([tableInfo tableModel]) iterator];
+    while (!merged && [iterator hasNextMergeRegion]) {
+        IWSCellRange other = [iterator nextMergeRegion];
+        merged = other.origin.row < range.origin.row + range.size.rows && range.origin.row < other.origin.row + other.size.rows
+            && other.origin.column < range.origin.column + range.size.columns && range.origin.column < other.origin.column + other.size.columns;
+    }
+    if (!merged) return IWSFail(errAEEventFailed, @"None of these cells is merged.");
+    IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandMergeUnmergeCells") alloc] initWithTableInfo:tableInfo selection:IWSSelection(self) action:IWSUnmergeCells setSelection:NO]);
+    return nil;
 }
 
 - (id)scriptDeleteCommand:(NSScriptCommand *)command
@@ -1647,7 +1859,8 @@ enum { IWSFillDown = 1, IWSFillUp, IWSFillRight, IWSFillLeft };
     id storage = nil;
     if (!remove) {
         id author = [current author] ?: IWSAnnotationAuthor(documentRoot);
-        storage = [[NSClassFromString(@"TSDCommentStorage") alloc] initWithContext:[tableInfo context] text:text creationDate:[NSDate date] author:author];
+        // A line of a comment ends in a line feed, as one typed does.
+        storage = [[NSClassFromString(@"TSDCommentStorage") alloc] initWithContext:[tableInfo context] text:IWSNormalizedText(text) creationDate:[NSDate date] author:author];
     }
     IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandApplyCellComment") alloc] initWithTableInfo:tableInfo cellID:[self cellRange].origin commentStorage:storage]);
     IWSCloseGroup(documentRoot);
@@ -1708,6 +1921,13 @@ static void IWSResize(id rowOrColumn, int direction, double size)
 // iWork's setter selects the row first.
 - (void)setScriptHeight:(double)height { IWSResize(self, IWSRows, height); }
 
+// delete row 3 of table 1, remove row 3 of table 1
+- (id)scriptRemoveCommand:(NSScriptCommand *)command
+{
+    if (IWSCanChange(self)) IWSRemoveRows(IWSTableInfo(self), IWSRows, [NSIndexSet indexSetWithIndex:[self cellRange].origin.row]);
+    return nil;
+}
+
 + (void)load
 {
     IWSAddMethods("IWSTableRow", "TMAScriptRowWrapper");
@@ -1724,6 +1944,12 @@ static void IWSResize(id rowOrColumn, int direction, double size)
 - (void)setScriptHidden:(BOOL)hidden { IWSSetHidden(self, IWSColumns, hidden); }
 
 - (void)setScriptWidth:(double)width { IWSResize(self, IWSColumns, width); }
+
+- (id)scriptRemoveCommand:(NSScriptCommand *)command
+{
+    if (IWSCanChange(self)) IWSRemoveRows(IWSTableInfo(self), IWSColumns, [NSIndexSet indexSetWithIndex:[self cellRange].origin.column]);
+    return nil;
+}
 
 + (void)load
 {
@@ -1765,6 +1991,64 @@ static void IWSResize(id rowOrColumn, int direction, double size)
     id tableInfo = [self tableInfo];
     IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandStyleTable") alloc] initWithTableInfo:tableInfo properties:map]);
 }
+
+// A table's name is unique among the tables of its sheet (in Numbers), its
+// slide (Keynote) or its document (Pages), whatever the case of its letters,
+// as in the window.
+- (void)setScriptName:(id)name
+{
+    if ([self isLocked]) { IWSFail(errAEEventFailed, @"The table is locked."); return; }
+    id tableInfo = [self tableInfo], model = [tableInfo tableModel];
+    NSString *current = [model tableName];
+    if (![name isKindOfClass:[NSString class]]) { IWSFail(errAECoercionFail, @"A table's name is text."); return; }
+    if ([name isEqualToString:current]) return;
+    if (![[name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length]) {
+        IWSFail(errAEEventFailed, @"A table's name can't be empty.");
+        return;
+    }
+    id root = IWSDocumentRoot(tableInfo);
+    if ([name caseInsensitiveCompare:current] != NSOrderedSame && [root respondsToSelector:@selector(resolverContainerNameForResolver:)]) {
+        id container = [root resolverContainerForName:[root resolverContainerNameForResolver:tableInfo] caseSensitive:YES];
+        if ([container resolverNameIsUsed:name]) {
+            IWSFail(errAEEventFailed, @"There is already a table named “%@”.", name);
+            return;
+        }
+    }
+    IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetTableName") alloc] initWithTableInfo:tableInfo tableName:name paragraphStyle:[model tableNameStyle] shapeStyle:[model tableNameShapeStyle]]);
+}
+
+#pragma mark Header and footer rows
+
+// header row count, header column count, footer row count. As in the
+// window: a table has at most 5 of each, keeps one row (or column) in its
+// body, and cells merged across the line that would move keep it where it
+// is. The cells that change sides take the styles of their new side.
+- (void)iwsSetNumberOf:(int)kind to:(NSUInteger)number
+{
+    if ([self isLocked]) { IWSFail(errAEEventFailed, @"The table is locked."); return; }
+    id tableInfo = [self tableInfo], model = [tableInfo tableModel];
+    int direction = kind == IWSHeaderColumns ? IWSColumns : IWSRows;
+    NSUInteger total = IWSCountOf(model, direction);
+    NSUInteger current = kind == IWSHeaderRows ? [model numberOfHeaderRows] : kind == IWSHeaderColumns ? [model numberOfHeaderColumns] : [model numberOfFooterRows];
+    NSUInteger others = kind == IWSHeaderRows ? [model numberOfFooterRows] : kind == IWSFooterRows ? [model numberOfHeaderRows] : 0;
+    if (number == current) return;
+    NSString *kinds = kind == IWSHeaderRows ? @"header rows" : kind == IWSHeaderColumns ? @"header columns" : @"footer rows";
+    NSString *problem = nil;
+    if (number > IWSMostHeaders) {
+        problem = [NSString stringWithFormat:@"A table can have at most %d %@.", IWSMostHeaders, kinds];
+    } else if (number + others >= total) {
+        problem = direction == IWSRows ? @"A table keeps at least one row that isn't a header or footer row." : @"A table keeps at least one column that isn't a header column.";
+    } else if (IWSMergeCrosses(model, direction, kind == IWSFooterRows ? total - number : number)) {
+        problem = [NSString stringWithFormat:@"Merged cells would be split between the %@ and the body.", kinds];
+    }
+    if (problem) { IWSFail(errAEEventFailed, @"%@", problem); return; }
+    IWSPerform(tableInfo, IWSCommandGroup(tableInfo, @[IWSSetNumberOfHeaders(tableInfo, kind, number),
+        [[NSClassFromString(@"TSTCommandFixStylesInHeadersOrFooters") alloc] initWithTableInfo:tableInfo region:kind oldNumber:current newNumber:number]]));
+}
+
+- (void)setScriptHeaderRowCount:(NSUInteger)number { [self iwsSetNumberOf:IWSHeaderRows to:number]; }
+- (void)setScriptHeaderColumnCount:(NSUInteger)number { [self iwsSetNumberOf:IWSHeaderColumns to:number]; }
+- (void)setScriptFooterRowCount:(NSUInteger)number { [self iwsSetNumberOf:IWSFooterRows to:number]; }
 
 #pragma mark Size
 
@@ -1855,57 +2139,43 @@ static void IWSResize(id rowOrColumn, int direction, double size)
     return nil;
 }
 
-// iWork refuses a count that it can't make with "Invalid row count" and no
-// more. It removes rows from the end of the body, as long as they are empty,
-// and columns from the right likewise. Its setters also keep only the last
-// 16 bits of the count, which makes 65537 rows 1 and 100000 rows 34464: a
-// count above what a table can have is refused before it gets there.
+// row count, column count: rows are added to the end of the body, as high
+// as its last row, and removed from there, as long as they are empty;
+// columns likewise at the right. iWork refuses a count that it can't make
+// with "Invalid row count" and no more. Its setters also keep only the last
+// 16 bits of the count, which made 65537 rows 1 and 100000 rows 34464.
 - (BOOL)iwsCanSetCount:(NSUInteger)count direction:(int)direction
 {
-    id configuration = [NSClassFromString(@"TSTConfiguration") sharedTableConfiguration];
-    NSUInteger most = [[configuration valueForKey:direction == IWSRows ? @"maxNumberOfRows" : @"maxNumberOfColumns"] unsignedIntegerValue];
-    if (count <= most) return YES;
-    IWSFail(errAEEventFailed, @"%@", direction == IWSRows ? @"Invalid row count" : @"Invalid column count");
-    [self iwsExplainCount:count direction:direction];
-    return NO;
-}
-
-- (void)iwsExplainCount:(NSUInteger)count direction:(int)direction
-{
-    NSScriptCommand *command = [NSScriptCommand currentCommand];
-    if ([command scriptErrorNumber] == noErr) return;
     id model = [[self tableInfo] tableModel];
     IWSCellRange populated = [model minPopulatedCellRange];
     BOOL empty = populated.origin.row == 0xffff || populated.origin.column == 0xff;
-    id configuration = [NSClassFromString(@"TSTConfiguration") sharedTableConfiguration];
-    NSUInteger least, most;
+    NSUInteger least, most = IWSMostOf(direction);
     if (direction == IWSRows) {
         least = (empty ? 0 : populated.origin.row + populated.size.rows) + [model numberOfFooterRows];
         least = MAX(least, (NSUInteger)[model numberOfHeaderRows] + [model numberOfFooterRows] + 1);
-        most = [[configuration valueForKey:@"maxNumberOfRows"] unsignedIntegerValue];
     } else {
         least = empty ? 0 : populated.origin.column + populated.size.columns;
         least = MAX(least, (NSUInteger)[model numberOfHeaderColumns] + 1);
-        most = [[configuration valueForKey:@"maxNumberOfColumns"] unsignedIntegerValue];
     }
-    if (count >= least && count <= most) return;
+    if (count >= least && count <= most) return YES;
     NSString *format = direction == IWSRows ? @"The row count of this table can be from %lu to %lu: only empty rows at the end of its body can be removed." : @"The column count of this table can be from %lu to %lu: only empty columns at its right can be removed.";
-    [command setScriptErrorString:[NSString stringWithFormat:format, (unsigned long)least, (unsigned long)most]];
+    IWSFail(errAEEventFailed, format, (unsigned long)least, (unsigned long)most);
+    return NO;
 }
 
-- (void)setScriptRowCount:(NSUInteger)count
+- (void)iwsSetCount:(NSUInteger)count direction:(int)direction
 {
-    if (![self iwsCanSetCount:count direction:IWSRows]) return;
-    ZKOrig(void, count);
-    [self iwsExplainCount:count direction:IWSRows];
+    if ([self isLocked]) { IWSFail(errAEEventFailed, @"The table is locked."); return; }
+    id tableInfo = [self tableInfo], model = [tableInfo tableModel];
+    NSUInteger total = IWSCountOf(model, direction);
+    if (count == total || ![self iwsCanSetCount:count direction:direction]) return;
+    NSUInteger last = total - (direction == IWSRows ? [model numberOfFooterRows] : 0) - 1;
+    if (count > total) IWSAddRows(self, direction, last, count - total, NO);
+    else IWSRemoveRows(tableInfo, direction, [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(last + 1 - (total - count), total - count)]);
 }
 
-- (void)setScriptColumnCount:(NSUInteger)count
-{
-    if (![self iwsCanSetCount:count direction:IWSColumns]) return;
-    ZKOrig(void, count);
-    [self iwsExplainCount:count direction:IWSColumns];
-}
+- (void)setScriptRowCount:(NSUInteger)count { [self iwsSetCount:count direction:IWSRows]; }
+- (void)setScriptColumnCount:(NSUInteger)count { [self iwsSetCount:count direction:IWSColumns]; }
 
 // make new row/column: iWork's own handler adds the row. It takes no notice
 // of "with properties" and "with data" (a list of values for the cells).
@@ -1938,12 +2208,18 @@ static void IWSResize(id rowOrColumn, int direction, double size)
 // iWork's sort takes one column. With a list of columns the rows are sorted
 // by the first, those alike in it by the second, and so on, as with several
 // rules in the Sort pane; a direction goes with each column, or one with all
-// of them. (iWork's own, for one column, selects the rows it sorts. This
-// doesn't.)
+// of them. One column is a list of one. (iWork's own sort takes one column
+// and sorts the rows selected in the window, of whichever table the window's
+// editor has.)
 - (id)scriptSortCommand:(NSScriptCommand *)command
 {
     NSAppleEventDescriptor *by = [[command appleEvent] paramDescriptorForKeyword:'NMsb'];
-    if ([by descriptorType] != typeAEList) return ZKOrig(id, command);
+    if (!by) return ZKOrig(id, command);
+    if ([by descriptorType] != typeAEList) {
+        NSAppleEventDescriptor *list = [NSAppleEventDescriptor listDescriptor];
+        [list insertDescriptor:by atIndex:1];
+        by = list;
+    }
     if ([self isLocked]) return IWSFail(errAEEventFailed, @"The table is locked.");
     NSAppleEventDescriptor *directions = [[command appleEvent] paramDescriptorForKeyword:'NMsd'];
     BOOL eachHasDirection = [directions descriptorType] == typeAEList;
@@ -2008,18 +2284,6 @@ static void IWSResize(id rowOrColumn, int direction, double size)
 + (void)load
 {
     IWSAddMethods("IWSTable", "TMAScriptTableInfoProxy");
-    // delete row 99 of a table with fewer rows: Cocoa finds nothing to
-    // delete, and reports that it can't get the document. The error is made
-    // the one that reading such a row gives, and names the row.
-    IWSRegisterCommandHandler([NSDeleteCommand class], ^BOOL (id command) {
-        NSScriptObjectSpecifier *key = [command keySpecifier];
-        if (![@[@"scriptRows", @"scriptColumns", @"scriptCells", @"scriptRanges"] containsObject:[key key] ?: @""]) return NO;
-        id receivers = [command evaluatedReceivers];
-        if (!receivers || [key objectsByEvaluatingWithContainers:receivers]) return NO;
-        [command setScriptErrorNumber:[key isKindOfClass:[NSNameSpecifier class]] ? errAENoSuchObject : errAEIllegalIndex];
-        [command setScriptErrorOffendingObjectDescriptor:[[command appleEvent] paramDescriptorForKeyword:keyDirectObject]];
-        return YES;
-    });
 }
 
 @end

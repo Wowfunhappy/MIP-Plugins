@@ -77,8 +77,23 @@ id IWSCommandResult(NSScriptCommand *command);
 void IWSRegisterCreator(FourCharCode classCode, id (^creator)(NSCreateCommand *command, id container));
 id IWSCommandSubject(NSScriptCommand *command);
 
+// YES for a set of the position, size, rotation or lock of an item, alone or
+// with other properties (set properties of …). iWork sets these as if by
+// hand, and they are set outside any group of commands.
+BOOL IWSSetsItemLayout(NSSetCommand *command);
+
 // Sets the properties a `make` gave (with properties {…}) on a new object.
 void IWSApplyProperties(NSCreateCommand *command, id object);
+
+// A string with its carriage returns (AppleScript's `return`) made line
+// feeds, which is what iWork breaks lines and paragraphs with (TextEditing.m).
+NSString *IWSNormalizedText(NSString *string);
+
+// Hands a block the layout of an item of a Pages document, laid out on its
+// page whether the window shows the page or not, and where on the canvas
+// the page begins. NO if the item has no layout on a page (in Keynote and
+// Numbers, none has).
+BOOL IWSWithPageLayout(id info, void (^block)(id layout, CGPoint pageOrigin));
 
 // Colors. Scripts see NSColor (a list of three 16-bit components, as
 // elsewhere in iWork); the model has TSUColor. A script's components are

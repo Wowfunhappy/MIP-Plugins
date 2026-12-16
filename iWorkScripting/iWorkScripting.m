@@ -181,6 +181,8 @@ id IWSModelColor(NSColor *color)
 
 @end
 
+// The colors of cells are set in Tables.m, without iWork's setters, which
+// select the cells.
 @interface IWSStockCellColors : NSObject
 @end
 
@@ -192,20 +194,10 @@ id IWSModelColor(NSColor *color)
     return [color isKindOfClass:[NSColor class]] ? IWSScriptColor(color) : color;
 }
 
-- (void)setScriptTextColor:(NSColor *)color
-{
-    ZKOrig(void, [color isKindOfClass:[NSColor class]] ? IWSDocumentColor(color) : color);
-}
-
 - (NSColor *)scriptFillColor
 {
     NSColor *color = ZKOrig(NSColor *);
     return [color isKindOfClass:[NSColor class]] ? IWSScriptColor(color) : color;
-}
-
-- (void)setScriptFillColor:(NSColor *)color
-{
-    ZKOrig(void, [color isKindOfClass:[NSColor class]] ? IWSDocumentColor(color) : color);
 }
 
 @end

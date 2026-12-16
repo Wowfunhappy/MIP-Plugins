@@ -493,9 +493,8 @@ static BOOL IWSCollectSelection(id value, NSMutableArray *ranges, NSMutableArray
 // the window lays it out: it shows the item's sheet and selects the item
 // first. When that was another sheet than the one the window was showing,
 // the sheet and the selection that the window had are put back once the
-// item is changed. ("set properties of" is left alone: it runs in an undo
-// group, and the changes are lost if the sheet is changed back before the
-// group closes.)
+// item is changed. (That is outside any group of commands, or the change is
+// lost: "set properties of" sets these after the others, outside its group.)
 static id IWSSheetOfItem(id proxy)
 {
     id info = [proxy respondsToSelector:@selector(info)] ? [proxy info] : nil;
@@ -509,10 +508,9 @@ static BOOL IWSSetOffTheActiveSheet(NSSetCommand *command)
 {
     static BOOL setting;
     if (setting) return NO;
-    if (![@[@"scriptPosition", @"scriptWidth", @"scriptHeight", @"scriptRotation", @"scriptLocked"] containsObject:[[command keySpecifier] key] ?: @""]) return NO;
+    if (!IWSSetsItemLayout(command)) return NO;
     id receivers = [command evaluatedReceivers];
     id item = [receivers isKindOfClass:[NSArray class]] ? [receivers firstObject] : receivers;
-    if (![item isKindOfClass:NSClassFromString(@"TMAScriptInfoProxy")]) return NO;
     id sheet = IWSSheetOfItem(item);
     id document = nil, documentRoot = sheet ? IWSDocumentRoot(sheet) : nil;
     for (NSDocument *each in [NSApp orderedDocuments]) {
@@ -724,6 +722,27 @@ static BOOL IWSCanChangeFilter(id tableProxy)
     id tableInfo = [self tableInfo];
     IWSEnqueue(IWSDocumentRoot(tableInfo), [[NSClassFromString(@"TSTCommandSetFilterSetType") alloc] initWithTableInfo:tableInfo filterSetType:code == IWSFilterAnyRule]);
 }
+
+// iWork's setters of these select the table, which shows its sheet, and then
+// have the window's table editor make the change, to the table it has.
+- (void)setScriptFiltered:(BOOL)flag
+{
+    id tableInfo = [self tableInfo];
+    if (!IWSCanChangeFilter(self) || flag == [[tableInfo tableModel] hasActiveFilters]) return;
+    IWSEnqueue(IWSDocumentRoot(tableInfo), [[NSClassFromString(@"TSTCommandSetFiltersEnabled") alloc] initWithTableInfo:tableInfo enableFilters:flag]);
+}
+
+enum { IWSFrozenRows = 0, IWSFrozenColumns = 1 };
+
+- (void)iwsFreeze:(int)rowsOrColumns frozen:(BOOL)flag
+{
+    id tableInfo = [self tableInfo], model = [tableInfo tableModel];
+    if (!IWSCanChangeFilter(self) || flag == (rowsOrColumns == IWSFrozenRows ? [model headerRowsFrozen] : [model headerColumnsFrozen])) return;
+    IWSEnqueue(IWSDocumentRoot(tableInfo), [[NSClassFromString(@"TSTCommandChangeFreezeHeaderState") alloc] initWithTableInfo:tableInfo rowOrColumn:rowsOrColumns newFreezeState:flag]);
+}
+
+- (void)setScriptHeaderRowsFrozen:(BOOL)flag { [self iwsFreeze:IWSFrozenRows frozen:flag]; }
+- (void)setScriptHeaderColumnsFrozen:(BOOL)flag { [self iwsFreeze:IWSFrozenColumns frozen:flag]; }
 
 + (void)load
 {

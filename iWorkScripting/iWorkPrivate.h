@@ -567,8 +567,10 @@ typedef struct {
 - (NSString *)masterFontNameForInspectors;
 - (id)commandToChangeAllChartFontsToFamilyName:(NSString *)name;
 - (CGRect)resizedLegendFrame:(CGRect)frame oldChartSize:(CGSize)oldSize newChartSize:(CGSize)newSize;
-// TSCHChartLayout
+// TSCHChartLayout, TSCHChartDrawableLayout
 + (CGSize)legendSizeForChartInfo:(id)chart initialWidth:(CGFloat)width;
+- (CGRect)chartBodyFrame;
+- (id)chartLayout;
 // TSCHChartType
 + (id)columnChart;
 - (BOOL)isPie;
@@ -700,10 +702,23 @@ typedef struct {
 - (unsigned short)numberOfHeaderColumns;
 - (unsigned short)numberOfFooterRows;
 - (IWSCellRange)minPopulatedCellRange;
+- (NSString *)tableName;
+- (id)tableNameStyle;
+- (id)tableNameShapeStyle;
+- (BOOL)hasActiveFilters;
+- (BOOL)headerRowsFrozen;
+- (BOOL)headerColumnsFrozen;
 // TSTConfiguration
 + (id)sharedTableConfiguration;
 - (BOOL)disableImplicitNaming;
 - (void)setDisableImplicitNaming:(BOOL)flag;
+- (BOOL)allowHorizontalAutoresize;
+// TPDocumentRoot, KNDocumentRoot, TNDocumentRoot (TSTResolverContainerNameProvider): the names of tables
+- (NSString *)resolverContainerNameForResolver:(id)tableInfo;
+- (id)resolverContainerForName:(NSString *)name caseSensitive:(BOOL)caseSensitive;
+- (BOOL)resolverNameIsUsed:(NSString *)name;
+// TSKCommandGroup
+- (void)addCommand:(id)command;
 // TSTTableInfo, TSTTableModel, TSTTableSortRule: sorting
 - (IWSCellRange)bodyRowRange;
 - (id)mappingForSortWithRules:(NSArray *)rules inRowRange:(NSRange)rows;
@@ -753,6 +768,7 @@ typedef struct {
 - (int)selectionType;
 - (id)initWithTableModel:(id)model andCellRange:(IWSCellRange)range;
 - (id)initWithTableModel:(id)model cellRegion:(id)region;
+- (BOOL)areCellsInTheSameRegionInTable:(id)tableModel;
 // TSTFormula
 + (id)formulaForCell:(id)cell atCellID:(IWSCellID)cellID inTable:(id)tableInfo;
 - (NSString *)formulaDetokenizedText;
@@ -798,6 +814,15 @@ typedef struct {
 - (id)initWithTableInfo:(id)tableInfo filterIndex:(NSUInteger)filter ruleIndex:(NSUInteger)rule enable:(BOOL)flag;
 - (id)initWithTableInfo:(id)tableInfo ruleIndices:(NSIndexSet *)rules inFilterIndex:(NSUInteger)filter;
 - (id)initWithTableInfo:(id)tableInfo properties:(id)map;
+- (id)initWithTableInfo:(id)tableInfo tableName:(NSString *)name paragraphStyle:(id)style shapeStyle:(id)shapeStyle;
+- (id)initWithTableInfo:(id)tableInfo operatingOn:(int)kind number:(unsigned short)number;
+- (id)initWithTableInfo:(id)tableInfo region:(int)kind oldNumber:(unsigned short)oldNumber newNumber:(unsigned short)newNumber;
+- (id)initWithTableInfo:(id)tableInfo rowOrColumn:(int)direction atIndex:(unsigned short)index count:(unsigned short)count before:(BOOL)before size:(double)size allowHorizontalAutosize:(BOOL)autosize;
+- (NSRange)computeInsertionRange;
+- (id)initWithTableInfo:(id)tableInfo rowOrColumn:(int)direction indicesToRemove:(NSIndexSet *)indexes allowHorizontalAutosize:(BOOL)autosize;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection action:(int)action setSelection:(BOOL)setSelection;
+- (id)initWithTableInfo:(id)tableInfo selection:(id)selection fill:(id)fill context:(id)context;
+- (id)initWithTableInfo:(id)tableInfo rowOrColumn:(int)direction newFreezeState:(BOOL)frozen;
 // TSUNumberFormat, TSUNumberFormatter, TSUFormatObject
 + (id)numberFormatFromFormatStruct:(IWSCellFormat)format;
 - (id)initWithTSUFormatFormatStruct:(IWSCellFormat)format;

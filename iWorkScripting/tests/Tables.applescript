@@ -315,7 +315,7 @@ tell application "Numbers"
 			set hidden of column 6 of T to false
 			my check("shown", {hidden of row 10 of T, hidden of column 6 of T}, {false, false})
 
-			-- Nothing so far has moved the selection. (merge, unmerge, and making or deleting rows do: those are iWork's.)
+			-- Nothing so far has moved the selection.
 			my check("selection untouched", name of selection range of T, "A1:A2")
 			
 			-- Merged cells.
@@ -336,6 +336,75 @@ tell application "Numbers"
 			unmerge range "B9:B10" of T
 			unmerge range "C11:D12" of T
 			my check("unmerged", merged ranges of T, {})
+			my check("selection after merging", name of selection range of T, "A1:A2")
+
+			-- With another table selected, a change goes to the table it names, and neither the selection nor the sheet shown changes.
+			set {oldName, oldHeaders} to {name of T, header row count of T}
+			tell sheet 1 of D to make new table with properties {name:"Other", row count:4, column count:3}
+			set T2 to table "Other" of sheet 1 of D
+			set selection range of T2 to range "B2:B2" of T2
+			set name of T to "Renamed"
+			set T to table "Renamed" of sheet 1 of D
+			set header row count of T to 2
+			set footer row count of T to 1
+			set n to row count of T
+			set row count of T to n + 1
+			make new row at end of rows of T
+			set background color of range "C11:D11" of T to {0, 65535, 0}
+			set text color of range "C11:D11" of T to {65535, 0, 0}
+			set font name of range "C11:D11" of T to "Courier-Bold"
+			merge range "C11:D11" of T
+			set newRow to add row below row 11 of T
+			my check("the named table changed", {name of T, header row count of T, footer row count of T, row count of T, background color of cell "C11" of T, text color of cell "C11" of T, font name of cell "C11" of T, bold of cell "C11" of T, name of merged range of cell "D11" of T, name of newRow, name of merged range of cell "D12" of T}, {"Renamed", 2, 1, n + 3, {0, 65535, 0}, {65535, 0, 0}, "Courier-Bold", true, "C11:D11", "12", "C12:D12"})
+			remove row 12 of T
+			unmerge range "C11:D11" of T
+			add column after column 2 of T
+			set header rows frozen of T to false
+			my check("more of the named table", {column count of T, header rows frozen of T, merged ranges of T}, {9, false, {}})
+			set header rows frozen of T to true
+			remove column 3 of T
+			delete row (n + 1) of T
+			delete row n of T
+			set footer row count of T to 0
+			set header row count of T to oldHeaders
+			my check("the table back", {row count, column count, header row count, footer row count} of T, {n, 8, oldHeaders, 0})
+			my check("the selected table unchanged", {name, row count, column count, header row count, footer row count, merged ranges} of T2, {"Other", 4, 3, 1, 0, {}})
+			my check("the selection unchanged", name of selection range of T2, "B2:B2")
+			-- A table on a sheet that isn't showing.
+			set S2 to make new sheet at end of sheets of D
+			tell S2 to make new table with properties {name:"Away", row count:5, column count:3}
+			set active sheet of D to sheet 1 of D
+			set selection range of T2 to range "B2:B2" of T2
+			set T3 to table "Away" of S2
+			set name of T3 to "Far"
+			set T3 to table "Far" of S2
+			set header row count of T3 to 2
+			set row count of T3 to 6
+			add row above row 3 of T3
+			remove row 4 of T3
+			merge range "B4:C4" of T3
+			set background color of range "B5:C5" of T3 to {0, 0, 65535}
+			my check("the table on the other sheet changed", {name, row count, header row count, name of merged ranges, background color of cell "B5"} of T3, {"Far", 6, 2, {"B4:C4"}, {0, 0, 65535}})
+			set value of range "B3:B6" of T3 to {{3}, {1}, {4}, {2}}
+			sort T3 by column 2 of T3
+			my check("the table on the other sheet sorted", value of column 2 of T3, {missing value, missing value, 1.0, 2.0, 3.0, 4.0})
+			my check("the sheet shown and the selection unchanged", {name of active sheet of D, name of selection range of T2}, {name of sheet 1 of D, "B2:B2"})
+			delete S2
+			-- Names of tables are unique in a sheet, whatever the case of their letters.
+			repeat with aName in {"other", ""}
+				try
+					set name of T to aName
+					error "Tables test, name " & aName & ": no error" number 9999
+				on error message number errorNumber
+					if errorNumber is 9999 then error message
+				end try
+			end repeat
+			set name of T to "RENAMED"
+			my check("a name in other letters", name of T, "RENAMED")
+			set name of T to oldName
+			set T to table oldName of sheet 1 of D
+			delete T2
+			set selection range of T to range "A1:A2" of T
 
 			-- Comments.
 			my check("no comment", comment of cell "B2" of T, missing value)
@@ -343,8 +412,19 @@ tell application "Numbers"
 			my check("comment", comment of cell "B2" of T, "Check this")
 			set comment of cell "B2" of T to "Checked"
 			my check("comment changed", comment of cell "B2" of T, "Checked")
+			set comment of cell "B2" of T to "Checked" & return & "Twice"
+			my check("comment of lines", comment of cell "B2" of T, "Checked" & linefeed & "Twice")
 			set comment of cell "B2" of T to missing value
 			my check("comment removed", comment of cell "B2" of T, missing value)
+			
+			-- A row that isn't there can't be deleted, and the error says which it is.
+			try
+				delete row 99 of T
+				error "Tables test, delete a row that isn't there: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+				my check("delete a row that isn't there", {n, message contains "row 99"}, {-1719, true})
+			end try
 
 			-- The table.
 			set name visible of T to false
@@ -595,6 +675,9 @@ tell application "Numbers"
 			my check("sort by one column, as before", value of column 3 of S, {missing value, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0})
 			sort S by column 3 of S
 			my check("sort by one column, ascending", value of cell "C2" of S, 1.0)
+			set selection range of W to range "A1:A2" of W
+			sort S by column 3 of S direction descending
+			my check("sort by one column, another table selected", {value of cell "C2" of S, name of selection range of W}, {7.0, "A1:A2"})
 			repeat with i from 1 to 3
 				try
 					if i is 1 then sort S by {column 2 of S, column 2 of S}
