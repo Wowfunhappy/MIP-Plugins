@@ -447,6 +447,13 @@ on testItems(theDocument)
 			my check("ends of a line set together", {start point, end point} of otherLine, {{100, 100}, {300, 100}})
 			set properties of otherLine to properties of theLine
 			my check("a line made like another", {start point, end point, stroke type} of otherLine, {start point, end point, stroke type} of theLine)
+			-- An image's properties given to a shape: those it has.
+			set theCopy to make new shape at theSlide
+			set properties of theCopy to properties of theImage
+			my check("a shape made like an image", {width, height, opacity} of theCopy, {width, height, opacity} of theImage)
+			set properties of theCopy to (get properties of theImage)
+			my check("a shape made like an image, as a record", class of theCopy, shape)
+			delete theCopy
 			delete otherLine
 			my checkAsItems(theSlide)
 			delete theChart

@@ -825,9 +825,10 @@ static BOOL IWSDeleteFootnotes(NSDeleteCommand *command)
     id text = [[command receiversSpecifier] objectsByEvaluatingSpecifier];
     id footnotes = [[command keySpecifier] objectsByEvaluatingWithContainers:text];
     if (!footnotes) return NO;
-    if (![footnotes isKindOfClass:[NSArray class]]) footnotes = @[footnotes];
-    for (id footnote in [footnotes reverseObjectEnumerator]) {
-        IWSReplaceText([text storage], NSMakeRange(IWSElementOfText(footnote).anchor, 1), @"");
+    // (Of every paragraph of …: a list for each paragraph.)
+    NSArray *marks = IWSTextObjectsFromLast(footnotes, ^NSUInteger(id footnote) { return IWSElementOfText(footnote).anchor; });
+    for (id footnote in marks) {
+        IWSReplaceText([[footnote container] storage], NSMakeRange(IWSElementOfText(footnote).anchor, 1), @"");
     }
     return YES;
 }

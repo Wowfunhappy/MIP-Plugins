@@ -247,6 +247,12 @@ static BOOL IWSDeleteTextProperty(NSDeleteCommand *command, id object)
     for (id text in texts) {
         if (!IWSIsText(text)) return NO;
     }
+    // From the last: the body text of several sections is in one storage,
+    // and emptying one moves the text after it.
+    texts = [texts sortedArrayUsingComparator:^NSComparisonResult(id one, id other) {
+        NSUInteger a = [one storageRange].location, b = [other storageRange].location;
+        return a > b ? NSOrderedAscending : a < b ? NSOrderedDescending : NSOrderedSame;
+    }];
     for (id text in texts) IWSReplaceText([text storage], [text storageRange], @"");
     return YES;
 }

@@ -572,15 +572,19 @@ static void IWSSetCells(id range, NSArray *rows, void (^setCell)(id cellWrapper,
     id controller = [IWSDocumentRoot(IWSTableInfo(range)) commandController];
     NSScriptCommand *command = [NSScriptCommand currentCommand];
     [controller openGroup];
-    [rows enumerateObjectsUsingBlock:^(NSArray *items, NSUInteger row, BOOL *stopRows) {
-        [items enumerateObjectsUsingBlock:^(id value, NSUInteger column, BOOL *stop) {
-            @autoreleasepool {
-                setCell(IWSCellWrapper(proxy, origin.row + row, origin.column + column), value);
-            }
-            if ([command scriptErrorNumber]) *stop = *stopRows = YES;
+    @try {
+        [rows enumerateObjectsUsingBlock:^(NSArray *items, NSUInteger row, BOOL *stopRows) {
+            [items enumerateObjectsUsingBlock:^(id value, NSUInteger column, BOOL *stop) {
+                @autoreleasepool {
+                    setCell(IWSCellWrapper(proxy, origin.row + row, origin.column + column), value);
+                }
+                if ([command scriptErrorNumber]) *stop = *stopRows = YES;
+            }];
         }];
-    }];
-    [controller closeGroup];
+    }
+    @finally {
+        [controller closeGroup];
+    }
 }
 
 static BOOL IWSIsCellValue(id value)

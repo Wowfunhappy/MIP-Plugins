@@ -51,6 +51,19 @@ tell application "Pages"
 			my check("a word of the body", {my joined(selection of D), (selection of D) as text}, {"paragraph", "paragraph"})
 			set selection of D to paragraph 1 of body text of D
 			my check("a paragraph", my joined(selection of D), "Hello brave new world")
+			-- Text of another document is no selection of this one.
+			set other to make new document
+			set body text of other to "Other text"
+			try
+				set selection of D to word 1 of body text of other
+				close other saving no
+				error "Selection test, text of another document: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+				close other saving no
+				my check("text of another document refused", message contains "this document", true)
+			end try
+			my check("selection kept", my joined(selection of D), "Hello brave new world")
 			set selection of D to characters 3 thru 4 of word 2 of body text of D
 			my check("characters of a word", my joined(selection of D), "av")
 

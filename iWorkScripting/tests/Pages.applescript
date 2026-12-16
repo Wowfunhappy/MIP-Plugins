@@ -353,6 +353,12 @@ on testFootnotes(D)
 
 				delete footnote 3
 				my check("footnote deleted", {(get every footnote), length of paragraph 3}, {{"First", "Second note", "Third"}, 10})
+				-- Those of several paragraphs: a list for each.
+				delete every footnote of paragraphs 2 thru 3
+				my check("footnotes of paragraphs deleted", (get every footnote), {"First"})
+				make new footnote at after word 2 of paragraph 2 with data "Second note"
+				set bold of footnote 2 to true
+				make new footnote at end of paragraph 3 with data "Third"
 				delete (every footnote whose it contains "ir")
 				my check("footnotes deleted", {(get every footnote), it as text}, {{"Second note"}, "Hello brave new world" & linefeed & "Second paragraph" & (character id 14) & " here" & linefeed & "Third one"})
 				-- Deleting the mark deletes the footnote.

@@ -317,8 +317,10 @@ BOOL IWSSetsItemLayout(NSSetCommand *command)
 // colors of a gradient it doesn't have). Properties that depend on another
 // (the scale of an image fill, on there being one) come with it in no
 // order. Each property of such a record is set on its own, a style first:
-// one that can't be set is passed over by set (make takes some, the file of
-// a new image among them, as how to make the object); one that is to be
+// one that can't be set, or that the object doesn't have (the record of an
+// image given to a shape), is passed over by set (make takes some that
+// can't be set, the file of a new image among them, as how to make the
+// object); one that is to be
 // missing value and is already is left alone; and those that fail are tried
 // again once the others are set, for as long as that sets more. Only then is
 // the script told why one couldn't be set.
@@ -356,8 +358,13 @@ static BOOL IWSIsMissingAlready(id object, id value, NSString *key)
     BOOL setting = [command isKindOfClass:[NSSetCommand class]];
     NSMutableArray *keys = [NSMutableArray array];
     for (NSString *key in properties) {
-        // (Keys of the plugin's own that aren't in the dictionary are set.)
-        if (setting && [description respondsToSelector:@selector(isReadOnlyKey:)] && [description appleEventCodeForKey:key] && [description isReadOnlyKey:key]) continue;
+        // Properties another kind of object has are passed over too; keys of
+        // the plugin's own that aren't in the dictionary have setters.
+        if (setting && [description respondsToSelector:@selector(isReadOnlyKey:)]) {
+            if ([description appleEventCodeForKey:key] && [description isReadOnlyKey:key]) continue;
+            NSString *setter = [NSString stringWithFormat:@"set%@%@:", [[key substringToIndex:1] uppercaseString], [key substringFromIndex:1]];
+            if (![description appleEventCodeForKey:key] && ![self respondsToSelector:NSSelectorFromString(setter)]) continue;
+        }
         // A style is set before the rest, which it would otherwise undo.
         if ([key hasSuffix:@"Style"]) [keys insertObject:key atIndex:0];
         else [keys addObject:key];
@@ -436,14 +443,20 @@ static BOOL IWSIsMissingAlready(id object, id value, NSString *key)
 }
 
 // set properties of … to a record: the properties that can't be set (the
-// class and parent that the properties of another object give) are taken
-// out of it before Cocoa reads it, as some it can't read at all.
-- (void)iws_dropReadOnlyProperties
+// class and parent that the properties of another object give), and those
+// that the object doesn't have (an image's, given to a shape), are taken
+// out of it before Cocoa reads it, as it can't read some of them at all.
+- (void)iws_dropPropertiesNotToSet
 {
     if (![[[self keySpecifier] key] isEqualToString:@"scriptingProperties"]) return;
     NSAppleEventDescriptor *value = [[self arguments] objectForKey:@"Value"];
-    // (A record with a class comes as a descriptor of that class.)
+    // (A record with a class comes as a descriptor of that class; a
+    // reference, a place and the like are records too, and aren't these.)
     if (![value isKindOfClass:[NSAppleEventDescriptor class]] || !AECheckIsRecord([value aeDesc])) return;
+    const DescType references[] = { typeObjectSpecifier, typeInsertionLoc, typeRangeDescriptor, typeCompDescriptor, typeLogicalDescriptor, typeWhoseDescriptor, typeWhoseRange };
+    for (size_t i = 0; i < sizeof(references) / sizeof(*references); i++) {
+        if ([value descriptorType] == references[i]) return;
+    }
     id receiver = [IWSObjectList([self evaluatedReceivers]) firstObject];
     NSScriptClassDescription *description = (NSScriptClassDescription *)[receiver classDescription];
     if (![description respondsToSelector:@selector(isReadOnlyKey:)]) return;
@@ -452,7 +465,7 @@ static BOOL IWSIsMissingAlready(id object, id value, NSString *key)
     for (NSInteger index = 1; index <= [value numberOfItems]; index++) {
         AEKeyword keyword = [value keywordForDescriptorAtIndex:index];
         NSString *key = [description keyWithAppleEventCode:keyword];
-        if (key && keyword != pClass && [description isReadOnlyKey:key]) {
+        if (keyword != pClass && keyword != 'usrf' && (!key || [description isReadOnlyKey:key])) {
             dropped = YES;
             continue;
         }
@@ -494,7 +507,7 @@ static BOOL IWSIsMissingAlready(id object, id value, NSString *key)
 {
     id receivers = [self evaluatedReceivers];
     if ([self iws_valueIsMissing]) return nil;
-    [self iws_dropReadOnlyProperties];
+    [self iws_dropPropertiesNotToSet];
     id value = IWSValueOfPropertySet(self);
     for (id receiver in IWSObjectList(receivers)) {
         if (IWSIsLockedText(receiver)) return IWSFail(errAEEventFailed, @"You can’t change the text of a locked iWork item.");

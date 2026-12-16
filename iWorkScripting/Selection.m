@@ -562,6 +562,13 @@ static id IWSPagesTextForStorage(id document, id storage)
         [editor setSelection:[NSClassFromString(@"TSDCanvasSelection") emptySelection]];
         return;
     }
+    for (id object in objects) {
+        id root = IWSDocumentRootForScriptObject([object isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")] ? [object tableInfoProxy] : object);
+        if (root != [self documentRoot]) {
+            IWSFail(errAEEventFailed, @"What is to be selected must be in this document.");
+            return;
+        }
+    }
     id first = [objects objectAtIndex:0];
     if (IWSIsText(first)) {
         // characters 3 thru 9 of some text are seven objects: one stretch.

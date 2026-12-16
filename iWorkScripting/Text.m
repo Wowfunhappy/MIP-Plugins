@@ -67,6 +67,30 @@ id IWSTextRange(id parent, NSRange range)
     return IWSNewTextObject(parent, IWSCharactersKey, range, NSNotFound);
 }
 
+NSArray *IWSTextObjectsFromLast(id value, NSUInteger (^location)(id text))
+{
+    NSMutableArray *texts = [NSMutableArray array];
+    NSMutableArray *pending = [NSMutableArray arrayWithObject:value ?: @[]];
+    while ([pending count]) {
+        id each = [pending lastObject];
+        [pending removeLastObject];
+        if ([each isKindOfClass:[NSArray class]]) [pending addObjectsFromArray:each];
+        else if (IWSIsText(each)) [texts addObject:each];
+    }
+    NSUInteger (^at)(id) = location ?: ^NSUInteger(id text) { return [text storageRange].location; };
+    [texts sortUsingComparator:^NSComparisonResult(id one, id other) {
+        NSUInteger a = at(one), b = at(other);
+        return a > b ? NSOrderedAscending : a < b ? NSOrderedDescending : NSOrderedSame;
+    }];
+    NSMutableArray *once = [NSMutableArray array];
+    for (id text in texts) {
+        id last = [once lastObject];
+        if (last && [last storage] == [text storage] && at(last) == at(text)) continue;
+        [once addObject:text];
+    }
+    return once;
+}
+
 BOOL IWSIsTextElementKey(NSString *key)
 {
     // Misspelled words (below) and the placeholder texts of Pages are

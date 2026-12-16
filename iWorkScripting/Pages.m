@@ -1544,8 +1544,7 @@ static BOOL IWSDeleteFields(NSDeleteCommand *command)
     id fields = [[command keySpecifier] objectsByEvaluatingWithContainers:text];
     // No such field: the error is the one getting it gives (Commands.m).
     if (!fields) return NO;
-    if (![fields isKindOfClass:[NSArray class]]) fields = @[fields];
-    for (id field in [fields reverseObjectEnumerator]) IWSReplaceText([field storage], [field storageRange], @"");
+    for (id field in IWSTextObjectsFromLast(fields, nil)) IWSReplaceText([field storage], [field storageRange], @"");
     return YES;
 }
 

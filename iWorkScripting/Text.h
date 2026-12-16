@@ -38,6 +38,13 @@ BOOL IWSIsTextElementKey(NSString *key);
 // A text object for a range (in the storage's own terms) inside another.
 id IWSTextRange(id parent, NSRange range);
 
+// The text objects a command names (fields, footnotes), each once and from
+// the last, so that taking one out moves none of those still to go: a list
+// for each of several texts ("every page number of every paragraph of …")
+// comes as a list of lists. location gives where each is in its storage;
+// nil for the start of its range.
+NSArray *IWSTextObjectsFromLast(id value, NSUInteger (^location)(id text));
+
 // Applies a TSSPropertyMap to the text object's range.
 void IWSFormatText(id text, id map);
 
