@@ -13,6 +13,11 @@
 //  open: the password is used when it is next saved, and isn't undone with
 //  Undo.
 //
+//  A document also tells the warnings that View > Show Warnings lists. And
+//  for export, which each app does in its own way, this has what they share:
+//  the plugin's options of export, and a PDF printed as Save as PDF of the
+//  Print panel saves one.
+//
 
 #import "iWorkScripting.h"
 
@@ -51,6 +56,21 @@ static NSString *IWSTemplateWord(void)
 - (BOOL)scriptPasswordProtected
 {
     return [self encryptionKey] != nil;
+}
+
+// The warnings of View ▸ Show Warnings: what the app changed when it opened
+// the document. The window that lists them opens by itself for a document
+// that has some, whether the Finder or a script opened it; the list is the
+// same, each warning with where it is, if the app knows.
+- (NSArray *)scriptWarnings
+{
+    NSMutableArray *warnings = [NSMutableArray array];
+    for (id warning in [self documentWarnings]) {
+        NSString *message = [warning message], *location = [warning localizedLocation];
+        if (![message length]) continue;
+        [warnings addObject:[location length] ? [NSString stringWithFormat:@"%@ (%@)", message, location] : message];
+    }
+    return warnings;
 }
 
 - (id)scriptPasswordHint
@@ -176,6 +196,100 @@ static NSString *IWSTemplateWord(void)
 + (void)load
 {
     IWSCopyMethods("IWSDocumentFile", "TMADocument");
+}
+
+@end
+
+#pragma mark - Export
+
+// Puts the printed PDF where it was asked for. Printing has no password: with
+// one, the pages are written anew to an encrypted PDF.
+static BOOL IWSSavePrintedPDF(NSURL *printed, NSURL *url, NSString *password, NSError **error)
+{
+    NSFileManager *files = [NSFileManager defaultManager];
+    if (![password length]) {
+        [files removeItemAtURL:url error:NULL];
+        return [files copyItemAtURL:printed toURL:url error:error];
+    }
+    CGPDFDocumentRef pdf = CGPDFDocumentCreateWithURL((__bridge CFURLRef)printed);
+    NSDictionary *info = @{(__bridge id)kCGPDFContextUserPassword: password, (__bridge id)kCGPDFContextOwnerPassword: password};
+    CGContextRef context = pdf ? CGPDFContextCreateWithURL((__bridge CFURLRef)url, NULL, (__bridge CFDictionaryRef)info) : NULL;
+    if (!context) {
+        CGPDFDocumentRelease(pdf);
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:@{NSURLErrorKey: url}];
+        return NO;
+    }
+    for (size_t index = 1; index <= CGPDFDocumentGetNumberOfPages(pdf); index++) {
+        CGPDFPageRef page = CGPDFDocumentGetPage(pdf, index);
+        CGRect box = CGPDFPageGetBoxRect(page, kCGPDFMediaBox);
+        CGContextBeginPage(context, &box);
+        CGContextDrawPDFPage(context, page);
+        CGContextEndPage(context);
+    }
+    CGPDFContextClose(context);
+    CGContextRelease(context);
+    CGPDFDocumentRelease(pdf);
+    return YES;
+}
+
+// The app may write only to its own files and to the one a script names, so
+// the pages are printed to a file of its own first. The print info is the
+// document's own in Numbers (the Print panel starts from it next time): it
+// is put back as it was.
+BOOL IWSPrintToPDF(NSPrintOperation *operation, NSURL *url, NSString *password, NSError **error)
+{
+    NSString *name = [[[NSProcessInfo processInfo] globallyUniqueString] stringByAppendingPathExtension:@"pdf"];
+    NSURL *printed = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
+    NSPrintInfo *printInfo = [operation printInfo];
+    NSMutableDictionary *settings = [printInfo dictionary];
+    NSString *disposition = [printInfo jobDisposition];
+    id savingURL = settings[NSPrintJobSavingURL];
+    [printInfo setJobDisposition:NSPrintSaveJob];
+    settings[NSPrintJobSavingURL] = printed;
+    [operation setShowsPrintPanel:NO];
+    [operation setShowsProgressPanel:NO];
+    BOOL done = [operation runOperation];
+    [printInfo setJobDisposition:disposition];
+    if (savingURL) settings[NSPrintJobSavingURL] = savingURL;
+    else [settings removeObjectForKey:NSPrintJobSavingURL];
+    if (done) done = IWSSavePrintedPDF(printed, url, password, error);
+    [[NSFileManager defaultManager] removeItemAtURL:printed error:NULL];
+    return done;
+}
+
+// The options of export are a record type of the app's dictionary, which
+// Cocoa reads a record with because the command names it. This plugin's
+// dictionary has the record type again, with more options (and, for
+// Keynote, enumerations with more values: grid, extra large and so on): the
+// app's takes its fields from it.
+@interface IWSExportOptions : NSObject
+@end
+
+@implementation IWSExportOptions
+
+- (id)fieldDescriptionForAppleEventCode:(FourCharCode)code
+{
+    static id additions;
+    if (!additions) {
+        NSString *suite = IWSIsPages() ? @"Pages Additions" : IWSIsKeynote() ? @"Keynote Additions" : @"Numbers Additions";
+        BOOL valid = NO;
+        additions = [[NSScriptSuiteRegistry sharedScriptSuiteRegistry] _typeDescriptionForName:@"export options" suiteName:suite isValid:&valid];
+    }
+    if (additions && self != additions && [[(id)self name] isEqualToString:@"export options"]) {
+        // Two of Keynote's options compile as other terms: date as
+        // AppleScript's class date, borders as the plural of border (a
+        // record of tables).
+        if (IWSIsKeynote() && code == 'ldt ') code = 'Kxpd';
+        if (IWSIsKeynote() && code == 'TbBd') code = 'Kxpb';
+        id field = [additions fieldDescriptionForAppleEventCode:code];
+        if (field) return field;
+    }
+    return ZKOrig(id, code);
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSExportOptions", "NSScriptDeclaredRecordTypeDescription");
 }
 
 @end

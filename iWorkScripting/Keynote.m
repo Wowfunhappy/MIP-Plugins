@@ -2578,36 +2578,6 @@ static NSString *IWSExportProblem(id root, NSString *format, NSDictionary *optio
     return nil;
 }
 
-// Puts the printed PDF where it was asked for. Printing has no password: with
-// one, the pages are written anew to an encrypted PDF.
-static BOOL IWSSavePrintedPDF(NSURL *printed, NSURL *url, NSString *password, NSError **error)
-{
-    NSFileManager *files = [NSFileManager defaultManager];
-    if (![password length]) {
-        [files removeItemAtURL:url error:NULL];
-        return [files copyItemAtURL:printed toURL:url error:error];
-    }
-    CGPDFDocumentRef pdf = CGPDFDocumentCreateWithURL((__bridge CFURLRef)printed);
-    NSDictionary *info = @{(__bridge id)kCGPDFContextUserPassword: password, (__bridge id)kCGPDFContextOwnerPassword: password};
-    CGContextRef context = pdf ? CGPDFContextCreateWithURL((__bridge CFURLRef)url, NULL, (__bridge CFDictionaryRef)info) : NULL;
-    if (!context) {
-        CGPDFDocumentRelease(pdf);
-        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:@{NSURLErrorKey: url}];
-        return NO;
-    }
-    for (size_t index = 1; index <= CGPDFDocumentGetNumberOfPages(pdf); index++) {
-        CGPDFPageRef page = CGPDFDocumentGetPage(pdf, index);
-        CGRect box = CGPDFPageGetBoxRect(page, kCGPDFMediaBox);
-        CGContextBeginPage(context, &box);
-        CGContextDrawPDFPage(context, page);
-        CGContextEndPage(context);
-    }
-    CGPDFContextClose(context);
-    CGContextRelease(context);
-    CGPDFDocumentRelease(pdf);
-    return YES;
-}
-
 // A PDF made as File ▸ Print makes one with the Keynote settings of the
 // Print panel (KNMacPrintView and the exporters of grids, handouts and
 // outlines), printed to a file.
@@ -2616,8 +2586,6 @@ static id IWSPrintPDF(NSDocument *document, NSURL *url, NSDictionary *options)
     NSInteger style = IWSExportStyle(options), perPage = [options[IWSExportSlidesPerPageKey] integerValue];
     NSInteger layout = style == IWSExportGrid ? IWSPrintGrid : style == IWSExportHandouts ? IWSPrintHandouts : style == IWSExportOutline ? IWSPrintOutline : IWSPrintSlides;
     BOOL notes = IWSExportHasNotes(options);
-    NSString *name = [[[NSProcessInfo processInfo] globallyUniqueString] stringByAppendingPathExtension:@"pdf"];
-    NSURL *printed = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
     NSMutableDictionary *settings = [NSMutableDictionary dictionary];
     settings[@"KNPrintInittedV2"] = @YES;
     settings[@"KNPrintWhatTag"] = @(layout);
@@ -2637,8 +2605,6 @@ static id IWSPrintPDF(NSDocument *document, NSURL *url, NSDictionary *options)
     NSSet *nodes = IWSExportSlideNodes([document documentRoot], options);
     settings[NSPrintSelectionOnly] = @(nodes != nil);
     if (nodes) settings[IWSExportSlideNodesKey] = nodes;
-    settings[NSPrintJobDisposition] = NSPrintSaveJob;
-    settings[NSPrintJobSavingURL] = printed;
     // The settings go into the document's print info, where the Print panel
     // would find them next time; what was there is put back.
     NSMutableDictionary *printInfo = [[document printInfo] dictionary];
@@ -2648,48 +2614,14 @@ static id IWSPrintPDF(NSDocument *document, NSURL *url, NSDictionary *options)
     }
     NSError *error = nil;
     NSPrintOperation *operation = [document printOperationWithSettings:settings error:&error];
-    [operation setShowsPrintPanel:NO];
-    [operation setShowsProgressPanel:NO];
-    BOOL done = [operation runOperation];
+    BOOL done = operation && IWSPrintToPDF(operation, url, options[@"TSKExportOptionsPassphrase"], &error);
     for (id key in settings) {
         if (before[key]) printInfo[key] = before[key];
         else [printInfo removeObjectForKey:key];
     }
-    if (done) done = IWSSavePrintedPDF(printed, url, options[@"TSKExportOptionsPassphrase"], &error);
-    [[NSFileManager defaultManager] removeItemAtURL:printed error:NULL];
     if (!done) return IWSFail(errAEEventFailed, @"The PDF couldn’t be made%@", error ? [@": " stringByAppendingString:[error localizedDescription]] : @".");
     return nil;
 }
-
-// The options of export are a record type of Keynote's dictionary, which
-// Cocoa reads a record with because the command names it. This plugin's
-// dictionary has the record type again, with more options and enumerations
-// with more values (grid, extra large and so on): the app's takes its fields
-// from it.
-@interface IWSKeynoteExportOptions : NSObject
-@end
-
-@implementation IWSKeynoteExportOptions
-
-- (id)fieldDescriptionForAppleEventCode:(FourCharCode)code
-{
-    static id additions;
-    if (!additions) {
-        BOOL valid = NO;
-        additions = [[NSScriptSuiteRegistry sharedScriptSuiteRegistry] _typeDescriptionForName:@"export options" suiteName:@"Keynote Additions" isValid:&valid];
-    }
-    if (additions && self != additions && [[(id)self name] isEqualToString:@"export options"]) {
-        // Two of the options compile as other terms: date as AppleScript's
-        // class date, borders as the plural of border (a record of tables).
-        if (code == 'ldt ') code = 'Kxpd';
-        if (code == 'TbBd') code = 'Kxpb';
-        id field = [additions fieldDescriptionForAppleEventCode:code];
-        if (field) return field;
-    }
-    return ZKOrig(id, code);
-}
-
-@end
 
 // The slides of a slide range, for the exporters (export … with properties
 // {slide range:{2, 5}}) and for printing, as the Print panel's Selection
@@ -3501,7 +3433,6 @@ enum { IWSMovieCompatibleWithAllDevices = 4 };
     IWSAddMethods("IWSKeynoteDocumentController", "TMADocumentController");
     IWSAddMethods("IWSKeynoteMoveCommand", "NSMoveCommand");
     IWSAddMethods("IWSKeynoteCloneCommand", "KNMacCloneCommand");
-    IWSAddMethods("IWSKeynoteExportOptions", "NSScriptDeclaredRecordTypeDescription");
     IWSAddMethods("IWSKeynoteExporter", "KNRenderingExporter");
     IWSAddMethods("IWSKeynotePrintView", "KNMacPrintView");
     IWSRegisterCreator('KnBd', ^id(NSCreateCommand *command, id container) { return IWSMakeBuild(command, container); });

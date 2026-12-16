@@ -35,7 +35,7 @@ end refused
 
 -- Each part has a document of its own.
 on run
-	repeat with part from 1 to 17
+	repeat with part from 1 to 20
 		tell application "Pages" to set D to make new document
 		try
 			if part is 1 then my testPage(D)
@@ -55,6 +55,9 @@ on run
 			if part is 15 then my testPlaceholders(D)
 			if part is 16 then my testPassword(D)
 			if part is 17 then my testFileSizeAndTemplates(D)
+			if part is 18 then my testWarnings(D)
+			if part is 19 then my testImageQuality(D)
+			if part is 20 then my testAnchoring(D)
 		on error message number n
 			tell application "Pages" to close D saving no
 			error message number n
@@ -437,6 +440,25 @@ on testChanges(D)
 				my check("runs that aren't deleted", (get every attribute run whose deleted is false), {"Howdy", " brave new world" & linefeed & "Second ", " here" & linefeed & "Third one", linefeed & "Added later"})
 				my check("deleted is of the first character", {deleted of it, deleted of word 2 of paragraph 2, deleted of paragraph 3, deleted of changed text of change 3, deleted of changed text of change 2}, {true, true, false, true, false})
 				my check("deleted, in properties", deleted of (get properties of word 2 of paragraph 2), true)
+			end tell
+			
+			-- The markup view: what the window, and so a PDF, shows of the changes.
+			set f to POSIX path of (path to temporary items) & "Pages Test Markup.pdf"
+			my check("markup view", markup view of D, markup)
+			export D to POSIX file f as PDF
+			my check("PDF with markup", my pdfWords(f), {true, true})
+			set markup view of D to markup without deletions
+			my check("markup without deletions", markup view of D, markup without deletions)
+			export D to POSIX file f as PDF
+			my check("PDF without deletions", my pdfWords(f), {false, true})
+			set markup view of D to final
+			export D to POSIX file f as PDF
+			my check("PDF final", my pdfWords(f), {false, true})
+			my check("final: deleted text still read", {markup view of D, body text of D as text}, {final, "HelloHowdy brave new world" & linefeed & "Second paragraph here" & linefeed & "Third one" & linefeed & "Added later"})
+			set markup view of D to markup
+			do shell script "rm -f " & quoted form of f
+			
+			tell body text of D
 
 				-- One at a time.
 				accept change 1
@@ -1016,6 +1038,8 @@ on testSavedChanges(D)
 			-- (In a document of its own: D is closed by the run handler.)
 			set E to make new document
 			set body text of E to "Hello brave new world" & linefeed & "Second paragraph here"
+			-- A paragraph's background color is kept with the document, as the inspector's is.
+			set paragraph background color of paragraph 2 of body text of E to {0, 65535, 65535}
 			set change tracking of E to true
 			set word 2 of body text of E to "bold"
 			make new paragraph at end of body text of E with data "Added later"
@@ -1026,6 +1050,7 @@ on testSavedChanges(D)
 			set D2 to open theFile
 			try
 				my check("changes after opening", {count of changes of body text of D2, kind of change 1 of body text of D2, changed text of change 1 of body text of D2 as text}, {3, deletion, "brave"})
+				my check("paragraph background color after opening", {paragraph background color of paragraph 1 of body text of D2, paragraph background color of paragraph 2 of body text of D2}, {missing value, {0, 65535, 65535}})
 				accept change 1 of body text of D2
 				my check("change accepted", count of changes of body text of D2, 2)
 				reject every change of body text of D2
@@ -1483,3 +1508,92 @@ on testFileSizeAndTemplates(D)
 	end tell
 	do shell script "rm -rf " & quoted form of f
 end testFileSizeAndTemplates
+
+-- The warnings of View > Show Warnings: a Word file with a font that this
+-- Mac doesn't have.
+on testWarnings(D)
+	set dir to POSIX path of (path to temporary items) & "Pages Test Warnings"
+	set f to dir & ".docx"
+	do shell script "rm -rf " & quoted form of dir & " " & quoted form of f & "; mkdir -p " & quoted form of (dir & "/_rels") & " " & quoted form of (dir & "/word")
+	my writeText(dir & "/[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>")
+	my writeText(dir & "/_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>")
+	my writeText(dir & "/word/document.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:rPr><w:rFonts w:ascii=\"Nonesuch Sans\" w:hAnsi=\"Nonesuch Sans\"/></w:rPr><w:t>Hello</w:t></w:r></w:p></w:body></w:document>")
+	do shell script "cd " & quoted form of dir & " && zip -q -r " & quoted form of f & " ."
+	set theFile to POSIX file f
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			my check("no warnings", warnings of D, {})
+			set E to open theFile
+			try
+				set theWarnings to warnings of E
+				if (count of theWarnings) is not 1 or item 1 of theWarnings does not contain "Nonesuch Sans" then error "Pages test, warnings: got " & my show(theWarnings)
+			on error message number n
+				close E saving no
+				do shell script "rm -rf " & quoted form of dir & " " & quoted form of f
+				error message number n
+			end try
+			close E saving no
+		end using terms from
+	end tell
+	do shell script "rm -rf " & quoted form of dir & " " & quoted form of f
+end testWarnings
+
+on writeText(thePath, theText)
+	set fileRef to open for access POSIX file thePath with write permission
+	set eof fileRef to 0
+	write theText to fileRef as «class utf8»
+	close access fileRef
+end writeText
+
+-- Whether a PDF shows the word that was deleted ("Hello"), and the one that
+-- was put in its place.
+on pdfWords(thePath)
+	set found to do shell script "/usr/bin/python -c 'import sys
+from Quartz import PDFDocument
+from Foundation import NSURL
+t = PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(sys.argv[1])).string()
+print (u\"Hello\" in t), (u\"Howdy\" in t)' " & quoted form of thePath
+	return {word 1 of found is "True", word 2 of found is "True"}
+end pdfWords
+
+-- The Image Quality of the Export panel's PDF.
+-- An item made at a place in the text, with a position beside that place, is anchored there, even level with
+-- the top of a paragraph after a heading (dragged there, it would go with the line above the heading). Moved to a
+-- place, it goes to the top of that line, a point down; the anchor takes the look of the text after it, not that of
+-- the heading before, and the line keeps its height.
+on testAnchoring(D)
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set body text of D to "The first paragraph, which is long enough to take more than one line of the page across its width." & return & "A heading" & return & "The paragraph that the chart goes beside, which is long enough to take more than one line of the page across its width." & return & "The last paragraph."
+			set paragraph style of paragraph 2 of body text of D to "Heading"
+			set y to item 2 of (get position of paragraph 3 of body text of D)
+			set c to make new chart at before paragraph 3 of body text of D with properties {placement:moving, position:{300, y}, width:150, height:120}
+			set c to chart 1 of D
+			my check("anchored at the place given", {character offset of c, position of c}, {character offset of paragraph 3 of body text of D, {300, y}})
+			my check("the anchor looks like the text after it", size of character 1 of paragraph 3 of body text of D, size of character 2 of paragraph 3 of body text of D)
+			my check("the paragraph stays where it was", item 2 of (get position of paragraph 3 of body text of D), y)
+			set position of c to {300, y + 40}
+			move c to before paragraph 3 of body text of D
+			set c to chart 1 of D
+			my check("moved to the place", {character offset of c, position of c}, {character offset of paragraph 3 of body text of D, {300, y + 1}})
+			my check("the anchor moved looks like the text after it", size of character 1 of paragraph 3 of body text of D, size of character 2 of paragraph 3 of body text of D)
+			delete c
+		end using terms from
+	end tell
+end testAnchoring
+
+on testImageQuality(D)
+	set f to POSIX path of (path to temporary items) & "Pages Test Quality "
+	tell application "Pages"
+		using terms from script "Pages Scripting"
+			set body text of D to "A picture far bigger than it is shown."
+			tell page 1 of D to make new image with properties {file:POSIX file "/Library/Desktop Pictures/Zebras.jpg", position:{100, 200}, width:200}
+			export D to POSIX file (f & "good.pdf") as PDF with properties {image quality:Good}
+			export D to POSIX file (f & "best.pdf") as PDF with properties {image quality:Best}
+		end using terms from
+	end tell
+	set goodSize to (do shell script "stat -f %z " & quoted form of (f & "good.pdf")) as integer
+	set bestSize to (do shell script "stat -f %z " & quoted form of (f & "best.pdf")) as integer
+	do shell script "rm -f " & quoted form of f & "*"
+	if goodSize * 2 > bestSize then error "Pages test, image quality: Good isn't smaller than Best"
+end testImageQuality

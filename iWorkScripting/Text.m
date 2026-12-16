@@ -655,18 +655,22 @@ IWS_BOOLEAN(PreventWidowsAndOrphans, TSWPWidowControl)
 - (BOOL)scriptRemoveHyphenation { return [[self iwsValueForProperty:TSWPHyphenate] intValue] == 0; }
 - (void)setScriptRemoveHyphenation:(BOOL)flag { [self iwsSetValue:@(flag ? 0 : 1) forProperty:TSWPHyphenate]; }
 
-// The fill behind a paragraph is a TSDColorFill, not a bare color.
+// The fill behind a paragraph is a bare TSUColor, as the Layout inspector's
+// Background Color sets it: the text layout draws only that, and only that
+// is saved with the document and exported. A TSDColorFill there is drawn by
+// nothing and lost when the document is saved, so one that an older version
+// of these scripts left is read as its color, and replaced when it is set.
 - (id)scriptParagraphBackgroundColor
 {
     id fill = [self iwsValueForProperty:TSWPParagraphFill];
-    return [fill respondsToSelector:@selector(color)] ? IWSColorFromModel([fill color]) : nil;
+    if ([fill isKindOfClass:NSClassFromString(@"TSDColorFill")]) fill = [fill color];
+    return [fill isKindOfClass:NSClassFromString(@"TSUColor")] ? IWSColorFromModel(fill) : nil;
 }
 
 - (void)setScriptParagraphBackgroundColor:(id)color
 {
     if (!IWSIsColorOrNone(color)) return;
-    id fill = [color isKindOfClass:[NSColor class]] ? [NSClassFromString(@"TSDColorFill") colorWithColor:IWSModelColor(color)] : nil;
-    [self iwsSetValue:fill forProperty:TSWPParagraphFill];
+    [self iwsSetValue:[color isKindOfClass:[NSColor class]] ? IWSModelColor(color) : nil forProperty:TSWPParagraphFill];
 }
 
 // The inspector's Borders & Rules: a line above or below the paragraph, or

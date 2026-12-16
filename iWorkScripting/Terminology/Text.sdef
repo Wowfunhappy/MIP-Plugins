@@ -109,7 +109,7 @@
             <property name="size" code="ptsz" type="real" description="The size of the font, in points.">
                 <cocoa key="scriptFontSize"/>
             </property>
-            <property name="color" code="colr" type="color" description="The color of the text.">
+            <property name="color" code="colr" type="color" description="The color of the text. In a tell block for the text, write its color: color alone is the type.">
                 <cocoa key="scriptFontColor"/>
             </property>
             <property name="bold" code="pBld" type="boolean" description="Is text in the style bold?">
@@ -282,7 +282,7 @@
                 <type type="missing value"/>
                 <cocoa key="scriptFontSize"/>
             </property>
-            <property name="color" code="colr" description="The color of the text, or missing value if the style leaves the color to the paragraph style.">
+            <property name="color" code="colr" description="The color of the text, or missing value if the style leaves the color to the paragraph style. In a tell block for the style, write its color: color alone is the type.">
                 <type type="color"/>
                 <type type="missing value"/>
                 <cocoa key="scriptFontColor"/>
@@ -614,18 +614,18 @@
                 <cocoa key="scriptLink"/>
             </property>
 
-            <property name="paragraph style" code="cPSt" description="The named style of the paragraphs. Set it to a paragraph style or to the name of one.">
+            <property name="paragraph style" code="cPSt" description="The named style of the paragraphs. Set it to a paragraph style or to the name of one. In a tell block for the text, write its paragraph style: the name alone is the class.">
                 <type type="paragraph style"/>
                 <type type="text"/>
                 <cocoa key="scriptParagraphStyle"/>
             </property>
-            <property name="character style" code="cCSt" description="The named character style of the text, or missing value for none. Set it to a character style, to the name of one, or to missing value.">
+            <property name="character style" code="cCSt" description="The named character style of the text, or missing value for none. Set it to a character style, to the name of one, or to missing value. In a tell block for the text, write its character style: the name alone is the class.">
                 <type type="character style"/>
                 <type type="text"/>
                 <type type="missing value"/>
                 <cocoa key="scriptCharacterStyle"/>
             </property>
-            <property name="list style" code="cLSt" description="The list style of the paragraphs. Set it to a list style or to the name of one, such as &quot;Bullet&quot;, &quot;Numbered&quot; or &quot;None&quot;.">
+            <property name="list style" code="cLSt" description="The list style of the paragraphs. Set it to a list style or to the name of one, such as &quot;Bullet&quot;, &quot;Numbered&quot; or &quot;None&quot;. In a tell block for the text, write its list style: the name alone is the class.">
                 <type type="list style"/>
                 <type type="text"/>
                 <cocoa key="scriptListStyle"/>

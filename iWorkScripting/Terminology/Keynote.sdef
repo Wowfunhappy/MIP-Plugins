@@ -139,7 +139,7 @@
             <property name="draft quality" code="KxDQ" type="boolean" description="Are the images of a PDF at draft quality, for a smaller file?">
                 <cocoa key="KNPrintDraftQuality"/>
             </property>
-            <property name="PDF image quality" code="KxPI" type="PDF image quality" description="The quality of the images of a PDF laid out IndividualSlides or SlideWithNotes: Good (the default), Better or Best. The other layouts have the images as they are, or at draft quality.">
+            <property name="PDF image quality" code="KxPI" type="PDF image quality" description="The quality of the images of a PDF laid out IndividualSlides or SlideWithNotes, as the Export panel offers it: Good, Better or Best. Without, they are as they are in the document (Best); the panel starts at Good. The other layouts have the images as they are, or at draft quality.">
                 <cocoa key="TSKExportOptionsImageQuality"/>
             </property>
             <property name="password" code="KxPW" type="text" description="A password that a PDF, a PowerPoint file or a Keynote '09 file asks for before it opens.">

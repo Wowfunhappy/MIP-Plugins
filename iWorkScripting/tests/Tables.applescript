@@ -258,6 +258,17 @@ tell application "Numbers"
 			set background fill type of cell "G10" of T to advanced gradient fill
 			my check("fill kind from the menu", {background fill type of cell "G10" of T, (count of (get gradient stops of cell "G10" of T)) ≥ 2}, {advanced gradient fill, true})
 			set background color of range "G9:H10" of T to {65535, 65535, 65535}
+			-- missing value is No Fill, for a header cell too (whose table style fills it).
+			set headerFill to background color of cell "G1" of T
+			set background color of range "G1:G2" of T to missing value
+			my check("no fill", {background color of cell "G1" of T, background fill type of cell "G1" of T, background color of cell "G2" of T, background color of cell "H1" of T is headerFill, headerFill is missing value}, {missing value, no fill, missing value, true, false})
+			set background color of cell "G1" of T to headerFill
+			try
+				set text color of cell "G2" of T to missing value
+				error "Tables test, text color missing value: no error" number 9999
+			on error message number n
+				if n is 9999 then error message
+			end try
 			set text inset of range "G9:H10" of T to 10
 			my check("text inset", {text inset of cell "H10" of T, text inset of cell "B2" of T}, {10.0, 4.0})
 			set text inset of range "G9:H10" of T to 4
@@ -1221,6 +1232,19 @@ tell application "Numbers"
 			repeat with kind in {number above average, number below average, date today, date yesterday, date tomorrow, duration above average, duration below average, cell blank, cell not blank}
 				set hr to make new highlight rule at end of highlight rules of range "D4" of H with properties {condition:kind}
 				my check("condition " & kind, {condition of hr, value of hr}, {contents of kind, missing value})
+			end repeat
+			-- A cell named with $, as in a formula, keeps its column, its row or both
+			-- (Preserve Column and Preserve Row of the inspector); without, each cell of
+			-- the range compares with the cell as far from it as the first is from the cell given.
+			repeat with kind in {{"A2", {4, 2}}, {"$A$2", {2, 1}}, {"A$2", {2, 2}}, {"$A2", {4, 1}}}
+				set hr to make new highlight rule at end of highlight rules of range "C6:D8" of H with properties {condition:number greater than, value:cell (item 1 of kind) of H}
+				set c to value of highlight rule 1 of range "D8" of H
+				my check("cell " & item 1 of kind & " from another cell", {address of row of c, address of column of c}, item 2 of kind)
+				-- What is read gives the same rule again.
+				set value of hr to (get value of hr)
+				set c to value of highlight rule 1 of range "D8" of H
+				my check("cell " & item 1 of kind & " read and set again", {address of row of c, address of column of c}, item 2 of kind)
+				delete every highlight rule of range "C6:D8" of H
 			end repeat
 			try
 				make new highlight rule at end of highlight rules of R with properties {condition:number between, value:1}

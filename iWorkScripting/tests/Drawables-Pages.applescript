@@ -273,17 +273,19 @@ on testLaterPages(hasBody)
 					set height of c to 240
 					my check("inline chart resized", {width of c, height of c}, {360, 240})
 					set spot to position of c
+					-- (Its legend is above the body, where a new chart has it, in the frame of 360 by 240.)
 					set legend position of c to {(item 1 of spot) + 20, (item 2 of spot) + 246}
 					-- (A chart that grows may go on to the next page, and takes its legend with it.)
 					set newSpot to position of c
 					my checkPoint("legend of an inline chart set", legend position of c, {(item 1 of newSpot) + 20, (item 2 of newSpot) + 246})
 					my check("the chart is around its legend", {height of c > 240, height of c < 280}, {true, true})
-					-- Back in the chart, and anywhere in it, the legend is where it was put and the chart keeps its size.
+					-- On the body, and anywhere on it, the legend is where it was put, and the chart is its body, which keeps its size.
 					set legend position of c to {(item 1 of newSpot) + 30, (item 2 of newSpot) + 20}
-					my check("inline chart with its legend back in it", {position of c, width of c, height of c}, {newSpot, 360, 240})
+					set bodyHeight to height of c
+					my check("inline chart with its legend back in it", {position of c, width of c, bodyHeight < 240, bodyHeight > 200}, {newSpot, 360, true, true})
 					my checkPoint("legend back in an inline chart", legend position of c, {(item 1 of newSpot) + 30, (item 2 of newSpot) + 20})
 					set legend position of c to {(item 1 of newSpot) + 10, (item 2 of newSpot) + 150}
-					my check("inline chart with its legend lower in it", {position of c, width of c, height of c}, {newSpot, 360, 240})
+					my check("inline chart with its legend lower in it", {position of c, width of c, height of c}, {newSpot, 360, bodyHeight})
 					my checkPoint("legend lower in an inline chart", legend position of c, {(item 1 of newSpot) + 10, (item 2 of newSpot) + 150})
 					-- The chart begins where its line does: its legend can't go above it, or to its left, and nothing changes.
 					repeat with badSpot in {{300, 10}, {(item 1 of newSpot) + 10, (item 2 of newSpot) - 30}, {(item 1 of newSpot) - 30, (item 2 of newSpot) + 10}}
@@ -293,9 +295,18 @@ on testLaterPages(hasBody)
 						on error message number errorNumber
 							if errorNumber is 9999 then error message
 						end try
-						my check("inline chart with a legend refused", {position of c, width of c, height of c}, {newSpot, 360, 240})
+						my check("inline chart with a legend refused", {position of c, width of c, height of c}, {newSpot, 360, bodyHeight})
 						my checkPoint("legend of an inline chart kept", legend position of c, {(item 1 of newSpot) + 10, (item 2 of newSpot) + 150})
 					end repeat
+					-- A pie in the text keeps its proportions, made at a size and resized, as the inspector keeps them.
+					set thePie to make new chart at after word 1 of paragraph 1 of body text of D with properties {chart type:pie chart, width:200, height:200}
+					set {pieWidth, pieHeight} to {width of thePie, height of thePie}
+					my check("inline pie made", {placement of thePie, constrain proportions of thePie, pieWidth, pieHeight > 150, pieHeight < 250}, {inline, true, 200, true, true})
+					set width of thePie to 300
+					my check("inline pie made wider", {width of thePie, (height of thePie) - pieHeight * 1.5 < 1, pieHeight * 1.5 - (height of thePie) < 1}, {300, true, true})
+					set height of thePie to round (pieHeight / 2)
+					my check("inline pie made lower", {(width of thePie) - 100 < 2, 100 - (width of thePie) < 2}, {true, true})
+					delete thePie
 				end if
 			on error message number errorNumber
 				close document 1 saving no

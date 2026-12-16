@@ -33,6 +33,10 @@
             <property name="password protected" code="IWpP" type="boolean" access="r" description="Does the document ask for a password when it is opened? (After change password or remove password, what it will do once it is saved.)">
                 <cocoa key="scriptPasswordProtected"/>
             </property>
+            <property name="warnings" code="IWdW" access="r" description="What the app changed when it opened the document, as View ▸ Show Warnings lists it: fonts it replaced, and what a Word, Excel, PowerPoint or older iWork file has that it can’t keep. Each warning is one text, followed by where it is, in parentheses, when the app says. An empty list if there are none.">
+                <type type="text" list="yes"/>
+                <cocoa key="scriptWarnings"/>
+            </property>
             <responds-to command="change password">
                 <cocoa method="handleChangePasswordScriptCommand:"/>
             </responds-to>

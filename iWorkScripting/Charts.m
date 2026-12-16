@@ -3479,23 +3479,40 @@ static BOOL IWSChartFrameIs(id info, CGRect frame)
         && fabs(bounds.size.width - frame.size.width) < 0.5 && fabs(bounds.size.height - frame.size.height) < 0.5;
 }
 
-// The legend's frame for a chart that is given another size. Its frame is
-// kept relative to the middle of the chart's. It is resized in proportion,
-// as when a chart is dragged to another size; a legend that is above the
-// chart, where a new one is, also stays as far above it as it was, and as
-// tall as its labels need at its new width.
+// Where a chart laid out with a body of that size has its area (the body
+// with its axes and their labels) and its body.
+static BOOL IWSGetChartArea(id chart, CGSize bodySize, CGRect *area, CGRect *body)
+{
+    id layout = [NSClassFromString(@"TSCHChartLayout") chartLayoutWithChartInfo:chart];
+    if (!layout) return NO;
+    [layout layoutForChartBodySize:bodySize];
+    *area = [layout chartAreaFrame];
+    *body = [layout chartBodyFrame];
+    return !CGRectIsEmpty(*area) && !CGRectIsEmpty(*body);
+}
+
+// The legend's frame for a chart whose body is given another size, as when
+// the chart is resized with its handles or the Arrange inspector: the
+// legend keeps its place and size in proportion to the chart's area. Its
+// offset is from the middle of the body, which isn't the middle of the area
+// when the axes have labels on one side.
 static CGRect IWSLegendFrameForChartSize(id info, CGSize newSize)
 {
     id chart = IWSChartOfInfo(info);
     id legend = [chart legend];
     CGRect old = { [legend legendOffset], [legend legendSize] };
     CGSize oldSize = [[info geometry] size];
-    CGRect frame = [chart resizedLegendFrame:old oldChartSize:oldSize newChartSize:newSize];
-    CGFloat gap = -oldSize.height / 2 - CGRectGetMaxY(old);
-    if (gap < 0) return frame;
-    CGSize size = [NSClassFromString(@"TSCHChartLayout") legendSizeForChartInfo:chart initialWidth:frame.size.width];
-    if (size.width <= 0 || size.height <= 0) return frame;
-    return CGRectMake(CGRectGetMidX(frame) - size.width / 2, -newSize.height / 2 - gap - size.height, size.width, size.height);
+    CGRect oldArea, oldBody, newArea, newBody;
+    if (!IWSGetChartArea(chart, oldSize, &oldArea, &oldBody) || !IWSGetChartArea(chart, newSize, &newArea, &newBody)) {
+        return [chart resizedLegendFrame:old oldChartSize:oldSize newChartSize:newSize];
+    }
+    CGRect inArea = old;
+    inArea.origin.x += CGRectGetMidX(oldBody) - CGRectGetMidX(oldArea);
+    inArea.origin.y += CGRectGetMidY(oldBody) - CGRectGetMidY(oldArea);
+    CGRect frame = [chart resizedLegendFrame:inArea oldChartSize:oldArea.size newChartSize:newArea.size];
+    frame.origin.x += CGRectGetMidX(newArea) - CGRectGetMidX(newBody);
+    frame.origin.y += CGRectGetMidY(newArea) - CGRectGetMidY(newBody);
+    return frame;
 }
 
 // Moves and resizes a chart that is in a document so that its frame is
@@ -3520,9 +3537,18 @@ static void IWSSetChartFrame(id info, CGRect frame)
 // it: the size of its frame, title, labels and legend and all, with its top
 // left corner where it was. The legend goes along as when the chart is
 // dragged to another size. A negative width or height stays as it is.
+//
+// A chart whose proportions are constrained (always so for a pie chart,
+// whose pie fits the smaller side of its frame) keeps them: the other side
+// changes in step, as it does in the inspector. Given only one side, a pie
+// would otherwise never grow.
 void IWSResizeChart(id info, CGFloat width, CGFloat height)
 {
     CGRect frame = [info visibleBoundsForPositioning];
+    if ([info aspectRatioLocked] && frame.size.width > 0 && frame.size.height > 0) {
+        if (width >= 0 && height < 0) height = frame.size.height * width / frame.size.width;
+        else if (height >= 0 && width < 0) width = frame.size.width * height / frame.size.height;
+    }
     if (width >= 0) frame.size.width = width;
     if (height >= 0) frame.size.height = height;
     IWSPerformGrouped(IWSDocumentRoot(info), ^{

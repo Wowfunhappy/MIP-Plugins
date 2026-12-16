@@ -154,6 +154,12 @@ id IWSModelColor(NSColor *color);
 NSColor *IWSScriptColor(NSColor *documentColor);
 NSColor *IWSDocumentColor(NSColor *scriptColor);
 
+// Runs a print operation of a document into a PDF file at url (with a
+// password, if given), as Save as PDF of the Print panel does, without the
+// panel or the progress sheet. NO, with the error if there is one, if it
+// couldn't (Documents.m).
+BOOL IWSPrintToPDF(NSPrintOperation *operation, NSURL *url, NSString *password, NSError **error);
+
 // A specifier that stands for one object that is already at hand. For giving
 // a command an object that no ordinary specifier evaluates to.
 @interface IWSObjectSpecifier : NSScriptObjectSpecifier

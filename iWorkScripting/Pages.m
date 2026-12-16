@@ -254,6 +254,73 @@ static void IWSAnchorAttachment(id attachment, NSUInteger index, int hOffsetType
         hOffsetType:hOffsetType hOffset:hOffset vOffsetType:vOffsetType vOffset:vOffset dolcContext:nil]);
 }
 
+static BOOL IWSInsertionLine(id root, NSUInteger index, NSUInteger *pageIndex, double *top, double *height, double *left, double *width);
+
+// Where an item in the body text is on its page, as the Arrange inspector
+// has it.
+static BOOL IWSFrameOnPage(id info, NSUInteger *pageIndex, CGRect *frame)
+{
+    __block BOOL found = NO;
+    IWSWithPageLayouts(info, ^BOOL(id layout, NSUInteger index, CGPoint pageOrigin) {
+        id geometry = [layout inspectorGeometry];
+        if (!geometry) return NO;
+        *frame = [geometry frame];
+        *pageIndex = index;
+        found = YES;
+        return YES;
+    });
+    return found;
+}
+
+// The layout puts an item that moves with the text its offset down from the
+// baseline of its anchor's line, which is below the top of the line by as
+// much as the text there rises. This gives an item the offsets that put its
+// top (and its left side, unless that is NAN) at a place on its page, from
+// where the layout has put it. (In a group of commands, where each is
+// performed at once.)
+static void IWSSetAnchoredOrigin(id info, double left, double top)
+{
+    id attachment = [info owningAttachmentNoRecurse];
+    for (int round = 0; round < 4; round++) {
+        NSUInteger pageIndex = NSNotFound, index = [attachment findCharIndex];
+        CGRect frame;
+        if (index == NSNotFound || ![attachment isAnchored] || !IWSFrameOnPage(info, &pageIndex, &frame)) return;
+        double across = isnan(left) ? 0 : left - frame.origin.x, down = top - frame.origin.y;
+        if (fabs(across) < 0.01 && fabs(down) < 0.01) return;
+        IWSAnchorAttachment(attachment, index, [attachment hOffsetType], [attachment hOffset] + across, [attachment vOffsetType], [attachment vOffset] + down);
+    }
+}
+
+// The anchor of an item at the start of a paragraph is a character of that
+// paragraph, but it takes the look of the character before it, the end of
+// the paragraph before, as typing there would: a heading's bold and size
+// that make the first line taller. It takes that of the text after it.
+static void IWSMatchAnchorToText(id attachment)
+{
+    id storage = [attachment parentStorage];
+    NSUInteger index = [attachment findCharIndex], length = [storage length];
+    if (index == NSNotFound || index == 0 || index + 1 >= length) return;
+    unichar before = [[storage string] characterAtIndex:index - 1];
+    if (before != '\n' && before != 0x2029) return;
+    id style = [storage characterStyleAtCharIndex:index + 1 effectiveRange:NULL];
+    if (style == [storage characterStyleAtCharIndex:index effectiveRange:NULL]) return;
+    id selection = [[NSClassFromString(@"TSWPSelection") alloc] initWithRange:NSMakeRange(index, 1)];
+    IWSEnqueue(IWSDocumentRoot(storage), [[NSClassFromString(@"TSWPCharacterStyleCommand") alloc] initWithStorage:storage selection:selection characterStyle:style]);
+}
+
+// An item that moves with the text goes to the top of the line of its
+// anchor, a point down from it (IWSAnchoredItemDrop).
+static void IWSDropToAnchorLine(id info)
+{
+    id attachment = [info owningAttachmentNoRecurse];
+    NSUInteger index = [attachment findCharIndex], pageIndex = NSNotFound;
+    double top = 0, left = 0, width = 0;
+    if (index == NSNotFound || ![attachment isAnchored]) return;
+    IWSMatchAnchorToText(attachment);
+    if (!IWSInsertionLine(IWSDocumentRoot(info), index, &pageIndex, &top, NULL, &left, &width)) return;
+    IWSSetAnchoredOrigin(info, NAN, top + IWSAnchoredItemDrop);
+}
+
 // How an item sits in the text: where the Arrange inspector has Stay on Page
 // and Move with Text, and Text Wrap with its Inline with Text.
 @interface IWSPagesItem : NSObject
@@ -316,6 +383,7 @@ static id IWSPagesCanvasEditor(id proxy)
         id attachment = [info owningAttachmentNoRecurse];
         if (wasInline && placement == IWSPlacementMoving && [attachment isAnchored] && [attachment findCharIndex] != NSNotFound) {
             IWSAnchorAttachment(attachment, [attachment findCharIndex], [attachment hOffsetType], [attachment hOffset], 0, IWSAnchoredItemDrop);
+            IWSDropToAnchorLine(info);
         }
     });
     if (placement != [self scriptPlacement]) IWSFail(errAEEventFailed, @"This item can’t be placed that way.");
@@ -439,11 +507,11 @@ static const unsigned int IWSTextFitCodes[] = { 0, 'IWfB', 1, 'IWfO' };
 // iWork sets the size of an item through the Arrange inspector's idea of the
 // selected item, which an inline item is no part of: setting its width or
 // height does nothing. Here they are set with the command that resizes any
-// item. The size a script sees is that of the item as it is laid out (a
-// chart with its labels and legend); the model's is changed by the
-// difference, and again until the two agree, as the labels and legend of a
-// chart change with its size. An inline item that isn't in the body text
-// (one in a text box) is measured by the model alone.
+// item. The size a script sees is that of the item as it is laid out; the
+// model's is changed by the difference, and again until the two agree. A
+// chart, whose labels and legend change with its size, is resized as the
+// Arrange inspector resizes one (Charts.m). An inline item that isn't in
+// the body text (one in a text box) is measured by the model alone.
 @interface IWSPagesInlineItem : NSObject
 @end
 
@@ -483,13 +551,24 @@ static void IWSResizeInlineItem(id proxy, CGSize change)
         IWSFail(errAECoercionFail, @"The width and height of an item are 1 point or more.");
         return;
     }
+    // A chart's legend is resized with its body, or the legend keeps the
+    // chart as wide as it is.
+    if ([[self info] isKindOfClass:NSClassFromString(@"TSCHChartDrawableInfo")]) {
+        IWSResizeChart([self info], isHeight ? -1 : length, isHeight ? length : -1);
+        return;
+    }
+    // An item whose proportions are constrained keeps them, as in the
+    // inspector: the other side changes in step.
+    BOOL constrained = [[self info] aspectRatioLocked];
     IWSPerformGrouped(IWSDocumentRoot([self info]), ^{
         long long before = 0;
         for (int round = 0; round < 12; round++) {
             long long now = isHeight ? [self scriptHeight] : [self scriptWidth];
-            if (now == length || now == before || [[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) break;
+            if (now == length || now == before || now < 1 || [[NSScriptCommand currentCommand] scriptErrorNumber] != noErr) break;
             before = now;
-            IWSResizeInlineItem(self, isHeight ? CGSizeMake(0, length - now) : CGSizeMake(length - now, 0));
+            CGFloat change = length - now, other = 0;
+            if (constrained) other = (isHeight ? [self scriptWidth] : [self scriptHeight]) * change / now;
+            IWSResizeInlineItem(self, isHeight ? CGSizeMake(other, change) : CGSizeMake(change, other));
         }
     });
 }
@@ -538,7 +617,10 @@ static NSUInteger IWSMoveAttachment(id attachment, NSUInteger location)
     // Before or after itself is where it is.
     if (index == NSNotFound || location == index || location == index + 1) return index;
     BOOL moving = [attachment isAnchored];
-    IWSAnchorAttachment(attachment, location, [attachment hOffsetType], [attachment hOffset], moving ? 0 : [attachment vOffsetType], moving ? IWSAnchoredItemDrop : [attachment vOffset]);
+    IWSPerformGrouped(IWSDocumentRoot([attachment parentStorage]), ^{
+        IWSAnchorAttachment(attachment, location, [attachment hOffsetType], [attachment hOffset], moving ? 0 : [attachment vOffsetType], moving ? IWSAnchoredItemDrop : [attachment vOffset]);
+        if (moving) IWSDropToAnchorLine([attachment drawable]);
+    });
     return [attachment findCharIndex];
 }
 
@@ -649,7 +731,7 @@ static double IWSColumnWidthAtCharIndex(id root, NSUInteger index)
 // the top of the line and the sides of the column on the page.
 static const double IWSInsertedItemDrop = 12;
 
-static BOOL IWSInsertionLine(id root, NSUInteger index, NSUInteger *pageIndex, double *top, double *left, double *width)
+static BOOL IWSInsertionLine(id root, NSUInteger index, NSUInteger *pageIndex, double *top, double *height, double *left, double *width)
 {
     id pages = [root paginatedPageController];
     NSUInteger page = [pages pageIndexForCharIndex:index forceLayout:YES];
@@ -670,6 +752,7 @@ static BOOL IWSInsertionLine(id root, NSUInteger index, NSUInteger *pageIndex, d
         caret = CGRectApplyAffineTransform(caret, toRoot);
         CGRect frame = CGRectApplyAffineTransform([column frameBounds], toRoot);
         *top = caret.origin.y - origin.ty;
+        if (height) *height = caret.size.height;
         *left = frame.origin.x - origin.tx;
         *width = frame.size.width;
         found = YES;
@@ -689,8 +772,8 @@ static void IWSCentreInColumn(id proxy)
     double width = [[proxy valueForKey:@"scriptWidth"] doubleValue];
     if (column <= 0) return;
     double offset = MAX(round((column - width) / 2), 0);
-    if ([attachment hOffsetType] == 0 && fabs(offset - [attachment hOffset]) < 0.01 && [attachment vOffsetType] == 0 && [attachment vOffset] == IWSAnchoredItemDrop) return;
-    IWSAnchorAttachment(attachment, index, 0, offset, 0, IWSAnchoredItemDrop);
+    if ([attachment hOffsetType] == 0 && fabs(offset - [attachment hOffset]) < 0.01) return;
+    IWSAnchorAttachment(attachment, index, 0, offset, [attachment vOffsetType], [attachment vOffset]);
 }
 
 #pragma mark - Items that move with the text
@@ -781,9 +864,13 @@ static void IWSResizeChartKeepingLegend(id info, CGRect frame)
 // title's height above the body, ends up on the body, with a title that is
 // shown above it. An item made in the text is fitted the same way, unless it
 // was given a size; a chart given one is fitted, then brought back to it.
-static void IWSFitAsInserted(id proxy, BOOL sized)
+// A chart whose proportions are constrained, a pie, keeps those it was
+// fitted to and is brought back to the width it was given, or else to its
+// height, as the inspector sizes it by one side.
+static void IWSFitAsInserted(id proxy, NSDictionary *keys)
 {
     id info = [proxy info], editor = IWSPagesCanvasEditor(proxy);
+    BOOL sized = keys[@"scriptWidth"] || keys[@"scriptHeight"];
     BOOL isChart = [info isKindOfClass:NSClassFromString(@"TSCHChartDrawableInfo")];
     if ((sized && !isChart) || !editor) return;
     id positioner = [[NSClassFromString(@"TPDrawablePositioner") alloc] initWithCanvasEditor:editor];
@@ -794,7 +881,46 @@ static void IWSFitAsInserted(id proxy, BOOL sized)
     if (fabs(fitted.size.width - [geometry size].width) < 0.01 && fabs(fitted.size.height - [geometry size].height) < 0.01) return;
     [geometry setSize:fitted.size];
     IWSEnqueue(IWSDocumentRoot(info), [[NSClassFromString(@"TSDInfoGeometryCommand") alloc] initWithInfo:info newGeometry:geometry context:[info context]]);
-    if (sized) IWSResizeChartKeepingLegend(info, frame);
+    if (sized && [info aspectRatioLocked]) IWSResizeChart(info, keys[@"scriptWidth"] ? frame.size.width : -1, keys[@"scriptWidth"] ? -1 : frame.size.height);
+    else if (sized) IWSResizeChartKeepingLegend(info, frame);
+}
+
+static NSArray *IWSItemAttachments(id storage, NSRange range);
+
+// An item made at a place in the text with a position is anchored where it
+// lands, as when it is dragged there: to the end of the line above it. When
+// it lands beside the place that was given, the top of the item level with
+// a line of it, it is anchored at the place instead; dragged level with the
+// top of a paragraph it would go with the line above it, which can be the
+// end of the paragraph before a heading. It stays where it was put (unless
+// it is level with the top of the line and the paragraph before holds an
+// inline item, beside which Pages lays the page out wrongly: then it goes a
+// point down, IWSAnchoredItemDrop).
+static void IWSAnchorBesidePlace(id proxy, NSUInteger location)
+{
+    id info = [proxy info], attachment = [info owningAttachmentNoRecurse], root = IWSDocumentRoot(info);
+    id storage = [attachment parentStorage];
+    NSUInteger index = [attachment findCharIndex];
+    if (index == NSNotFound || ![attachment isAnchored] || index == location) return;
+    // The place was counted before the item was in the text.
+    NSUInteger place = index < location ? location + 1 : location;
+    NSUInteger pageIndex = NSNotFound, linePage = NSNotFound;
+    CGRect frame;
+    double top = 0, height = 0, left = 0, width = 0;
+    if (!IWSFrameOnPage(info, &pageIndex, &frame) || !IWSInsertionLine(root, place, &linePage, &top, &height, &left, &width)) return;
+    if (linePage != pageIndex || frame.origin.y >= top + height || CGRectGetMaxY(frame) <= top) return;
+    double itemTop = frame.origin.y;
+    if (itemTop > top - 0.1 && itemTop <= top) {
+        NSString *string = [storage string];
+        NSRange paragraph = [string paragraphRangeForRange:NSMakeRange(MIN(place, [string length]), 0)];
+        NSUInteger start = paragraph.location > 0 ? [string paragraphRangeForRange:NSMakeRange(paragraph.location - 1, 0)].location : 0;
+        for (id each in IWSItemAttachments(storage, NSMakeRange(start, place - start))) {
+            if (![each isAnchored]) itemTop = top + IWSAnchoredItemDrop;
+        }
+    }
+    IWSAnchorAttachment(attachment, place, [attachment hOffsetType], [attachment hOffset], [attachment vOffsetType], [attachment vOffset]);
+    IWSMatchAnchorToText(attachment);
+    IWSSetAnchoredOrigin(info, frame.origin.x, itemTop);
 }
 
 // make new table at after paragraph 12 of body text of document 1
@@ -804,7 +930,8 @@ static void IWSFitAsInserted(id proxy, BOOL sized)
 // anchors it for an insertion point at that place (IWSInsertionLine). Given
 // a position, it stays where that put it on the page, and is anchored to the
 // text there as Move with Text anchors it, which is also how a drag, or
-// setting its position (IWSChangeMovingItem), leaves it.
+// setting its position (IWSChangeMovingItem), leaves it; or at the place,
+// if it is beside it (IWSAnchorBesidePlace).
 // (Not in one group of commands: iWork sets the size of a new item as the
 // Arrange inspector would, which an open group gets in the way of. Undo
 // takes the item out of the text first, and then takes it away.)
@@ -838,10 +965,10 @@ static BOOL IWSMakeItemInText(NSCreateCommand *command)
     // One that moves with the text, with no position, goes where Insert
     // puts it for an insertion point there, before the item takes room.
     NSDictionary *keys = [command resolvedKeyDictionary];
-    BOOL positioned = keys[@"scriptPosition"] != nil, sized = keys[@"scriptWidth"] || keys[@"scriptHeight"];
+    BOOL positioned = keys[@"scriptPosition"] != nil;
     NSUInteger linePage = NSNotFound;
     double lineTop = 0, columnLeft = 0, columnWidth = 0;
-    BOOL asInserted = placement == IWSPlacementMoving && !positioned && IWSInsertionLine(root, location, &linePage, &lineTop, &columnLeft, &columnWidth) && linePage == pageIndex;
+    BOOL asInserted = placement == IWSPlacementMoving && !positioned && IWSInsertionLine(root, location, &linePage, &lineTop, NULL, &columnLeft, &columnWidth) && linePage == pageIndex;
     // The answer of the make is the item's index among those of its kind on
     // the page, which can name another of them (one that moves with the
     // text); the new item is the one that the page didn't have.
@@ -866,9 +993,10 @@ static BOOL IWSMakeItemInText(NSCreateCommand *command)
         IWSPerformGrouped(root, ^{
             if (positioned && placement == IWSPlacementMoving) {
                 // (Fitting a chart moves the top of its frame with its legend.)
-                IWSFitAsInserted(proxy, sized);
+                IWSFitAsInserted(proxy, keys);
                 [proxy setValue:keys[@"scriptPosition"] forKey:@"scriptPosition"];
                 [proxy setScriptPlacement:IWSPlacementMoving];
+                IWSAnchorBesidePlace(proxy, location);
                 return;
             }
             // Text wraps around the new item on its page, and the place it is
@@ -878,7 +1006,7 @@ static BOOL IWSMakeItemInText(NSCreateCommand *command)
             if (wrap != IWSWrapNone) [editor setTextWrapType:IWSWrapNone forInfos:@[info]];
             if (asInserted) {
                 // On the page where Insert puts it, and then moving with the text.
-                IWSFitAsInserted(proxy, sized);
+                IWSFitAsInserted(proxy, keys);
                 double width = [[proxy valueForKey:@"scriptWidth"] doubleValue];
                 CGPoint position = CGPointMake(columnLeft + MAX(round((columnWidth - width) / 2), 0), lineTop + IWSInsertedItemDrop);
                 [proxy setValue:[NSClassFromString(@"TMAScriptUtilities") scriptValueForPoint:position] forKey:@"scriptPosition"];
@@ -899,7 +1027,7 @@ static BOOL IWSMakeItemInText(NSCreateCommand *command)
             NSUInteger index = IWSPlaceItem(proxy, location, placement);
             if (wrap != IWSWrapNone && (index == NSNotFound || placement == IWSPlacementMoving)) [editor setTextWrapType:(int)wrap forInfos:@[info]];
             if (index == NSNotFound) return;
-            IWSFitAsInserted(proxy, sized);
+            IWSFitAsInserted(proxy, keys);
             if (placement == IWSPlacementMoving) IWSCentreInColumn(proxy);
         });
     }

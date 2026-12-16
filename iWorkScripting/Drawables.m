@@ -320,11 +320,11 @@ static BOOL IWSIsOnPage(id info)
     return [root respondsToSelector:@selector(floatingDrawables)] && [[root floatingDrawables] pageIndexForDrawable:info] != NSNotFound;
 }
 
-// The same from the model, for the shapes, images, groups and tables of a
-// sheet, slide or page and of the groups there. (Only the layout knows where
-// on its page an item that moves with the text is.) The size of a text item
-// that grows with its text and that of a chart with its legend are not in
-// the model.
+// The same from the model, for the shapes, images, groups, tables and
+// charts of a sheet, slide or page and of the groups there. (Only the layout
+// knows where on its page an item that moves with the text is.) The size of
+// a text item that grows with its text is not in the model; a chart's frame
+// with its legend is worked out from it.
 static BOOL IWSGetModelGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
 {
     id info = [proxy info], outermost = info;
@@ -346,6 +346,17 @@ static BOOL IWSGetModelGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geo
         CGPoint origin = [(id <TSDInfoGeometry>)infoGeometry position];
         if ([[info tableModel] tableNameEnabled]) origin.y += [[info masterLayout] tableNameHeight];
         geometry->frame = CGRectApplyAffineTransform(CGRectMake(origin.x, origin.y, size.width, size.height), transform);
+        geometry->size = geometry->frame.size;
+        geometry->angle = 0;
+        return !forRotation;
+    }
+    if ([info isKindOfClass:NSClassFromString(@"TSCHChartDrawableInfo")]) {
+        // A chart works out its frame, title, labels and legend and all, as
+        // the inspector shows it, from the model; the window's layout of it
+        // can be behind, and there is none on another sheet.
+        CGRect bounds = [info visibleBoundsForPositioning];
+        if (CGRectIsEmpty(bounds)) return NO;
+        geometry->frame = CGRectApplyAffineTransform(bounds, transform);
         geometry->size = geometry->frame.size;
         geometry->angle = 0;
         return !forRotation;
@@ -464,6 +475,7 @@ static BOOL IWSGetPageGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geom
 static BOOL IWSGetItemGeometry(id proxy, BOOL forRotation, IWSItemGeometry *geometry)
 {
     if (IWSGetPageGeometry(proxy, forRotation, geometry)) return YES;
+    if ([[proxy info] isKindOfClass:NSClassFromString(@"TSCHChartDrawableInfo")] && IWSGetModelGeometry(proxy, forRotation, geometry)) return YES;
     return IWSGetLayoutGeometry(proxy, forRotation, geometry) || IWSGetModelGeometry(proxy, forRotation, geometry) || IWSGetTemporaryLayoutGeometry(proxy, forRotation, geometry);
 }
 
@@ -2290,8 +2302,14 @@ static void IWSSetProperties(id proxy, NSDictionary *properties)
 // one another; they go to the same place on the page they are made on.
 void IWSPlaceNewItems(id container, NSArray *infos)
 {
-    id editor = [[container interactiveCanvasControllerForInfoProxy:container] canvasEditor];
+    id canvas = [container interactiveCanvasControllerForInfoProxy:container];
+    id editor = [canvas canvasEditor];
     if (!editor) return;
+    // Numbers looks for a free spot among the items of the sheet shown, by
+    // their laid-out frames. One that is in the sheet but not laid out yet
+    // (the table just made for a chart's data) has an empty frame at the
+    // corner of the sheet, which the search never gets away from.
+    [canvas layoutIfNeeded];
     // Pages puts what is inserted while the text has an insertion point at
     // the insertion point, fitted to the column. A new item of a page goes
     // where Insert puts one with nothing selected, around the middle of

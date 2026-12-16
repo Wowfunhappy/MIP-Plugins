@@ -483,6 +483,27 @@ tell application "Pages"
 				my check("formula errors", {value of cell "A2", formula of cell "A2", formula error of cell "A2" contains "SUMM", (length of (get formula error of cell "A3")) > 5, formula error of cell "A4"}, {missing value, "=SUMM(B2:B3)", true, true, missing value})
 			end tell
 
+			-- A font that is one typeface is set as the Text inspector sets a family and a
+			-- typeface: every cell takes it, and the bold that the table's styles give the
+			-- header and footer rows stays there, so a later change to a paragraph style
+			-- of the document loses nothing.
+			make new table at after paragraph 1 of body text of D with properties {name:"Faces", row count:4, column count:2, header column count:0, header row count:1, footer row count:1}
+			tell table "Faces" of D
+				set value of cell range to {{"H1", "H2"}, {"a", 1}, {"b", 2}, {"Total", 3}}
+				set font name to "HelveticaNeue"
+				my check("a typeface for the table", {font name, font name of cell "A1", bold of row 1, font name of cell "A4"}, {"Helvetica Neue", "HelveticaNeue", false, "HelveticaNeue"})
+				set bold of row 1 to true
+				set bold of row 4 to true
+				set italic of cell "A2" to true
+			end tell
+			set size of paragraph style "Caption" of D to ((size of paragraph style "Caption" of D) + 1)
+			tell table "Faces" of D
+				my check("bold kept after a paragraph style changes", {bold of row 1, bold of row 4, italic of cell "A2", bold of row 2, font name of cell "A1"}, {true, true, true, false, "HelveticaNeue-Bold"})
+				set font name to "Georgia-Italic"
+				my check("another typeface", {font name, font name of cell "A3", italic of row 1}, {"Georgia", "Georgia-Italic", true})
+			end tell
+			delete table "Faces" of D
+
 		on error message number n
 			close D saving no
 			error message number n

@@ -101,6 +101,44 @@
             <type type="text"/>
         </class>
 
+        <enumeration name="image quality" code="PgPQ">
+            <enumerator name="Good" code="PgP0" description="Images at good quality, for the smallest file.">
+                <cocoa integer-value="0"/>
+            </enumerator>
+            <enumerator name="Better" code="PgP1" description="Images at better quality.">
+                <cocoa integer-value="1"/>
+            </enumerator>
+            <enumerator name="Best" code="PgP2" description="Images as they are in the document.">
+                <cocoa integer-value="2"/>
+            </enumerator>
+        </enumeration>
+
+        <record-type name="export options" code="Pxop" description="The options of export, as the Export panel has them. Each option is for the formats it names; the other formats leave it aside.">
+            <property name="image quality" code="PxPI" type="image quality" description="The quality of the images of a PDF, as the Export panel offers it: Good, Better or Best. Without, they are as they are in the document (Best); the panel starts at Good.">
+                <cocoa key="TSKExportOptionsImageQuality"/>
+            </property>
+            <property name="title" code="Pxet" type="text" description="The title of an ePub book.">
+                <cocoa key="PGExportEpubTitle"/>
+            </property>
+            <property name="author" code="Pxea" type="text" description="The author of an ePub book.">
+                <cocoa key="PGExportEpubAuthor"/>
+            </property>
+            <property name="cover" code="Pxec" type="boolean" description="Is the first page of the document the cover of an ePub book?">
+                <cocoa key="PGExportEpubCoverPage"/>
+            </property>
+            <property name="password" code="PxPW" type="text" description="A password that the exported file asks for before it opens, as Require password to open of the Export panel gives one.">
+                <cocoa key="TSKExportOptionsPassphrase"/>
+            </property>
+            <property name="password hint" code="PxPH" type="text" description="A hint to the password.">
+                <cocoa key="TSKExportOptionsPassphraseHint"/>
+            </property>
+        </record-type>
+
+        <enumeration name="markup view kind" code="PMvK">
+            <enumerator name="markup" code="PMvM" description="Changes are marked: added text in the author's color, deleted text struck through, with a bar in the margin beside them."/>
+            <enumerator name="markup without deletions" code="PMvD" description="Added text is marked; deleted text is hidden."/>
+            <enumerator name="final" code="PMvF" description="The text as it will be once the changes are accepted, without marks."/>
+        </enumeration>
         <enumeration name="footnote kind" code="tFnK">
             <enumerator name="page footnotes" code="FnPg" description="Notes at the foot of the page their marks are on."/>
             <enumerator name="document endnotes" code="FnDE" description="Notes at the end of the document."/>
@@ -328,6 +366,9 @@
             </property>
             <property name="change tracking" code="pTCh" type="boolean" description="Are changes to the text of the document tracked?">
                 <cocoa key="scriptChangeTracking"/>
+            </property>
+            <property name="markup view" code="PMkV" type="markup view kind" description="How the window shows tracked changes, as chosen in the menu of the bar that shows while changes are tracked: markup, markup without deletions or final. Printing and export as PDF show them the same way, so a PDF of a document with changes has their marks unless this is final. It is saved with the document, and changing it is a step for Undo. A script reads deleted text in any view, until the change is accepted.">
+                <cocoa key="scriptMarkupView"/>
             </property>
             <property name="footnote type" code="PFnT" type="footnote kind" description="Whether the notes of the document are footnotes or endnotes, at the end of the document or of each section. Changing it changes all of them.">
                 <cocoa key="scriptFootnoteType"/>

@@ -480,6 +480,7 @@ tell application "Numbers"
 			set formula of cell "C8" of T to (get coordinate formula of cell "C7" of T)
 			my check("coordinate formula across sheets, set back", {coordinate formula of cell "C8" of T, formula of cell "C8" of T, value of cell "C8" of T}, {"=B2×Two::Rates::B$2+Three::Rates::$B2", formula of cell "C7" of T, 0.75})
 			my testFileMenu()
+			my testExportPDF()
 			my check("not brought to the front", frontmost, false)
 		on error message number n
 			close D saving no
@@ -570,3 +571,91 @@ on testFileMenu()
 	end tell
 	do shell script "rm -rf " & quoted form of f & " " & quoted form of t
 end testFileMenu
+
+-- A PDF of one sheet, and one with the pages that File > Print prints, as
+-- Print Setup lays them out: a page orientation, a header and a content
+-- scale of their own; the window keeps showing its sheet.
+on testExportPDF()
+	set f to POSIX path of (path to temporary items) & "Numbers Test PDF "
+	tell application "Numbers"
+		using terms from script "Numbers Scripting"
+			set E to make new document
+			try
+				set name of sheet 1 of E to "Summary"
+				set value of cell "A2" of table 1 of sheet 1 of E to "Summary only"
+				set S to make new sheet at end of sheets of E with properties {name:"Data"}
+				tell table 1 of S
+					set row count to 160
+					set column count to 14
+					set value of cell "A2" to "Data first"
+					set value of cell "N160" to "Data last"
+				end tell
+				set page orientation of S to landscape orientation
+				set center header of S to "Data header"
+				set content scale of S to 80
+				set active sheet of E to sheet "Summary" of E
+				
+				-- The Export panel's PDF: each sheet whole, on a page.
+				export E to POSIX file (f & "all.pdf") as PDF
+				my check("PDF of all sheets", my pdfPages(f & "all.pdf", "Data header"), "2 796 0")
+				export E to POSIX file (f & "one.pdf") as PDF with properties {sheet:S}
+				my check("PDF of one sheet", my pdfPages(f & "one.pdf", "Data last"), "1 1520 1")
+				-- As printed: the sheet shown, another sheet, all the sheets.
+				export E to POSIX file (f & "shown.pdf") as PDF with properties {paginated:true}
+				my check("printed sheet shown", my pdfPages(f & "shown.pdf", "Summary only"), "1 612 1")
+				export E to POSIX file (f & "data.pdf") as PDF with properties {sheet:"data", paginated:true}
+				my check("printed other sheet", my pdfPages(f & "data.pdf", "Data header"), "14 792 14")
+				set prints all sheets of E to true
+				export E to POSIX file (f & "every.pdf") as PDF with properties {paginated:true}
+				my check("printed all sheets", my pdfPages(f & "every.pdf", "Data header"), "15 612 14")
+				set prints all sheets of E to false
+				export E to POSIX file (f & "locked.pdf") as PDF with properties {sheet:"Data", paginated:true, password:"pw"}
+				my check("printed with a password", my pdfPages(f & "locked.pdf", ""), "locked")
+				my check("window keeps its sheet", name of active sheet of E, "Summary")
+				
+				set I to make new image at sheet 1 of E with properties {file:POSIX file "/Library/Desktop Pictures/Zebras.jpg", position:{100, 300}, width:120}
+				export E to POSIX file (f & "good.pdf") as PDF with properties {sheet:"Summary", image quality:Good}
+				export E to POSIX file (f & "best.pdf") as PDF with properties {sheet:"Summary", image quality:Best}
+				set goodSize to (do shell script "stat -f %z " & quoted form of (f & "good.pdf")) as integer
+				set bestSize to (do shell script "stat -f %z " & quoted form of (f & "best.pdf")) as integer
+				if goodSize * 2 > bestSize then error "Numbers test, image quality: Good isn't smaller than Best"
+				
+				try
+					export E to POSIX file (f & "x.pdf") as PDF with properties {sheet:"Nowhere"}
+					error "Numbers test, PDF of a sheet that isn't there" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				try
+					export E to POSIX file (f & "x.xlsx") as Microsoft Excel with properties {paginated:true}
+					error "Numbers test, paginated Excel file" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+				try
+					export E to POSIX file (f & "x.pdf") as PDF with properties {paginated:true, image quality:Best}
+					error "Numbers test, image quality of a printed PDF" number 9999
+				on error message number n
+					if n is 9999 then error message
+				end try
+			on error message number n
+				close E saving no
+				do shell script "rm -f " & quoted form of f & "*"
+				error message number n
+			end try
+			close E saving no
+		end using terms from
+	end tell
+	do shell script "rm -f " & quoted form of f & "*"
+end testExportPDF
+
+-- The number of pages of a PDF, the width of its first page and on how many
+-- pages some text is; or that it is locked with a password.
+on pdfPages(thePath, theText)
+	return do shell script "/usr/bin/python -c 'import sys
+from Quartz import PDFDocument, kPDFDisplayBoxMediaBox
+from Foundation import NSURL
+d = PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(sys.argv[1]))
+t = sys.argv[2].decode(\"utf-8\")
+print \"locked\" if d.isLocked() else \"%d %d %d\" % (d.pageCount(), d.pageAtIndex_(0).boundsForBox_(kPDFDisplayBoxMediaBox).size.width, sum(1 for i in range(d.pageCount()) if t in (d.pageAtIndex_(i).string() or u\"\")))' " & quoted form of thePath & " " & quoted form of theText
+end pdfPages

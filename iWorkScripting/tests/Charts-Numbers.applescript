@@ -36,6 +36,7 @@ on run
 			my testData(theDocument)
 			my testMaking(theDocument)
 			my testLooks(theDocument)
+			my testFrames(theDocument)
 			my testFills(theDocument)
 			my testChartColors(theDocument)
 			my testTrendlines(theDocument)
@@ -443,6 +444,51 @@ on testMaking(theDocument)
 		end using terms from
 	end tell
 end testMaking
+
+-- A chart's position, width and height are those of the Arrange inspector:
+-- its frame, legend and all, wherever the legend is and whichever sheet is
+-- shown. A pie keeps its proportions, and grows. A chart with data of its own
+-- can be made on a sheet without tables.
+on testFrames(theDocument)
+	tell application "Numbers"
+		using terms from script "Numbers Scripting"
+			set firstSheet to active sheet of theDocument
+			set shownSheet to make new sheet at end of sheets of theDocument with properties {name:"Frames shown"}
+			set otherSheet to make new sheet at end of sheets of theDocument with properties {name:"Frames"}
+			set active sheet of theDocument to shownSheet
+			set frames to {}
+			repeat with theSheet in {shownSheet, otherSheet}
+				tell theSheet to set theChart to make new chart with properties {chart type:column chart, row names:{"a", "b"}, column names:{"x", "y"}, data:{{1, 2}, {3, 4}}, title showing:true}
+				set width of theChart to 400
+				set height of theChart to 300
+				set position of theChart to {0, 900}
+				set legend position of theChart to {420, 920}
+				set theWidth to legend width of theChart
+				my checkNear("frame with the legend beside", width of theChart, 420 + theWidth)
+				set end of frames to {position, width, height} of theChart
+				set legend position of theChart to {20, 860}
+				my check("frame with the legend above", {position of theChart, width of theChart}, {{0, 860}, 400})
+				delete theChart
+			end repeat
+			my check("frame on the sheet shown and another", item 1 of frames, item 2 of frames)
+			my check("sheet shown", active sheet of theDocument, shownSheet)
+
+			tell shownSheet to set thePie to make new chart with properties {chart type:pie chart, row names:{"a", "b"}, column names:{"x"}, data:{{1}, {3}}}
+			set {oldWidth, oldHeight} to {width, height} of thePie
+			set width of thePie to oldWidth * 1.5
+			my checkNear("pie grows in proportion", height of thePie, oldHeight * 1.5)
+			delete thePie
+
+			delete every table of otherSheet
+			set active sheet of theDocument to otherSheet
+			tell otherSheet to set theChart to make new chart with properties {chart type:bar chart, row names:{"a", "b"}, column names:{"x"}, data:{{1}, {2}}}
+			my check("chart with data on a sheet without tables", {count of charts of otherSheet, count of tables of otherSheet}, {1, 1})
+			set active sheet of theDocument to firstSheet
+			delete otherSheet
+			delete shownSheet
+		end using terms from
+	end tell
+end testFrames
 
 -- Title, legend, axes and the looks of series, on a chart of table cells.
 on testLooks(theDocument)

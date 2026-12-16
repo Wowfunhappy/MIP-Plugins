@@ -16,6 +16,10 @@
 //  the Quick Filter makes them), changed, switched on and off and deleted,
 //  and a row tells whether the filter hides it.
 //
+//  A PDF can be exported of one sheet, and with the pages that File > Print
+//  prints, as Print Setup lays them out, rather than with each sheet whole
+//  on a page, as the Export panel makes it.
+//
 //  Sheets are made and duplicated with the command that pastes a sheet at a
 //  place, and moved with the one that dragging a tab uses; Numbers' own
 //  scripting deletes them, through the tab bar's controller
@@ -515,6 +519,95 @@ static BOOL IWSDateFieldStyle(id value, long long *style)
 }
 
 @end
+
+#pragma mark - Export
+
+// The options of export that the plugin adds (Numbers.sdef). The sheet goes on
+// to the exporter as the sheet of the model.
+#define IWSExportSheetKey     @"IWSExportSheet"
+#define IWSExportPaginatedKey @"IWSExportPaginated"
+#define IWSExportPDF          @"com.apple.iWork.Numbers.exportPDF"
+
+static char IWSExportedSheetKey;
+
+// The sheet of the document that the options of export name, by name or as
+// a reference; nil if they don't name one.
+static id IWSExportedSheet(id document, id given)
+{
+    if ([given isKindOfClass:[NSScriptObjectSpecifier class]]) given = [given objectsByEvaluatingSpecifier];
+    if ([given isKindOfClass:[NSArray class]] && [given count] == 1) given = [given firstObject];
+    if ([given isKindOfClass:[NSString class]]) {
+        for (id sheet in IWSSheets(document)) {
+            if ([[sheet name] caseInsensitiveCompare:given] == NSOrderedSame) return sheet;
+        }
+        return nil;
+    }
+    id sheet = [given respondsToSelector:@selector(sheet)] ? [given sheet] : nil;
+    return sheet && [IWSSheets(document) containsObject:sheet] ? sheet : nil;
+}
+
+// The exporter of a PDF, which also draws the pages that are printed
+// (TNMacPrintView), renders the sheet shown, or every sheet; given a sheet,
+// it renders that one as if it were shown, and no other. (The pages that
+// are printed of the sheet shown are laid out by its page controller, which
+// is given the other sheet too.)
+@interface IWSNumbersExporter : NSObject
+@end
+
+@implementation IWSNumbersExporter
+
+- (id)p_activeSheet
+{
+    return objc_getAssociatedObject(self, &IWSExportedSheetKey) ?: ZKOrig(id);
+}
+
+- (id)p_canvasBasedSheets
+{
+    id sheet = objc_getAssociatedObject(self, &IWSExportedSheetKey);
+    return sheet ? @[sheet] : ZKOrig(id);
+}
+
+@end
+
+@interface IWSNumbersPDFExporter : NSObject
+@end
+
+@implementation IWSNumbersPDFExporter
+
+- (void)setOptions:(NSDictionary *)options
+{
+    ZKOrig(void, options);
+    id sheet = options[IWSExportSheetKey];
+    if (sheet) objc_setAssociatedObject(self, &IWSExportedSheetKey, sheet, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+@end
+
+// The pages that File ▸ Print prints, saved as a PDF: those of the sheet
+// shown, or of every sheet with Print: All Sheets; given a sheet, those it
+// would print if that sheet were shown, in that sheet's page orientation.
+static id IWSExportPrintedPages(NSDocument *document, NSURL *url, id sheet, NSString *password)
+{
+    NSError *error = nil;
+    NSPrintOperation *operation = [document printOperationWithSettings:@{} error:&error];
+    id view = [operation view];
+    id exporter = [view respondsToSelector:@selector(exporter)] ? [view exporter] : nil;
+    BOOL done = NO;
+    if (exporter) {
+        NSPrintInfo *printInfo = [operation printInfo];
+        NSPrintingOrientation orientation = [printInfo orientation];
+        if (sheet) {
+            objc_setAssociatedObject(exporter, &IWSExportedSheetKey, sheet, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [exporter setRenderingAllSheets:NO];
+            [[exporter pageController] setSheet:sheet];
+            [printInfo setOrientation:[sheet inPortraitPageOrientation] ? NSPortraitOrientation : NSLandscapeOrientation];
+        }
+        done = IWSPrintToPDF(operation, url, password, &error);
+        [printInfo setOrientation:orientation];
+    }
+    if (!done) return IWSFail(errAEEventFailed, @"The PDF couldn’t be made%@", error ? [@": " stringByAppendingString:[error localizedDescription]] : @".");
+    return nil;
+}
 
 #pragma mark - Documents
 
@@ -1140,10 +1233,59 @@ static BOOL IWSSetOffTheActiveSheet(NSSetCommand *command)
     return nil;
 }
 
+#pragma mark Export
+
+// export document 1 to file "…" as PDF [with properties {sheet:…, paginated:true}]
+// The Export panel makes a PDF of every sheet, each whole on a page of its
+// own size. File ▸ Print prints the pages of the sheet shown (or of every
+// sheet, with Print: All Sheets) as Print Setup lays them out, and Save as
+// PDF of the Print panel saves them. A script makes either, of every sheet
+// or of one, without the panels and without showing another sheet.
+- (id)handleExportScriptCommand:(NSScriptCommand *)command
+{
+    NSDictionary *arguments = [command evaluatedArguments];
+    NSDictionary *options = [arguments[@"ExportProperties"] isKindOfClass:[NSDictionary class]] ? arguments[@"ExportProperties"] : nil;
+    id given = options[IWSExportSheetKey];
+    BOOL paginated = [options[IWSExportPaginatedKey] boolValue];
+    if (!given && !paginated) return ZKOrig(id, command);
+    if (![arguments[@"ExportFormat"] isEqual:IWSExportPDF]) return IWSFail(errAEEventFailed, @"A sheet, and paginated, are for a PDF; the other formats have all the sheets.");
+    id sheet = nil;
+    if (given) {
+        sheet = IWSExportedSheet(self, given);
+        if (!sheet) return IWSFail(errAEEventFailed, @"The sheet to export is a sheet of the document, by name or as a reference.");
+    }
+    if (paginated) {
+        if (options[@"TSKExportOptionsImageQuality"]) return IWSFail(errAEEventFailed, @"The image quality is for a PDF that isn’t paginated; a paginated PDF is printed, with the images as they are.");
+        id destination = arguments[@"Destination"];
+        NSURL *url = [destination isKindOfClass:[NSURL class]] ? destination : [NSURL fileURLWithPath:[destination description]];
+        return IWSExportPrintedPages((NSDocument *)self, url, sheet, options[@"TSKExportOptionsPassphrase"]);
+    }
+    // The exporter is handed the sheet (and the panel's options) with the
+    // options of the command.
+    NSMutableDictionary *withSheet = [options mutableCopy];
+    withSheet[IWSExportSheetKey] = sheet;
+    NSMutableDictionary *changed = [[command arguments] mutableCopy];
+    changed[@"ExportProperties"] = withSheet;
+    [command setArguments:changed];
+    return ZKOrig(id, command);
+}
+
+- (id)exportInfoForURL:(NSURL *)url scriptExportFormat:(NSString *)format options:(NSDictionary *)options
+{
+    id <TSUPair> info = ZKOrig(id, url, format, options);
+    id sheet = options[IWSExportSheetKey];
+    if (!sheet || ![[info second] isKindOfClass:[NSDictionary class]]) return info;
+    NSMutableDictionary *exporterOptions = [[info second] mutableCopy];
+    exporterOptions[IWSExportSheetKey] = sheet;
+    return [NSClassFromString(@"TSUPair") pairWithFirst:[info first] second:exporterOptions];
+}
+
 + (void)load
 {
     if (!IWSIsNumbers()) return;
     IWSAddMethods("IWSNumbersDocument", "TNMacDocument");
+    IWSAddMethods("IWSNumbersExporter", "TNRenderingExporter");
+    IWSAddMethods("IWSNumbersPDFExporter", "TNPdfExporter");
     IWSAddMethods("IWSNumbersTabBar", "TNMacTabNavigatorViewController");
     IWSAddMethods("IWSNumbersWindow", "TNMacDocumentWindowController");
     IWSRegisterCommandHandler([NSSetCommand class], ^BOOL (id command) {

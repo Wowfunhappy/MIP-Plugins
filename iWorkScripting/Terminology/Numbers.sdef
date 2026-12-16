@@ -24,6 +24,38 @@
             <enumerator name="full" code="NsF4" description="Like Thursday, January 2, 2014."/>
         </enumeration>
 
+        <enumeration name="image quality" code="KnPQ">
+            <enumerator name="Good" code="KnP0" description="Images at good quality, for the smallest file.">
+                <cocoa integer-value="0"/>
+            </enumerator>
+            <enumerator name="Better" code="KnP1" description="Images at better quality.">
+                <cocoa integer-value="1"/>
+            </enumerator>
+            <enumerator name="Best" code="KnP2" description="Images as they are in the document.">
+                <cocoa integer-value="2"/>
+            </enumerator>
+        </enumeration>
+
+        <record-type name="export options" code="Nxop" description="The options of export: those of the Export panel and, for a PDF, which sheet it has and whether it has the pages that File ▸ Print prints.">
+            <property name="sheet" code="NmSh" description="The one sheet that a PDF has, by name or as a reference: export theDoc to file … as PDF with properties {sheet:&quot;Data&quot;}. Without, a PDF has all the sheets or, paginated, the sheets that File ▸ Print prints: the sheet shown, or all of them if prints all sheets is true. The window goes on showing its sheet.">
+                <type type="sheet"/>
+                <type type="text"/>
+                <cocoa key="IWSExportSheet"/>
+            </property>
+            <property name="paginated" code="NxPg" type="boolean" description="Is a PDF made of the pages that File ▸ Print prints, as Print Setup lays them out (paper, page orientation, content scale, margins, header and footer, page numbers)? Without, it is made as the Export panel makes one: each sheet whole, on a page of its own size.">
+                <cocoa key="IWSExportPaginated"/>
+            </property>
+            <property name="image quality" code="NxPI" type="image quality" description="The quality of the images of a PDF that isn't paginated, as the Export panel offers it: Good, Better or Best. Without, they are as they are in the document (Best); the panel starts at Good. A paginated PDF has the images as they are.">
+                <cocoa key="TSKExportOptionsImageQuality"/>
+            </property>
+            <property name="password" code="NxPW" type="text" description="A password that the exported file asks for before it opens, as Require password to open of the Export panel gives one.">
+                <cocoa key="TSKExportOptionsPassphrase"/>
+            </property>
+            <property name="password hint" code="NxPH" type="text" description="A hint to the password.">
+                <cocoa key="TSKExportOptionsPassphraseHint"/>
+            </property>
+        </record-type>
+
         <class name="placeholder text" code="cpla" inherits="rich text" description="Placeholder text (Format ▸ Advanced ▸ Define as Text Placeholder), as a template has: text that a click selects whole, for typing over. The placeholder texts of some text are those that start in it, each whole; deleting one deletes its text. Set the placeholder of some text to make it placeholder text, or to stop it being that.">
             <cocoa class="TMAScriptTextStorage"/>
             <type type="text"/>

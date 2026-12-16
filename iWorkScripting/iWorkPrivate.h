@@ -416,6 +416,10 @@ typedef struct {
 - (void)saveToURL:(NSURL *)url completion:(void (^)(BOOL success))completion;
 - (NSURL *)userTemplateDirectoryURL;
 - (void)invalidateUserTemplates;
+// TMADocument, TSKWarning: View > Show Warnings
+- (NSArray *)documentWarnings;
+- (NSString *)message;
+- (NSString *)localizedLocation;
 @end
 
 @interface NSObject (TSUtility)
@@ -950,6 +954,9 @@ typedef struct {
 + (id)packageFromName:(NSString *)name;
 // TSCHChartLayout, TSCHChartDrawableLayout
 + (CGSize)legendSizeForChartInfo:(id)chart initialWidth:(CGFloat)width;
++ (id)chartLayoutWithChartInfo:(id)chart;
+- (void)layoutForChartBodySize:(CGSize)size;
+- (CGRect)chartAreaFrame;
 - (CGRect)chartBodyFrame;
 - (id)chartLayout;
 // TSCHChartType
@@ -1381,6 +1388,7 @@ typedef struct {
 - (id)initWithTableInfo:(id)tableInfo selection:(id)selection fill:(id)fill context:(id)context;
 - (id)initWithTableInfo:(id)tableInfo rowOrColumn:(int)direction newFreezeState:(BOOL)frozen;
 - (id)initWithTableInfo:(id)tableInfo borderEnabled:(BOOL)flag context:(id)context;
+- (id)initWithTableInfo:(id)tableInfo tableName:(NSString *)name stylePropertyMap:(id)map context:(id)context;
 - (id)initWithTableInfo:(id)tableInfo fontName:(NSString *)name preserveFace:(BOOL)preserveFace context:(id)context;
 - (id)initWithTableInfo:(id)tableInfo scaleFactor:(double)factor resizeRichTextCells:(BOOL)resize context:(id)context;
 - (id)initWithTableInfo:(id)tableInfo enableRepeatingHeader:(BOOL)flag inDirection:(int)direction context:(id)context;
@@ -1439,6 +1447,11 @@ typedef struct {
 // TSUMacPrintUtilities
 + (NSString *)paperNameWithPrinterID:(NSString *)printerID paperID:(NSString *)paperID;
 + (NSString *)paperIDForPageSize:(CGSize)size printerID:(NSString *)printerID;
+// TNMacPrintView, TNRenderingExporter, TNPageController: File > Print
+- (id)exporter;
+- (void)setRenderingAllSheets:(BOOL)flag;
+- (id)pageController;
+- (void)setSheet:(id)sheet;
 // TNMacDocument, TNSheetScriptInfoProxy
 - (NSArray *)scriptAllSheets;
 - (id)sheet;
@@ -1596,6 +1609,10 @@ typedef struct {
 - (long long)footnoteGap;
 - (BOOL)autoHyphenation;
 - (BOOL)useLigatures;
+- (BOOL)showCTMarkup;
+- (BOOL)showCTDeletions;
+// TPChangeCTVisibilityCommand: Markup, Markup Without Deletions, Final
+- (id)initWithDocumentRoot:(id)root selection:(id)selection markupVisible:(BOOL)markup deletionsVisible:(BOOL)deletions;
 // TPSection
 - (id)pageMasterForType:(int)type;
 - (BOOL)pageMasterFirstPageHidesHeaderFooter;

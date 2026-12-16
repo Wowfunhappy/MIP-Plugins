@@ -116,7 +116,7 @@
             <property name="condition" code="TbCo" type="condition kind" description="The test that cells must meet. Changing it keeps the values if they suit the new test.">
                 <cocoa key="scriptCondition"/>
             </property>
-            <property name="value" code="NMCv" description="What the condition compares with: a number, text, a date, a duration (a number of seconds), or a number of days, weeks, … from today, by the kind of condition; or a cell, whose value it compares with (from each cell of the range, the cell that far from it). missing value for a condition without a value.">
+            <property name="value" code="NMCv" description="What the condition compares with: a number, text, a date, a duration (a number of seconds), or a number of days, weeks, … from today, by the kind of condition; or a cell, whose value it compares with (from each cell of the range, the cell that far from it). A cell named with $, as in a formula, keeps its column, its row or both, as Preserve Column and Preserve Row of the inspector keep them: with cell &quot;$H$2&quot; every cell of the range compares with H2; the value reads back with the $. missing value for a condition without a value.">
                 <type type="any"/>
                 <cocoa key="scriptValue"/>
             </property>
@@ -326,7 +326,7 @@
             <property name="right to left" code="TbRL" type="boolean" description="Do the columns go from right to left, the first on the right (Table Direction)?">
                 <cocoa key="scriptRightToLeft"/>
             </property>
-            <property name="font name" code="NMfn" type="text" description="The font of the whole table: of every cell and of the name. A family (“Georgia”) keeps the cells that are bold or italic so; a font (“Georgia-Bold”) gives all the text that one. The table gives back what it was set to.">
+            <property name="font name" code="NMfn" type="text" description="The font of the whole table: of every cell and of the name. A family (“Georgia”) keeps the cells that are bold or italic so. A font (“Georgia-Bold”) is a family and a typeface, as the Text inspector chooses them with the table selected: every cell and the name get that font, and the table’s styles keep their bold header and footer rows for later changes. The table gives back the family.">
                 <cocoa key="scriptFontName"/>
             </property>
             <property name="font size" code="NMfs" type="real" description="The size of the text of the body, in points. Setting it makes all the text of the table, headers and name included, larger or smaller by the same proportion, as the Table Font Size buttons do.">
@@ -341,6 +341,11 @@
         </class-extension>
 
         <class-extension extends="range">
+            <property name="background color" code="ceBC" description="The color the cells are filled with (that of the first cell), or missing value if they have no fill or are filled with a gradient or an image. Set it to missing value to take the fill away, as No Fill in the Cell inspector does, even from header cells that the table style fills.">
+                <type type="color"/>
+                <type type="missing value"/>
+                <cocoa key="scriptFillColor"/>
+            </property>
             <element type="highlight rule">
                 <cocoa key="scriptHighlightRules"/>
             </element>

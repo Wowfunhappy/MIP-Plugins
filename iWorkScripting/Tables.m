@@ -1590,9 +1590,16 @@ void IWSAddFillProperties(const char *className)
     IWSStyleCells(self, ^(id map) { [map setObject:IWSModelColor(color) forProperty:TSWPFontColor]; });
 }
 
+// missing value takes the fill away, as No Fill in the Cell inspector does,
+// header cells included. (Without a fill of their own, cells have that of
+// the table style, which for header cells is a color.)
 - (void)setScriptFillColor:(id)color
 {
-    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"A background color is a color."); return; }
+    if (IWSIsMissingValue(color)) {
+        if ([self iwsFill]) [self iwsSetFill:nil];
+        return;
+    }
+    if (![color isKindOfClass:[NSColor class]]) { IWSFail(errAECoercionFail, @"A background color is a color or missing value."); return; }
     if (!IWSCanFormat(self)) return;
     id tableInfo = IWSTableInfo(self);
     id fill = [NSClassFromString(@"TSDColorFill") colorWithColor:IWSModelColor(color)];
@@ -3231,6 +3238,13 @@ static id IWSCellWithRichText(IWSCellText *text, id storage)
 // inspector's menus, a value, a second value and a unit. The inspector shows
 // "the date", "before", "after" and "between" for both a date and a number
 // of days (or weeks…) from today: the model has a type for each.
+//
+// A rule of conditional highlighting that compares with a cell does so
+// from each cell of its range with the cell as far from it, unless the
+// reference keeps its row or its column (Preserve Row and Preserve Column of
+// the reference in the inspector, which then shows it as H$2, $H2 or
+// $H$2). A script names such a cell as a formula does, with $: cell "$H$2",
+// and reads it back so.
 
 NSString * const IWSConditionKey = @"scriptCondition";
 NSString * const IWSConditionValueKey = @"scriptValue";
@@ -3338,16 +3352,49 @@ static id IWSTableProxyWithID(id tableProxy, CFUUIDRef tableID)
     return nil;
 }
 
-// What a script gave for a value: a number, text, a date, a cell, or nil for
-// missing value.
+// What of a cell reference is kept, held by the cell's object.
+enum { IWSPreserveColumn = 1, IWSPreserveRow = 2 };
+static char IWSPreservedKey;
+
+// The parts of a cell's name, like "$H$2", that a $ keeps; 0 for any other
+// name.
+static NSUInteger IWSPreservedParts(NSString *name)
+{
+    NSScanner *scanner = [NSScanner scannerWithString:name];
+    [scanner setCharactersToBeSkipped:nil];
+    NSCharacterSet *letters = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"];
+    NSUInteger parts = 0;
+    if ([scanner scanString:@"$" intoString:NULL]) parts |= IWSPreserveColumn;
+    if (![scanner scanCharactersFromSet:letters intoString:NULL]) return 0;
+    if ([scanner scanString:@"$" intoString:NULL]) parts |= IWSPreserveRow;
+    NSInteger row = 0;
+    if (![scanner scanInteger:&row] || row < 1 || ![scanner isAtEnd]) return 0;
+    return parts;
+}
+
+static NSUInteger IWSPreservedPartsOfCell(id cell)
+{
+    return [objc_getAssociatedObject(cell, &IWSPreservedKey) unsignedIntegerValue];
+}
+
+static void IWSSetPreservedPartsOfCell(id cell, NSUInteger parts)
+{
+    objc_setAssociatedObject(cell, &IWSPreservedKey, parts ? @(parts) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// What a script gave for a value: a number, text, a date, a cell (which
+// holds what its name kept with $), or nil for missing value.
 static id IWSConditionValue(id value)
 {
     if ([value isKindOfClass:[NSAppleEventDescriptor class]]) {
         if ([value descriptorType] == typeObjectSpecifier) value = [NSScriptObjectSpecifier objectSpecifierWithDescriptor:value];
         else value = IWSObjectForDescriptor(value);
     }
+    NSUInteger preserved = 0;
+    if ([value isKindOfClass:[NSNameSpecifier class]]) preserved = IWSPreservedParts([(NSNameSpecifier *)value name]);
     if ([value isKindOfClass:[NSScriptObjectSpecifier class]]) value = [value objectsByEvaluatingSpecifier];
     if ([value isKindOfClass:[NSArray class]] && [value count] == 1) value = [value firstObject];
+    if (preserved && [value isKindOfClass:NSClassFromString(@"TMAScriptCellRangeWrapper")]) IWSSetPreservedPartsOfCell(value, preserved);
     return IWSIsMissingValue(value) ? nil : value;
 }
 
@@ -3395,6 +3442,8 @@ static IWSPredicateArgument IWSArgumentForValue(id value, int kind)
         argument.reference.row = [value cellRange].origin.row;
         argument.reference.column = [value cellRange].origin.column;
         argument.reference.tableID = [[[[value tableInfoProxy] tableInfo] tableModel] tableID];
+        argument.reference.columnIsAbsolute = (IWSPreservedPartsOfCell(value) & IWSPreserveColumn) != 0;
+        argument.reference.rowIsAbsolute = (IWSPreservedPartsOfCell(value) & IWSPreserveRow) != 0;
     } else if (kind == IWSValuesText) {
         argument.type = IWSPredicateArgumentString;
         argument.object = value;
@@ -3421,7 +3470,9 @@ static id IWSValueOfArgument(const IWSPredicateArgument *argument, id tableProxy
         case IWSPredicateArgumentDuration: return @(argument->duration.seconds);
         case IWSPredicateArgumentReference: {
             id table = IWSTableProxyWithID(tableProxy, argument->reference.tableID);
-            return table ? IWSCellWrapper(table, argument->reference.row, argument->reference.column) : nil;
+            id cell = table ? IWSCellWrapper(table, argument->reference.row, argument->reference.column) : nil;
+            if (cell) IWSSetPreservedPartsOfCell(cell, (argument->reference.columnIsAbsolute ? IWSPreserveColumn : 0) | (argument->reference.rowIsAbsolute ? IWSPreserveRow : 0));
+            return cell;
         }
     }
     return nil;
@@ -3429,13 +3480,26 @@ static id IWSValueOfArgument(const IWSPredicateArgument *argument, id tableProxy
 
 // A value of a condition for a script (its property's type is any, which
 // Cocoa answers only with a descriptor): a whole number as an integer, a cell
-// as a reference to it.
+// as a reference to it, by a name with $ where the reference keeps its
+// column or row.
 NSAppleEventDescriptor *IWSConditionDescriptor(id value)
 {
     if (IWSIsNumber(value) && [value doubleValue] == floor([value doubleValue]) && fabs([value doubleValue]) < INT32_MAX) {
         return [NSAppleEventDescriptor descriptorWithInt32:[value intValue]];
     }
-    if (IWSIsCell(value)) return [[value objectSpecifier] descriptor] ?: IWSDescriptor(nil);
+    if (IWSIsCell(value)) {
+        NSScriptObjectSpecifier *specifier = [value objectSpecifier];
+        NSUInteger preserved = IWSPreservedPartsOfCell(value);
+        if (preserved && [specifier isKindOfClass:[NSNameSpecifier class]]) {
+            NSString *name = [(NSNameSpecifier *)specifier name];
+            NSUInteger digits = [name rangeOfCharacterFromSet:[NSCharacterSet decimalDigitCharacterSet]].location;
+            if (digits != NSNotFound && digits > 0) {
+                name = [NSString stringWithFormat:@"%@%@%@%@", preserved & IWSPreserveColumn ? @"$" : @"", [name substringToIndex:digits], preserved & IWSPreserveRow ? @"$" : @"", [name substringFromIndex:digits]];
+                specifier = [[NSNameSpecifier alloc] initWithContainerClassDescription:[specifier containerClassDescription] containerSpecifier:[specifier containerSpecifier] key:[specifier key] name:name];
+            }
+        }
+        return [specifier descriptor] ?: IWSDescriptor(nil);
+    }
     return IWSDescriptor(value);
 }
 
@@ -4608,10 +4672,15 @@ IWS_TABLE_FLAG(RightToLeft, TSTTableWritingDirection)
     IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetTableName") alloc] initWithTableInfo:tableInfo borderEnabled:flag context:nil]);
 }
 
-// The font of the whole table, as the Fonts window sets it with the table
-// selected: every cell and the name. A family ("Georgia") keeps each
-// cell's bold and italic; the name of one font ("Georgia-Bold") gives all
-// the text that very font. The table answers with what it was given.
+// The font of the whole table: every cell and the name. A family
+// ("Georgia") keeps each cell's bold and italic. The name of one font
+// ("Georgia-Bold") is the family and a typeface, as the Text inspector
+// chooses them with the table selected: the table takes the family, which
+// leaves the bold of its header and footer rows in its styles, and then
+// every cell and the name take the typeface, bold and italic as it is. (The
+// font set in the table's styles instead takes the bold out of them, and
+// what a script makes bold there afterwards is lost when a paragraph style
+// of the document changes.) The table answers with the family.
 - (NSString *)scriptFontName
 {
     return [(id <TSSStyle>)[[[self tableInfo] tableModel] tableStyle] valueForProperty:TSTTableMasterFontFamily];
@@ -4624,7 +4693,22 @@ IWS_TABLE_FLAG(RightToLeft, TSTTableWritingDirection)
     if (!font && !isFamily) { IWSFail(errAEEventFailed, @"There is no font named “%@”.", name); return; }
     if (![self iwsCanRestyle]) return;
     id tableInfo = [self tableInfo];
-    IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetTableFontName") alloc] initWithTableInfo:tableInfo fontName:name preserveFace:isFamily context:nil]);
+    if (isFamily) {
+        IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetTableFontName") alloc] initWithTableInfo:tableInfo fontName:name preserveFace:YES context:nil]);
+        return;
+    }
+    NSFontSymbolicTraits traits = [[font fontDescriptor] symbolicTraits];
+    id map = [NSClassFromString(@"TSSPropertyMap") propertyMap];
+    [map setObject:[font fontName] forProperty:TSWPFontName];
+    [map setIntValue:(traits & NSFontBoldTrait) != 0 forProperty:TSWPBold];
+    [map setIntValue:(traits & NSFontItalicTrait) != 0 forProperty:TSWPItalic];
+    id model = [tableInfo tableModel];
+    IWSCellRange cells = { { 0, 0, 0 }, { (unsigned short)[model numberOfColumns], (unsigned short)[model numberOfRows] } };
+    IWSPerformGrouped(IWSDocumentRoot(tableInfo), ^{
+        IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetTableFontName") alloc] initWithTableInfo:tableInfo fontName:[font familyName] preserveFace:YES context:nil]);
+        IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandStyleCells") alloc] initWithTableInfo:tableInfo selection:IWSSelectionForRange(tableInfo, cells) properties:map context:[tableInfo context]]);
+        IWSPerform(tableInfo, [[NSClassFromString(@"TSTCommandSetTableName") alloc] initWithTableInfo:tableInfo tableName:[model tableName] stylePropertyMap:map context:[tableInfo context]]);
+    });
 }
 
 // The size of the body text in the table's style. Setting it scales all

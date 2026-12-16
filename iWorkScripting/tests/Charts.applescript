@@ -12,6 +12,11 @@ on checkNear(what, actual, expected)
 	if actual < expected - 0.6 or actual > expected + 0.6 then error "Charts test failed: " & what
 end checkNear
 
+on checkAbout(what, actual, expected)
+	if actual is missing value then error "Charts test failed: " & what & " (no value)"
+	if actual < expected - 4 or actual > expected + 4 then error "Charts test failed: " & what
+end checkAbout
+
 -- Colors come back within a rounding of what was set.
 on checkColor(what, actual, expected)
 	if actual is missing value then error "Charts test failed: " & what & " (no color)"
@@ -67,6 +72,18 @@ on testTypes(theDocument)
 				set theData to data of theChart
 				set data of theChart to theData
 				my check("sample data round trip", data of theChart, theData)
+				-- Made wider, a pie keeps its proportions, as the inspector and the
+				-- handles keep them, and any other chart its height. (A 3D chart
+				-- lands within a few points, in the inspector too.)
+				set {oldWidth, oldHeight} to {width of theChart, height of theChart}
+				set width of theChart to round (oldWidth * 1.25)
+				my checkAbout("a chart made wider", width of theChart, oldWidth * 1.25)
+				if theKind is in {pie chart, three D pie chart} then
+					my check("a pie's proportions constrained", constrain proportions of theChart, true)
+					my checkAbout("a pie made wider", height of theChart, oldHeight * 1.25)
+				else
+					my checkAbout("a chart made wider keeps its height", height of theChart, oldHeight)
+				end if
 				delete theChart
 			end repeat
 			my check("charts deleted", count of charts of theSlide, 0)

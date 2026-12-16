@@ -630,6 +630,32 @@ static BOOL IWSDeleteComments(NSDeleteCommand *command)
     IWSEnqueue(root, [[NSClassFromString(@"TPTrackChangesCommand") alloc] initWithDocumentRoot:root trackChanges:flag]);
 }
 
+// Markup, Markup Without Deletions or Final, of the menu of the bar that
+// shows while changes are tracked: whether the window shows the changes
+// marked, and the text that was deleted. It is a setting of the document,
+// saved with it, and printing and a PDF show the text as the window does.
+// Text that was deleted is still in what a script reads, in any view.
+- (FourCharCode)scriptMarkupView
+{
+    id settings = [[self documentRoot] settings];
+    if (![settings showCTMarkup]) return 'PMvF';
+    return [settings showCTDeletions] ? 'PMvM' : 'PMvD';
+}
+
+- (void)setScriptMarkupView:(FourCharCode)code
+{
+    if (code != 'PMvM' && code != 'PMvD' && code != 'PMvF') {
+        IWSFail(errAECoercionFail, @"The markup view is markup, markup without deletions or final.");
+        return;
+    }
+    id root = [self documentRoot];
+    BOOL markup = code != 'PMvF', deletions = code == 'PMvM';
+    if ([[root settings] showCTMarkup] == markup && [[root settings] showCTDeletions] == deletions) return;
+    // The menu hands the command the text selected in the window, if any,
+    // for Undo to select again; a script's change leaves the selection be.
+    IWSEnqueue(root, [[NSClassFromString(@"TPChangeCTVisibilityCommand") alloc] initWithDocumentRoot:root selection:nil markupVisible:markup deletionsVisible:deletions]);
+}
+
 @end
 
 #pragma mark - Footnotes
