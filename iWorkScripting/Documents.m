@@ -20,6 +20,7 @@
 //
 
 #import "iWorkScripting.h"
+#import <libkern/OSAtomic.h>
 
 // Runs the run loop until a block that something else calls back says it
 // is done, or a minute has gone by.
@@ -243,6 +244,13 @@ static BOOL IWSSavePrintedPDF(NSURL *printed, NSURL *url, NSString *password, NS
 // the pages are printed to a file of its own first. The print info is the
 // document's own in Numbers (the Print panel starts from it next time): it
 // is put back as it was.
+//
+// So is the graphics context. As it ends, a print operation makes current the
+// context last drawn to on the screen, which is often that of a text field's
+// layer, in the sidebar. The context keeps the layer, but the layer doesn't
+// keep the text field's cell, its delegate: once the document is closed (as a
+// script does right away) the cell is gone, and the next thing in the app to
+// ask for the focus view, such as a change of the scroll bars' style, crashes.
 BOOL IWSPrintToPDF(NSPrintOperation *operation, NSURL *url, NSString *password, NSError **error)
 {
     NSString *name = [[[NSProcessInfo processInfo] globallyUniqueString] stringByAppendingPathExtension:@"pdf"];
@@ -255,7 +263,9 @@ BOOL IWSPrintToPDF(NSPrintOperation *operation, NSURL *url, NSString *password, 
     settings[NSPrintJobSavingURL] = printed;
     [operation setShowsPrintPanel:NO];
     [operation setShowsProgressPanel:NO];
+    NSGraphicsContext *context = [NSGraphicsContext currentContext];
     BOOL done = [operation runOperation];
+    [NSGraphicsContext setCurrentContext:context];
     [printInfo setJobDisposition:disposition];
     if (savingURL) settings[NSPrintJobSavingURL] = savingURL;
     else [settings removeObjectForKey:NSPrintJobSavingURL];
@@ -263,6 +273,65 @@ BOOL IWSPrintToPDF(NSPrintOperation *operation, NSURL *url, NSString *password, 
     [[NSFileManager defaultManager] removeItemAtURL:printed error:NULL];
     return done;
 }
+
+// An export is made on a thread of its own, which lays out the document's text
+// to draw it. The main thread runs the event loop meanwhile, for the panel that
+// shows the progress, and the sidebar of a window that has just opened may
+// fill in its panes then. For that it lays out text too, of the page the
+// insertion point is on, with its header and footer; and a text can't be laid
+// out on two threads at once: Pages crashes, there and then or later on. By
+// hand nobody exports in the moment that a window opens, but a script that
+// opens a document to export it does. The sidebar waits until no export is
+// under way.
+static volatile int32_t IWSExports;
+
+@interface IWSExportedDocument : NSObject
+@end
+
+@implementation IWSExportedDocument
+
+- (BOOL)exportToPath:(id)path exporter:(id)exporter delegate:(id)delegate error:(NSError **)error
+{
+    OSAtomicIncrement32Barrier(&IWSExports);
+    @try {
+        return ZKOrig(BOOL, path, exporter, delegate, error);
+    }
+    @finally {
+        OSAtomicDecrement32Barrier(&IWSExports);
+    }
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSExportedDocument", "TSADocumentRoot");
+}
+
+@end
+
+@interface IWSPatientSidebar : NSObject
+@end
+
+@implementation IWSPatientSidebar
+
+// Put off the way the sidebar itself schedules it (p_setNeedsPaneUpdate), so
+// that a later request takes the place of this one, and closing the window
+// cancels it.
+- (void)p_updatePanes
+{
+    if (IWSExports > 0) {
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:_cmd object:nil];
+        [self performSelector:_cmd withObject:nil afterDelay:0.05 inModes:@[NSRunLoopCommonModes]];
+        return;
+    }
+    ZKOrig(void);
+}
+
++ (void)load
+{
+    IWSAddMethods("IWSPatientSidebar", "TMAInspectorViewController");
+}
+
+@end
 
 // The options of export are a record type of the app's dictionary, which
 // Cocoa reads a record with because the command names it. This plugin's

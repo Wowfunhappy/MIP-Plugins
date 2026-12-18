@@ -1,1 +1,0 @@
--- This library is its scripting definition: the dictionary of the app, with what iWorkScripting adds to it.
