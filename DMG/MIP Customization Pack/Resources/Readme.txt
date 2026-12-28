@@ -10,12 +10,17 @@ Overview
 List of Plugins
 ===============
 
+AggregateVolume
+---------------
+• Created by Wowfunhappy.
+• Makes it possible to change the volume of an "Aggregate Device" created in Audio MIDI Setup.
+
 ArchiveUtilityPlus
 ------------------
 • Created by Wowfunhappy.
 • Allows Archive Utility to expand more formats, including .7z and .rar archives.
 
-ColorfulSideBar
+ColorfulSidebar
 ---------------
 • Created by cvz and updated by Wowfunhappy.
 • Makes Finder's sidebar icons appear in color, as they do in Snow Leopard.
@@ -27,10 +32,16 @@ Goodbye
 • Created by Wowfunhappy with initial help from w0lfschild.
 • Automatically quit an application after its last window is closed.
 
-GreenFullScreen
+GreenFullscreen
 ---------------
 • Created by Wowfunhappy.
 • Replaces the green "+" button with a button to enter Full Screen, like on modern macOS.
+
+iWorkScripting
+--------------
+• Created by Wowfunhappy.
+• Greatly expands AppleScript support in Pages 5, Keynote 6 and Numbers 3.
+• To see what was added, open AppleScript Editor, choose File → Open Dictionary…, and pick Pages, Keynote or Numbers.
 
 KeynoteScrollPresentation
 -------------------------
@@ -69,6 +80,11 @@ SnowLeopardWindows
 • Created by Wowfunhappy.
 • Makes title bars and toolbars look as they did in Snow Leopard.
 • Restores Snow Leopard's close, minimize, and zoom buttons.
+
+WFHAutomator
+------------
+• Created by Wowfunhappy.
+• Fixes bugs in Automator.
 
 WFHCalendar
 -----------

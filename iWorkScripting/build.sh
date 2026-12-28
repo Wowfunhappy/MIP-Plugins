@@ -1,33 +1,38 @@
 #!/bin/bash
-# Builds build/iWorkScripting.bundle (x86_64: iWork is 64-bit only) and three
-# script libraries, build/Pages Scripting.scptd and so on.
-# To install, copy the bundle into /usr/share/mip/Bundles/ and the libraries
-# into /Library/Script Libraries/, then relaunch the iWork apps.
+# Builds build/iWorkScripting.bundle. It holds two binaries: iWorkScripting,
+# for every app (i386 + x86_64), and iWorkCommands, for Pages, Keynote and
+# Numbers (x86_64: iWork is 64-bit only).
+# To install, copy the bundle into /usr/share/mip/Bundles/, then relaunch the
+# iWork apps and any app that compiles scripts.
 set -e
 cd "$(dirname "$0")"
 
 NAME=iWorkScripting
-SUFFIX="Scripting"
 BUNDLE="build/$NAME.bundle"
 
 rm -rf build
 mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
 cp Info.plist "$BUNDLE/Contents/Info.plist"
-VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Info.plist)
 chmod 644 "$BUNDLE/Contents/Info.plist"
 
-FLAGS="-arch x86_64 -mmacosx-version-min=10.9 -Os -Wall -Wno-deprecated-declarations -I../ZKSwizzle"
+# C, and no frameworks but CoreFoundation, since every app loads it.
+clang -bundle -arch i386 -arch x86_64 -mmacosx-version-min=10.9 -Os -Wall -Wextra -Wno-unused-parameter \
+    -Wno-deprecated-declarations -I../AggregateVolume -framework CoreFoundation \
+    -o "$BUNDLE/Contents/MacOS/$NAME" \
+    Dictionary.c ../AggregateVolume/AVRebind.c
 
 # ZKSwizzle doesn't use ARC; the plugin does.
+FLAGS="-arch x86_64 -mmacosx-version-min=10.9 -Os -Wall -Wno-deprecated-declarations -I../ZKSwizzle"
 clang $FLAGS -fno-objc-arc -c -o build/ZKSwizzle.o ../ZKSwizzle/ZKSwizzle.m
 clang -bundle $FLAGS -fobjc-arc \
     -framework Cocoa \
-    -o "$BUNDLE/Contents/MacOS/$NAME" \
+    -o "$BUNDLE/Contents/MacOS/iWorkCommands" \
     *.m build/ZKSwizzle.o
 rm build/ZKSwizzle.o
 
 for APP in Pages Keynote Numbers; do
     # The app loads its additions from a bundle of its own inside this one.
+    # The apps that compile scripts read them from there as well.
     SUB="$BUNDLE/Contents/Resources/$APP.bundle/Contents"
     mkdir -p "$SUB/Resources"
     xmllint --xinclude --nonet Terminology/$APP.sdef > "$SUB/Resources/$APP.sdef"
@@ -45,41 +50,6 @@ for APP in Pages Keynote Numbers; do
 </dict>
 </plist>
 PLIST
-
-    # Scripts get the whole dictionary, the app's own and the additions, from
-    # a script library:  using terms from script "Pages Scripting"
-    # It is put together from the copy of the app that is installed here.
-    APPSDEF="/Applications/$APP.app/Contents/Resources/$APP.sdef"
-    if [ ! -f "$APPSDEF" ]; then
-        echo "$APP isn't in /Applications; not building $APP $SUFFIX.scptd"
-        continue
-    fi
-    LIBRARY="$APP $SUFFIX"
-    SCPTD="build/$LIBRARY.scptd"
-    osacompile -o "$SCPTD" Terminology/Library.applescript
-    xmllint --xinclude --nonet - > "$SCPTD/Contents/Resources/$LIBRARY.sdef" <<SDEF
-<?xml version="1.0" encoding="UTF-8"?>
-<dictionary title="$APP Terminology" xmlns:xi="http://www.w3.org/2003/XInclude">
-    <xi:include href="file://$APPSDEF" xpointer="xpointer(/dictionary/suite)"/>
-    <xi:include href="file://$PWD/Terminology/$APP.sdef" xpointer="xpointer(/dictionary/suite)"/>
-</dictionary>
-SDEF
-    cat > "$SCPTD/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CFBundleIdentifier</key>
-	<string>Wowfunhappy.$NAME.$APP.Library</string>
-	<key>CFBundleName</key>
-	<string>$LIBRARY</string>
-	<key>CFBundleShortVersionString</key>
-	<string>$VERSION</string>
-	<key>OSAScriptingDefinition</key>
-	<string>$LIBRARY.sdef</string>
-</dict>
-</plist>
-PLIST
 done
 
-echo "Built $BUNDLE and the script libraries"
+echo "Built $BUNDLE"

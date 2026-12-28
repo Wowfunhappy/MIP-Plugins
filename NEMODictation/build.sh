@@ -21,7 +21,7 @@ clang -arch x86_64 -mmacosx-version-min=10.9 -Os -Wall -Wextra \
     -framework Foundation -framework AudioToolbox -framework CoreAudio \
     -L Runtime/lib -lnemo_speech_asr_c \
     -Wl,-rpath,@executable_path/../lib \
-    -o "$BUNDLE/Contents/Resources/NEMO/bin/nemo-dictation-helper" Helper.m
+    -o "$BUNDLE/Contents/Resources/NEMO/bin/nemo-dictation-helper" Helper.m StreamingText.m
 CLANG=$(../tools/gc-clang.sh)
 "$CLANG" -bundle -arch x86_64 -mmacosx-version-min=10.9 -Os -Wall -Wextra \
     -Wno-unused-parameter -fobjc-gc -fno-objc-arc -framework Cocoa \

@@ -1,13 +1,21 @@
-Precompiled NeMo-Speech.cpp 0.3.1 Mavericks runtime, refreshed on 2026-12-07.
-The CLI and matching ASR C SDK (both built 11:54) are the tested packaged binaries
-from `/Users/Jonathan/Developer/nemo/MavericksSupport/dist/`. Automatic device
+Precompiled NeMo-Speech.cpp 0.3.1 Mavericks runtime. The CLI (2026-12-07)
+and ASR C SDK (2026-12-24) come from
+`/Users/Jonathan/Developer/nemo/MavericksSupport/dist/`. Automatic device
 selection uses a discrete GPU, else the CPU. OpenCL results were verified on a
 GeForce GTX TITAN Black and, when requested explicitly, Intel HD Graphics 5000.
 
 `lib/libnemo_speech_asr_c.dylib` is the packaged ASR C SDK, copied directly with
-its matching public header. No NEMO sources were compiled or modified, and the
-upstream build was not changed. `BuildInputs.json` records the packaged inputs
-and their SHA-256 hashes.
+its matching public header. `BuildInputs.json` records the packaged inputs
+and their SHA-256 hashes. The SDK adds a read-only C accessor for the same
+`Result::late_punctuation` field that the CLI already uses. Its value is
+owned by the result and belongs to the preceding phrase, even when delivered
+with a new interim or the final empty result.
+
+The adjacent Mavericks checkout already contains this change. To reproduce
+it on a matching checkout without the accessor, apply `late-punctuation.patch`
+with `git apply` from the NeMo root and run `MavericksSupport/build.sh`.
+Refresh the packaged SDK, header, build inputs and checksums together.
+The plugin build uses only the precompiled files here.
 
 The executable and SDK each contain their C++ runtime, CPU variants and OpenCL
 kernels. Their dynamic dependencies are Mavericks' system libraries/frameworks.

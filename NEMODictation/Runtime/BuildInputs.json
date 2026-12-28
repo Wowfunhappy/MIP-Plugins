@@ -1,7 +1,7 @@
 {
-  "snapshot_time": "2026-12-07T11:54:48.336262",
+  "snapshot_time": "2026-12-24T21:18:06.739357",
   "upstream_package": "/Users/Jonathan/Developer/nemo/MavericksSupport/dist",
-  "sdk": "Precompiled packaged ASR C SDK; no relinking or source compilation.",
+  "sdk": "Packaged Mavericks ASR C SDK rebuilt with late-punctuation.patch. CLI unchanged.",
   "files": [
     {
       "path": "bin/nemo-speech",
@@ -11,21 +11,21 @@
     },
     {
       "path": "lib/libnemo_speech_asr_c.dylib",
-      "sha256": "99507d77c2dff9f0761382854e77e7d3e53e51d493d546562dbe903b1f6ff6f9",
-      "size": 9588880,
-      "mtime": 1796662463.0
+      "sha256": "73920e7084d0855c2bfeec58576104b238b61042f8309cd544f2481e22188062",
+      "size": 9588968,
+      "mtime": 1798165070.0
     },
     {
       "path": "include/nemo_speech/asr.h",
-      "sha256": "bd0b853aadd2b6256ce9e0ce92e37fd65cc4ec55464f9be529a4cf4776f1f111",
-      "size": 15285,
-      "mtime": 1796661871.0
+      "sha256": "1654dfc52f76780b7f5f1bf1c6a1ecec22c9157a15c285cc3a1aca066f92765e",
+      "size": 15626,
+      "mtime": 1798165066.0
     },
     {
       "path": "SDK-NOTICES.txt",
       "sha256": "b29de044696246c127e3b315f4592f380fe273c220cc5563702752d616040e7e",
       "size": 75894,
-      "mtime": 1796662464.0
+      "mtime": 1798165070.0
     }
   ]
 }

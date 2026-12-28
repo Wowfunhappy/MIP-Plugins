@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ./build.sh
+clang -arch x86_64 -mmacosx-version-min=10.9 -Wall -Wextra -fobjc-arc -framework Foundation \
+    -o build/StreamingTextTests tests/StreamingText.m StreamingText.m
+./build/StreamingTextTests
 python - <<'PY'
 import struct
 p='/System/Library/Input Methods/DictationIM.app/Contents/MacOS/DictationIM'
@@ -51,6 +54,8 @@ for model in ('english','multilingual'):
         results=[json.loads(l) for l in open('build/'+model+'-'+mode+'.jsonl')]
         finals=[r['text'] for r in results if r['event']=='final']
         assert finals and 'ask not what your country can do for you' in ' '.join(finals).lower(), (model, mode, finals)
+        if (model,mode)==('english','stream'):
+            assert 'for you. ask what' in ' '.join(finals).lower(), finals
         # This low-latency multilingual stream can emit no marks on JFK even
         # with punctuation enabled. Require marks where the fixture emits them;
         # the adapter test separately verifies punctuation survives insertion.
@@ -60,7 +65,7 @@ for model in ('english','multilingual'):
         if mode=='stream': assert any(r['event']=='hypothesis' for r in results)
         print('Bundled '+model+' '+mode+' recognition and text formatting: PASS')
 finals=[json.loads(l)['text'] for l in open('build/english-cpu-stream.jsonl') if json.loads(l)['event']=='final']
-assert 'ask not what your country can do for you' in ' '.join(finals).lower(), finals
+assert 'ask not what your country can do for you. ask what' in ' '.join(finals).lower(), finals
 print('CPU-only english stream recognition: PASS')
 PYTEST
 fi

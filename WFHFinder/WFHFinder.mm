@@ -8,6 +8,8 @@
 //     the tab bar's +) open to the folder you're looking at, when there is one.
 //  3. A spinner shows over the file view while a folder takes more than half
 //     a second to load.
+//  4. In Cover Flow, the list under the Cover Flow pane keeps its whole
+//     scroll view (header, scroll bar) when the window gets shorter.
 //
 //  1. Applications. Finder decides what a drop does in a C++ function
 //     (0x1000c8398 in the unslid binary; the drop-kind enum it returns is
@@ -49,6 +51,31 @@
 //     the scrolling document view: inside it the spinner would be centred on
 //     the whole content and scroll with it. It ignores the mouse, and goes
 //     away when the load ends.
+//
+//  4. Cover Flow list. In Cover Flow the file view is a TFlowSplitView
+//     holding TFlowViewController's -flowView (Cover Flow, on top) and
+//     -listContainerView (below), which the list's scroll view fills.
+//     Finder's limits: Cover Flow is at least
+//     +[TFlowSplitView flowViewMinHeight] (180), and the list at least the
+//     controller's -minimumViewSize height less that (308 - 180 = 128); the
+//     divider can't be dragged past either. Finder's -adjustSubviews keeps
+//     the Cover Flow height and gives the list the rest, and makes room for
+//     the list's minimum only if the list was already below it before the
+//     resize. So when the window loses more height in one step than the list
+//     has above its minimum (leaving full screen, zooming, a quick drag of
+//     the window's edge), the list's container gets a negative height. AppKit
+//     stops shrinking the scroll view at zero, and when the next layout gives
+//     the list its 128 points, the scroll view grows by the whole difference:
+//     it ends up taller than its container, its top (column headers, the top
+//     of the scroll bar) behind the Cover Flow pane, and stays too tall by
+//     that much when the window grows again.
+//     WFH Finder replaces -adjustSubviews with the same layout checked
+//     against the new height: Cover Flow keeps its height while the list
+//     gets at least its minimum, and otherwise shrinks to leave the list
+//     exactly that (the result Finder's next layout pass reaches). As in
+//     Finder, Cover Flow stays at the smaller height when the window grows
+//     again, and Finder saves it as the Cover Flow height for new windows.
+//     The scroll view is also put back to the container's size if it isn't.
 //
 //  TFENode (Finder's handle on a node) is a C++ class holding an
 //  OpaqueNodeRef: copying it retains (CopyNodeRef), destroying it releases
@@ -314,6 +341,81 @@ static char kSpinnerKey;            // associated object: a container's spinner
 
 @end
 
+#pragma mark - Cover Flow list
+
+@protocol WFHFlowViewController
+- (NSView *)flowView;
+- (NSView *)listContainerView;
+- (NSSize)minimumViewSize;
+@end
+
+@protocol WFHFlowSplitViewClass
++ (CGFloat)flowViewMinHeight;
+@end
+
+// The Cover Flow view's height in a split view of the given height: its
+// current height, at least flowMin, as long as that leaves the list at least
+// listMin; otherwise whatever leaves the list listMin (never below zero).
+static CGFloat WFHFlowHeight(CGFloat splitHeight, CGFloat currentFlowHeight, CGFloat flowMin, CGFloat listMin)
+{
+    return MAX(MIN(MAX(currentFlowHeight, flowMin), splitHeight - listMin), 0);
+}
+
+// TFlowSplitView
+@interface WFHFinder_FlowSplitView : NSObject
+@end
+
+@implementation WFHFinder_FlowSplitView
+
+- (void)adjustSubviews
+{
+    NSSplitView *split = (NSSplitView *)self;
+    id controller = [split delegate];
+    NSView *flow = nil, *list = nil;
+    if ([controller respondsToSelector:@selector(flowView)]
+        && [controller respondsToSelector:@selector(listContainerView)]
+        && [controller respondsToSelector:@selector(minimumViewSize)]) {
+        flow = [(id<WFHFlowViewController>)controller flowView];
+        list = [(id<WFHFlowViewController>)controller listContainerView];
+    }
+    if (!flow || !list || [flow superview] != split || [list superview] != split) {
+        ZKOrig(void);
+        return;
+    }
+
+    CGFloat flowMin = [(Class<WFHFlowSplitViewClass>)objc_getClass("TFlowSplitView") flowViewMinHeight];
+    CGFloat listMin = [(id<WFHFlowViewController>)controller minimumViewSize].height - flowMin;
+    NSSize size = [split frame].size;
+    CGFloat flowHeight = WFHFlowHeight(size.height, NSHeight([flow frame]), flowMin, listMin);
+    [flow setFrame:NSMakeRect(0, 0, size.width, flowHeight)];
+    [list setFrame:NSMakeRect(0, flowHeight, size.width, MAX(size.height - flowHeight, 0))];
+
+    // Finder sets the list's scroll view to fill its container
+    // (-[TFlowViewController viewLoaded]); autoresizing keeps it so.
+    NSRect bounds = [list bounds];
+    for (NSView *view in [list subviews]) {
+        if ([view isKindOfClass:[NSScrollView class]] && !NSEqualRects([view frame], bounds)) [view setFrame:bounds];
+    }
+}
+
+@end
+
+static void WFHInstallCoverFlowLayout(void)
+{
+    Class split = objc_getClass("TFlowSplitView");
+    Class controller = objc_getClass("TFlowViewController");
+    if (split && controller && [split isSubclassOfClass:[NSSplitView class]]
+        && class_getInstanceMethod(split, @selector(adjustSubviews))
+        && class_getClassMethod(split, @selector(flowViewMinHeight))
+        && class_getInstanceMethod(controller, @selector(flowView))
+        && class_getInstanceMethod(controller, @selector(listContainerView))
+        && class_getInstanceMethod(controller, @selector(minimumViewSize))) {
+        _ZKSwizzle(objc_getClass("WFHFinder_FlowSplitView"), split);
+    } else {
+        NSLog(@"WFH Finder: Finder's Cover Flow classes aren't as expected; Cover Flow layout unchanged.");
+    }
+}
+
 #pragma mark - Setup
 
 static BOOL WFHResolveNodeFunctions(void)
@@ -346,6 +448,8 @@ static void WFHFinderInit(void)
         } else {
             NSLog(@"WFH Finder: Finder's container class isn't as expected; no loading spinner.");
         }
+
+        WFHInstallCoverFlowLayout();
 
         Class global = objc_getClass("TGlobalWindowController");
         Class browser = objc_getClass("TBrowserWindowController");

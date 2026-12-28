@@ -1,9 +1,10 @@
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
+#import "WFHAutomator.h"
 
 // Automator Launcher is a single, system-wide process. Every Automator Runner
 // checks in with it over Distributed Objects before its workflow is allowed to
-// run, so one stuck Launcher stops every workflow on the machine. This plugin
+// run, so one stuck Launcher stops every workflow on the machine. This file
 // fixes the two ways it stops working.
 //
 // The deadlock. The Launcher's -[AMLauncher workflowRunner...] callbacks arrive
@@ -56,10 +57,9 @@
 //   Verbose (bool, default NO)
 //     Log each deferred callback to the system log (view in Console).
 // Example:
-//   defaults write Wowfunhappy.AutomatorLauncherDeadlockFix Verbose -bool YES
+//   defaults write Wowfunhappy.WFHAutomator Verbose -bool YES
 
-static NSString *const kPrefsAppID = @"Wowfunhappy.AutomatorLauncherDeadlockFix";
-static NSString *const kTargetBundleID = @"com.apple.Automator-Launcher";
+static NSString *const kPrefsAppID = @"Wowfunhappy.WFHAutomator";
 
 #pragma mark - Preferences
 
@@ -79,7 +79,7 @@ static BOOL verboseLogging(void) {
 }
 
 static void noteException(NSException *exception, SEL selector) {
-	NSLog(@"[AutomatorLauncherDeadlockFix] caught %@ out of -[AMLauncher %@]: %@",
+	NSLog(@"[WFHAutomator] caught %@ out of -[AMLauncher %@]: %@",
 		[exception name], NSStringFromSelector(selector), [exception reason]);
 }
 
@@ -91,7 +91,7 @@ static dispatch_queue_t deferralQueue(void) {
 	static dispatch_queue_t queue;
 	static dispatch_once_t onceToken;
 	dispatch_once(&onceToken, ^{
-		queue = dispatch_queue_create("Wowfunhappy.AutomatorLauncherDeadlockFix.callbacks", NULL);
+		queue = dispatch_queue_create("Wowfunhappy.WFHAutomator.callbacks", NULL);
 	});
 	return queue;
 }
@@ -116,7 +116,7 @@ static IMP originalImplementation(SEL selector) {
 
 static void noteDeferral(SEL selector) {
 	if (verboseLogging())
-		NSLog(@"[AutomatorLauncherDeadlockFix] -[AMLauncher %@] arrived on the main "
+		NSLog(@"[WFHAutomator] -[AMLauncher %@] arrived on the main "
 			@"thread; running it on the deferral queue", NSStringFromSelector(selector));
 }
 
@@ -190,13 +190,13 @@ static BOOL hookMethod(Class launcherClass, const char *name, const char *expect
 	SEL selector = sel_getUid(name);
 	Method method = class_getInstanceMethod(launcherClass, selector);
 	if (!method) {
-		NSLog(@"[AutomatorLauncherDeadlockFix] -[AMLauncher %s] not found; left alone", name);
+		NSLog(@"[WFHAutomator] -[AMLauncher %s] not found; left alone", name);
 		return NO;
 	}
 
 	const char *types = method_getTypeEncoding(method);
 	if (!types || strcmp(types, expectedTypes) != 0) {
-		NSLog(@"[AutomatorLauncherDeadlockFix] -[AMLauncher %s] has signature \"%s\", "
+		NSLog(@"[WFHAutomator] -[AMLauncher %s] has signature \"%s\", "
 			@"expected \"%s\"; left alone", name, types ? types : "(none)", expectedTypes);
 		return NO;
 	}
@@ -256,7 +256,7 @@ static BOOL installDistantObjectHook(void) {
 
 	const char *types = method_getTypeEncoding(isEqual);
 	if (!types || strcmp(types, "c24@0:8@16") != 0) {
-		NSLog(@"[AutomatorLauncherDeadlockFix] -[NSDistantObject isEqual:] has signature "
+		NSLog(@"[WFHAutomator] -[NSDistantObject isEqual:] has signature "
 			@"\"%s\", expected \"c24@0:8@16\"; left alone", types ? types : "(none)");
 		return NO;
 	}
@@ -274,7 +274,7 @@ static TerminateIMP gOriginalTerminate = NULL;
 static void replacementTerminate(id self, SEL _cmd, id sender) {
 	if (boolPref(CFSTR("KeepResident"), YES)) {
 		if (verboseLogging())
-			NSLog(@"[AutomatorLauncherDeadlockFix] staying resident instead of quitting");
+			NSLog(@"[WFHAutomator] staying resident instead of quitting");
 		return;
 	}
 	if (gOriginalTerminate)
@@ -290,7 +290,7 @@ static void installResidencyHook(void) {
 
 #pragma mark - Entry point
 
-static BOOL installForCurrentProcess(void) {
+BOOL WFHInstallLauncherFix(void) {
 	Class launcherClass = objc_getClass("AMLauncher");
 	if (!launcherClass)
 		return NO;
@@ -319,40 +319,9 @@ static BOOL installForCurrentProcess(void) {
 
 	installResidencyHook();
 
-	NSLog(@"[AutomatorLauncherDeadlockFix] guarding %d of 8 AMLauncher callbacks against "
+	NSLog(@"[WFHAutomator] guarding %d of 8 AMLauncher callbacks against "
 		@"main-thread delivery; connectionDied: guard %@; dead-connection comparisons %@",
 		hooked, guarded ? @"installed" : @"unavailable",
 		comparisons ? @"answered locally" : @"unavailable");
 	return YES;
 }
-
-@interface AutomatorLauncherDeadlockFix : NSObject
-@end
-
-@implementation AutomatorLauncherDeadlockFix
-
-+ (void)tryInstall:(NSNumber *)attemptsRemaining {
-	if (installForCurrentProcess())
-		return;
-
-	NSInteger remaining = [attemptsRemaining integerValue];
-	if (remaining <= 0) {
-		NSLog(@"[AutomatorLauncherDeadlockFix] AMLauncher not found; workflow launching "
-			@"is unchanged");
-		return;
-	}
-	[self performSelector:@selector(tryInstall:)
-		withObject:[NSNumber numberWithInteger:remaining - 1]
-		afterDelay:1.0];
-}
-
-+ (void)load {
-	if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:kTargetBundleID])
-		return;
-
-	// AMLauncher lives in the Launcher's own binary and is present at startup,
-	// so this normally succeeds on the first attempt.
-	[self tryInstall:[NSNumber numberWithInteger:5]];
-}
-
-@end

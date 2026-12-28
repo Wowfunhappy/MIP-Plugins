@@ -47,7 +47,7 @@ static void TestPopup(id self, SEL selector, NSMenu *menu, NSEvent *event, NSVie
 {
     if (gStyledRequest) {
         assert(gStyledMenu == menu);
-        assert([menu numberOfItems] == 1);
+        assert([menu numberOfItems] == 2 && [[menu itemAtIndex:1] isSeparatorItem]);
         assert([[[menu itemAtIndex:0] title] isEqual:@"Open"]);
     }
     else assert([menu numberOfItems] == 4); // Ordinary Finder menu is untouched.
@@ -219,67 +219,131 @@ static void TestMenuRowGeometry(const void *image, void *(*findSymbol)(const voi
 
 #include "RenderedMenuTests.inc"
 
+@interface TShareKitMenuController : NSObject <NSMenuDelegate> @end
+@implementation TShareKitMenuController @end
+@interface TOpenWithMenuController : NSObject <NSMenuDelegate> @end
+@implementation TOpenWithMenuController @end
+
+static NSMenuItem *TestAddItem(NSMenu *menu, NSString *title, NSString *action)
+{
+    return [menu addItemWithTitle:title action:action ? NSSelectorFromString(action) : NULL keyEquivalent:@""];
+}
+
+static NSMenuItem *TestAddSubmenu(NSMenu *menu, NSString *title, NSString *action, id filler)
+{
+    NSMenuItem *item = TestAddItem(menu, title, action);
+    NSMenu *submenu = [[[NSMenu alloc] initWithTitle:title] autorelease];
+    [submenu setDelegate:filler];
+    [item setSubmenu:submenu];
+    return item;
+}
+
+static NSString *TestMenuTitles(NSMenu *menu)
+{
+    NSMutableArray *titles = [NSMutableArray array];
+    for (NSMenuItem *item in [menu itemArray]) [titles addObject:[item isSeparatorItem] ? @"-" : [item title]];
+    return [titles componentsJoinedByString:@"|"];
+}
+
+// A menu in Finder's own order, with localized titles, the commands that are
+// not offered for stack items, and Option-key alternates.
+static void TestMenuContents(void)
+{
+    id share = [[[TShareKitMenuController alloc] init] autorelease];
+    id openWith = [[[TOpenWithMenuController alloc] init] autorelease];
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    NSMenuItem *open = TestAddItem(menu, @"Ouvrir", @"cmdOpen:");
+    [TestAddItem(menu, @"Ouvrir dans un onglet", @"cmdOpen:") setAlternate:YES];
+    NSMenuItem *with = TestAddSubmenu(menu, @"Ouvrir avec", nil, openWith);
+    [TestAddSubmenu(menu, @"Toujours ouvrir avec", nil, openWith) setAlternate:YES];
+    TestAddItem(menu, @"Afficher dans le dossier", @"cmdShowInEnclosingFolder:");
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *trash = TestAddItem(menu, @"Placer dans la corbeille", @"cmdMoveToTrash:");
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *info = TestAddItem(menu, @"Lire les informations", @"cmdShowStaticInfo:");
+    [TestAddItem(menu, @"Inspecteur", @"cmdShowInspector:") setAlternate:YES];
+    TestAddItem(menu, @"Compresser", @"cmdArchive:");
+    TestAddItem(menu, @"Dupliquer", @"cmdDuplicate:");
+    TestAddItem(menu, @"Alias", @"cmdMakeAlias:");
+    NSMenuItem *look = TestAddItem(menu, @"Coup d’œil sur « a »", @"cmdQuickLook:");
+    [TestAddItem(menu, @"Diaporama", @"cmdSlideshow:") setAlternate:YES];
+    NSMenuItem *shareItem = TestAddSubmenu(menu, @"Partager", nil, share);
+    [menu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *copy = TestAddItem(menu, @"Copier « a »", @"copy:");
+    [menu addItem:[NSMenuItem separatorItem]];
+    TestAddItem(menu, @"Présentation", @"cmdToggleViewOptions:");
+    TestAddItem(menu, @"Nettoyer", @"cmdCleanUpSelection:");
+    TestAddSubmenu(menu, @"Étiquettes", @"cmdSetLabel:", nil);
+    WFHDockArrangeMenu(menu);
+    assert([TestMenuTitles(menu) isEqual:@"Ouvrir|Ouvrir avec|-|Placer dans la corbeille|-|"
+        "Lire les informations|Coup d’œil sur « a »|Partager|-|Copier « a »|-"]);
+    // The items are Finder's own, still attached to the submenus it fills and
+    // still carrying its commands.
+    assert([menu itemAtIndex:0] == open && [menu itemAtIndex:1] == with && [menu itemAtIndex:3] == trash);
+    assert([menu itemAtIndex:5] == info && [menu itemAtIndex:6] == look && [menu itemAtIndex:7] == shareItem);
+    assert([menu itemAtIndex:9] == copy);
+    assert([[with submenu] supermenu] == menu && [[with submenu] delegate] == openWith);
+    assert([[shareItem submenu] supermenu] == menu && [[shareItem submenu] delegate] == share);
+    assert([open action] == NSSelectorFromString(@"cmdOpen:") && ![open target]);
+    assert([trash action] == NSSelectorFromString(@"cmdMoveToTrash:") && [copy action] == @selector(copy:));
+
+    // Quick Look must reach the stack, never Finder's preview panel.
+    assert([look action] == @selector(quickLookStackItem:) && [look target] == [WFHDockMenuHooks class]);
+    [menu update];
+    assert([look isEnabled] && !WFHDockTakeQuickLookChoice());
+    [NSApplication sharedApplication];
+    [menu performActionForItemAtIndex:6];
+    assert(WFHDockTakeQuickLookChoice() && !WFHDockTakeQuickLookChoice());
+    [menu performActionForItemAtIndex:6];
+    WFHDockBeginMenuStyling(@{});
+    assert(!WFHDockTakeQuickLookChoice()); // A choice never carries over to another menu.
+    WFHDockEndMenuStyling();
+
+    // Only commands that show or ask something in Finder bring it forward.
+    NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
+    NSString *file = [folder stringByAppendingPathComponent:@"a.txt"], *link = [folder stringByAppendingPathComponent:@"link"];
+    NSString *unknown = [folder stringByAppendingPathComponent:@"a.wfhdock-no-such-type"];
+    NSFileManager *files = [NSFileManager defaultManager];
+    assert([files createDirectoryAtPath:folder withIntermediateDirectories:NO attributes:nil error:NULL]);
+    assert([@"a" writeToFile:file atomically:NO encoding:NSUTF8StringEncoding error:NULL]);
+    const UInt8 noText[] = { 0, 1, 0xff, 0xfe, 0, 2 };
+    assert([[NSData dataWithBytes:noText length:sizeof noText] writeToFile:unknown atomically:NO]);
+    assert([files createSymbolicLinkAtPath:link withDestinationPath:folder error:NULL]);
+    SEL openAction = [open action], trashAction = [trash action];
+    assert(WFHDockCommandNeedsFinder(openAction, folder) && WFHDockCommandNeedsFinder(openAction, link));
+    assert(WFHDockCommandNeedsFinder(openAction, unknown) && !WFHDockCommandNeedsFinder(openAction, file));
+    assert(!WFHDockCommandNeedsFinder(openAction, @"/Applications/Calculator.app"));
+    assert(!WFHDockCommandNeedsFinder(trashAction, file) && !WFHDockCommandNeedsFinder(trashAction, folder));
+    assert([files setAttributes:@{NSFileImmutable: @YES} ofItemAtPath:file error:NULL]);
+    assert(WFHDockCommandNeedsFinder(trashAction, file));
+    assert([files setAttributes:@{NSFileImmutable: @NO} ofItemAtPath:file error:NULL]);
+    assert([files removeItemAtPath:folder error:NULL]);
+    assert(WFHDockCommandNeedsFinder([info action], @"/etc/hosts") && !WFHDockCommandNeedsFinder(NULL, @"/etc/hosts"));
+    assert(!WFHDockCommandNeedsFinder([look action], @"/etc") && !WFHDockCommandNeedsFinder([copy action], @"/etc"));
+    assert(WFHDockCommandNeedsFinder(NSSelectorFromString(@"cmdOpenWithOther:"), @"/etc/hosts"));
+    assert(WFHDockCommandNeedsFinder(NSSelectorFromString(@"cmdShare:"), @"/etc/hosts"));
+
+    // Finder leaves out what does not apply. The only separator
+    // left at the end is the one for Services.
+    NSMenu *few = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    TestAddItem(few, @"Get Info", @"cmdShowStaticInfo:");
+    TestAddItem(few, @"Eject", @"cmdEject:");
+    TestAddItem(few, @"Open", @"cmdOpen:");
+    WFHDockArrangeMenu(few);
+    assert([TestMenuTitles(few) isEqual:@"Open|-|Get Info|-"]);
+    few = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+    TestAddItem(few, @"Copy", @"copy:");
+    WFHDockArrangeMenu(few);
+    assert([TestMenuTitles(few) isEqual:@"Copy|-"]);
+    puts("WFHDock: menu contents, order, Finder command ownership and Quick Look routing checks passed.");
+}
+
 static void TestMenuPresentation(void)
 {
     assert(NSApplicationLoad());
     assert(!strcmp(method_getTypeEncoding(class_getClassMethod([NSMenu class], @selector(popUpContextMenu:withEvent:forView:))),
                    method_getTypeEncoding(class_getClassMethod([WFHDockMenuHooks class], @selector(popUpContextMenu:withEvent:forView:)))));
-    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
-    [menu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *open = [menu addItemWithTitle:@"Open" action:@selector(cmdOpen:) keyEquivalent:@""];
-    [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItemWithTitle:@"Afficher les options de présentation" action:NSSelectorFromString(@"cmdToggleViewOptions:") keyEquivalent:@""];
-    [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItemWithTitle:@"Nettoyer" action:NSSelectorFromString(@"cmdCleanUp:") keyEquivalent:@""];
-    [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItemWithTitle:@"Nettoyer la sélection" action:NSSelectorFromString(@"cmdCleanUpSelection:") keyEquivalent:@""];
-    NSMenuItem *alternateCleanUp = [menu addItemWithTitle:@"Nettoyer par nom"
-        action:NSSelectorFromString(@"cmdCleanUpByName:") keyEquivalent:@""];
-    [alternateCleanUp setHidden:YES];
-    [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItemWithTitle:@"Présentation" action:NSSelectorFromString(@"cmdViewAsSubmenu:") keyEquivalent:@""];
-    [menu addItemWithTitle:@"Ranger" action:NSSelectorFromString(@"cmdArrange:") keyEquivalent:@""];
-    [menu addItemWithTitle:@"Trier par nom" action:NSSelectorFromString(@"cmdSortByName:") keyEquivalent:@""];
-    [menu addItemWithTitle:@"Maintenir rangé" action:NSSelectorFromString(@"cmdKeepArrangedBy:") keyEquivalent:@""];
-    [menu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *hidden = [menu addItemWithTitle:@"Hidden alternate" action:@selector(cmdOpen:) keyEquivalent:@""];
-    [hidden setHidden:YES];
-    [menu addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *copy = [menu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@""];
-    [menu addItem:[NSMenuItem separatorItem]];
-    WFHDockFilterMenu(menu);
-    assert([menu numberOfItems] == 4 && [menu itemAtIndex:0] == open);
-    assert([[menu itemAtIndex:1] isSeparatorItem] && [menu itemAtIndex:2] == hidden && [menu itemAtIndex:3] == copy);
-
-    // Finder can represent layout commands as actionless submenu headings.
-    // Preserve real file commands in mixed groups and unpopulated Services.
-    NSMenu *groups = [[[NSMenu alloc] initWithTitle:@""] autorelease];
-    NSMenuItem *groupOpen = [groups addItemWithTitle:@"Open" action:@selector(cmdOpen:) keyEquivalent:@""];
-    [groups addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *viewGroup = [groups addItemWithTitle:@"Présentation" action:NULL keyEquivalent:@""];
-    NSMenu *views = [[[NSMenu alloc] initWithTitle:@""] autorelease];
-    [views addItemWithTitle:@"Icônes" action:NSSelectorFromString(@"cmdViewAsIcons:") keyEquivalent:@""];
-    [views addItemWithTitle:@"Liste" action:NSSelectorFromString(@"cmdSwitchView:") keyEquivalent:@""];
-    [viewGroup setSubmenu:views];
-    NSMenuItem *sortGroup = [groups addItemWithTitle:@"Organiser" action:NULL keyEquivalent:@""];
-    NSMenu *sorts = [[[NSMenu alloc] initWithTitle:@""] autorelease];
-    [sorts addItemWithTitle:@"Nom" action:NSSelectorFromString(@"cmdArrangeByName:") keyEquivalent:@""];
-    [sorts addItemWithTitle:@"Type" action:NSSelectorFromString(@"cmdKeepArrangedByKind:") keyEquivalent:@""];
-    [sortGroup setSubmenu:sorts];
-    [groups addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *fileGroup = [groups addItemWithTitle:@"Actions" action:NULL keyEquivalent:@""];
-    NSMenu *files = [[[NSMenu alloc] initWithTitle:@""] autorelease];
-    [files addItemWithTitle:@"Date" action:NSSelectorFromString(@"cmdSortByDate:") keyEquivalent:@""];
-    [files addItem:[NSMenuItem separatorItem]];
-    NSMenuItem *fileCopy = [files addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@""];
-    [fileGroup setSubmenu:files];
-    NSMenuItem *servicesGroup = [groups addItemWithTitle:@"Services" action:NULL keyEquivalent:@""];
-    [servicesGroup setSubmenu:[[[NSMenu alloc] initWithTitle:@""] autorelease]];
-    WFHDockFilterMenu(groups);
-    assert([groups numberOfItems] == 4 && [groups itemAtIndex:0] == groupOpen);
-    assert([[groups itemAtIndex:1] isSeparatorItem] && [groups itemAtIndex:2] == fileGroup &&
-        [groups itemAtIndex:3] == servicesGroup);
-    assert([files numberOfItems] == 1 && [files itemAtIndex:0] == fileCopy);
+    TestMenuContents();
 
     NSMenu *popup = [[[NSMenu alloc] initWithTitle:@""] autorelease];
     [popup addItemWithTitle:@"Open" action:@selector(cmdOpen:) keyEquivalent:@""];
@@ -381,6 +445,13 @@ static void TestMenuPresentation(void)
     void *mip = dlopen("/usr/share/mip/loader.dylib", RTLD_NOW | RTLD_GLOBAL);
     if (mip) {
         assert(WFHDockInstallMenuStyling());
+        // The native threshold lists a few services inline. Only this popup lowers it.
+        NSInteger servicesMinimum = gOriginalServicesSubmenuMinimum();
+        assert(servicesMinimum > 1 && servicesMinimum < 100);
+        assert(WFHDockServicesSubmenuMinimum() == servicesMinimum);
+        WFHDockBeginMenuStyling(request); gStyledMenu = popup;
+        assert(WFHDockServicesSubmenuMinimum() == 1);
+        gStyledMenu = nil; WFHDockEndMenuStyling();
         WFHDockMenuRef lateServices = NULL;
         assert(create(0, 0xc0, &lateServices) == noErr);
         assert(!gNativeMenuIsDark(lateServices));

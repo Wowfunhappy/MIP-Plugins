@@ -283,6 +283,11 @@ NEMO_SPEECH_ASR_API void nemo_speech_asr_stream_close(nemo_speech_asr_stream* st
 // per-result.
 
 NEMO_SPEECH_ASR_API bool nemo_speech_asr_result_is_final(const nemo_speech_asr_result* result);
+// Mavericks extension: UTF-8 punctuation for the previous streaming final.
+// May arrive on an interim or final, including at stream finish. Append once
+// to that previous text. Returns "" when absent (including a null result).
+NEMO_SPEECH_ASR_API const char*
+nemo_speech_asr_result_late_punctuation(const nemo_speech_asr_result* result);
 // Seconds of audio decoded so far, excluding audio buffered as lookahead; the
 // whole input duration on the end-of-stream result.
 NEMO_SPEECH_ASR_API float nemo_speech_asr_result_audio_processed(

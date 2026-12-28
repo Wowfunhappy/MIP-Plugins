@@ -1,9 +1,72 @@
-# AutomatorLauncherDeadlockFix
+# WFH Automator
 
-A SIMBL plugin that stops Automator workflows from hanging forever when two of
-them start at the same time.
+A MIP plugin with two fixes for Automator on OS X 10.9.5:
 
-## The problem
+- **Show in Finder shows your file.** Right-click a file in an action's Results
+  and choose Show in Finder, and Finder reveals that file instead of the action.
+- **Workflows don't hang when several start at once.** Two workflows starting at
+  the same time can otherwise stop every workflow on the machine until
+  Automator Launcher is killed.
+
+The first is in `ResultsFix.m` and runs in Automator, the second is in
+`LauncherFix.m` and runs in Automator Launcher. `WFHAutomator.m` installs the one
+that belongs to the app it is loaded into.
+
+## Building & installing
+
+```
+./Build.sh
+sudo ditto build/WFHAutomator.bundle /usr/share/mip/Bundles/WFHAutomator.bundle
+killall "Automator Launcher"
+```
+
+`Build.sh` only builds, into `build/WFHAutomator.bundle`. Quit and reopen
+Automator to load the plugin there. MIP loads it into Automator Launcher when the
+Launcher starts, and the next workflow starts it again after `killall`. No log
+out is needed.
+
+## Show in Finder
+
+### The problem
+
+The Results pane of an action has no contextual menu. A right-click on a result
+travels up the responder chain to `-[AMActionView rightMouseDown:]`, which pops up
+the menu of the whole action, and Show in Finder in that menu always reveals the
+action's own bundle in `/System/Library/Automator`.
+
+### How it works
+
+The plugin works out which results are under a right-click and, while the menu is
+up, has `-[AMActionView showInFinder:]` reveal those.
+
+* It works for any kind of file or folder, in the icon and the list view.
+* Clicking a result that is part of a selection reveals the whole selection.
+* If the file has been moved or deleted, Automator beeps.
+* Results that are not files, such as text, leave the menu to the action. So do
+  right-clicks elsewhere on the action, and Action > Show in Finder in the menu
+  bar.
+* Results that only another app can turn into a file, such as the `document file`
+  references that AppleScripts get from Finder, count as not being files.
+* The plugin does not change the text view of the Results pane.
+
+Both methods are swapped only if they have the signatures the replacements are
+written for.
+
+### Verifying
+
+```
+./tests/run.sh
+```
+
+The tests show a workflow in Automator.framework's own views, in a window that is
+never on screen, and right-click the results. They cover paths, file URLs,
+aliases and text, results that are not files, missing files, selections, a
+filtered list, the action's header and the menu bar command. With `WFH_STOCK=1`
+set, `build/RuntimeTests` leaves the plugin out, and the checks for files fail.
+
+## Simultaneous workflows
+
+### The problem
 
 `automator "Some.workflow"` involves three processes, not one: the `automator`
 command, an `Automator Runner` spawned for that run, and `Automator Launcher` —
@@ -33,9 +96,9 @@ Either way the Launcher is gone or wedged, every later run blocks in
 `Automator Runner` processes pile up — dozens of them, for days — until
 something kills the Launcher. Workflows queued behind it never run at all.
 
-## How it works
+### How it works
 
-The plugin is injected into `Automator Launcher` and does four things:
+In Automator Launcher, the plugin does four things:
 
 * **Keeps the callbacks off the main thread.** Each `workflowRunner...` callback
   is forwarded straight to the original implementation when it arrives on a
@@ -46,7 +109,7 @@ The plugin is injected into `Automator Launcher` and does four things:
 * **Answers dead-connection comparisons locally.** `-removeObject:` compares the
   stored dictionaries with `-isEqual:`, which for a distant object means a round
   trip over the connection that just died. Two proxies that are the same object
-  are now equal without asking, and a proxy whose connection has gone is equal
+  are equal without asking, and a proxy whose connection has gone is equal
   to nothing. The dead Runner's entry is found by identity and taken out, so
   nothing is raised and no stale "still running" entry is left behind in the
   menu.
@@ -67,19 +130,7 @@ with arguments it cannot read.
 The resident Launcher is a background app with no menu bar item or Dock icon
 while it is idle.
 
-## Building & installing
-
-```
-./Build.sh
-sudo ditto build/AutomatorLauncherDeadlockFix.bundle /usr/share/mip/Bundles/AutomatorLauncherDeadlockFix.bundle
-killall "Automator Launcher"
-```
-
-`Build.sh` only builds, into `build/AutomatorLauncherDeadlockFix.bundle`. MIP
-loads the plugin into Automator Launcher when the Launcher starts, and the next
-workflow starts it again after `killall`. No log out is needed.
-
-## Configuration
+### Configuration
 
 All optional, read from this plugin's own preference domain:
 
@@ -89,10 +140,10 @@ All optional, read from this plugin's own preference domain:
 | `Verbose`      | bool | `NO`    | Log each deferred callback to the system log (view in Console). |
 
 ```
-defaults write Wowfunhappy.AutomatorLauncherDeadlockFix Verbose -bool YES
+defaults write Wowfunhappy.WFHAutomator Verbose -bool YES
 ```
 
-## Verifying
+### Verifying
 
 Three bursts of ten simultaneous workflows — thirty in all — completed with no
 stuck `automator` or `Automator Runner` processes left behind, served by a single
@@ -111,7 +162,7 @@ caught NSInvalidReceivePortException out of -[AMLauncher connectionDied:]
 and leaves six workflows listed in the menu bar as though they were still
 running; without the exception guard on top of that, the Launcher aborts.
 
-## The cold start
+### The cold start
 
 Everything above applies to a Launcher that is already running, which after the
 first workflow of a login session it always is. The exception is that first

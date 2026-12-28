@@ -16,6 +16,8 @@
 //
 //  Snow Leopard's CoreUI took the same options. This plugin hooks CUIDraw and
 //  draws those parts as 10.6 did; everything else goes to CoreUI unchanged.
+//  Another plugin can name the 10.6 art state of a button it asks for with an
+//  option of this plugin's, "SLWindows.state" (SLButtonImageName).
 //
 //  Buttons: 10.6's own images, extracted by extract.sh from Snow Leopard's
 //  ArtFile.bin (see extract_art.py), drawn exactly as stored, at 10.6's
@@ -145,6 +147,17 @@ static NSString *SLButtonImageName(NSDictionary *o)
     if ([windowType isEqualToString:@"kCUIWindowTypeTextured"]) windowType = @"regularwin";
     if ([widget isEqualToString:@"titlebarclose"] && [o[@"value"] intValue] != 0) widget = @"titlebarclosedirty";
     NSString *colors = [NSColor currentControlTint] == NSGraphiteControlTint ? @"graphite" : @"aqua";
+
+    // "SLWindows.state" (from another plugin, never AppKit): a 10.6 state to
+    // draw in place of the one the other options pick, where the button has
+    // art in it. GreenFullscreen asks for "key", a utility panel's coloured
+    // button without its symbol (a key panel's buttons are "active" art,
+    // grey); regular windows have no "key" art, and draw as usual.
+    NSString *requested = o[@"SLWindows.state"];
+    if ([requested isKindOfClass:[NSString class]]) {
+        NSString *name = [NSString stringWithFormat:@"%@/%@/%@/%@", windowType, widget, colors, requested];
+        if (SLArtImage(name)) return name;
+    }
 
     NSString *state = o[@"state"];
     NSString *presentation = o[@"kCUIPresentationStateKey"];

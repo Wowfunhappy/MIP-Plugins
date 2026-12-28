@@ -32,6 +32,8 @@ static NSDictionary *gStyledRequest;
 static NSMenu *gStyledMenu;
 static BOOL gTrackingStyledMenu;
 static NSDictionary *gReplacementClick;
+static BOOL gQuickLookChosen;
+static NSInteger (*gOriginalServicesSubmenuMinimum)(void);
 struct WFHDockEventType { OSType eventClass; UInt32 kind; };
 typedef OSStatus (*WFHDockEventHandlerFn)(void *, void *, void *);
 static void *(*gMenuEventTarget)(WFHDockMenuRef);
@@ -114,59 +116,77 @@ static WFHDockMenuPlacement WFHDockPlaceMenu(NSRect item, NSSize size, NSRect sc
     return result;
 }
 
-static BOOL WFHDockIsWindowCommand(SEL action)
+// The commands offered for a stack item, in display order. An empty entry
+// starts a new group. The last group is the Services submenu, which AppKit adds
+// when it presents the menu.
+static NSString *const kShareCommand = @"Share";
+static NSString *const kMenuCommands[] = {
+    @"cmdOpen:", @"cmdOpenWith:", @"",
+    @"cmdMoveToTrash:", @"",
+    @"cmdShowStaticInfo:", @"cmdQuickLook:", kShareCommand, @"",
+    @"copy:", @""
+};
+
+static NSString *WFHDockCommandForItem(NSMenuItem *item)
 {
-    // Match Finder's command, not its localized title.
-    if (!action) return NO;
-    NSString *command = NSStringFromSelector(action);
-    return [command isEqualToString:@"cmdToggleViewOptions:"] ||
-        [command isEqualToString:@"cmdFinderViewOptions:"] ||
-        [command isEqualToString:@"cmdCleanUp:"] ||
-        [command isEqualToString:@"cmdCleanUpSelection:"] ||
-        [command isEqualToString:@"cmdArrange:"] ||
-        [command isEqualToString:@"cmdSwitchView:"] ||
-        [command hasPrefix:@"cmdCleanUpBy"] ||
-        [command hasPrefix:@"cmdViewAs"] ||
-        [command hasPrefix:@"cmdArrangeBy"] ||
-        [command hasPrefix:@"cmdSortBy"] ||
-        [command hasPrefix:@"cmdKeepArrangedBy"];
+    // Match Finder's command, not its localized title. A submenu's heading is
+    // identified by the controller that fills it.
+    if ([item isSeparatorItem] || [item isAlternate]) return nil;
+    id filler = [[item submenu] delegate];
+    if ([filler isKindOfClass:objc_getClass("TShareKitMenuController")]) return kShareCommand;
+    if ([filler isKindOfClass:objc_getClass("TOpenWithMenuController")]) return @"cmdOpenWith:";
+    return [item action] ? NSStringFromSelector([item action]) : nil;
 }
 
-static BOOL WFHDockFilterMenu(NSMenu *menu)
+// Whether a command shows, or may have to ask, something in Finder itself. An
+// alert from a background Finder is hidden behind the front application.
+static BOOL WFHDockCommandNeedsFinder(SEL action, NSString *path)
 {
-    BOOL removedWindowCommand = NO;
-    for (NSMenuItem *item in [[[menu itemArray] copy] autorelease]) {
-        if (WFHDockIsWindowCommand([item action])) {
-            [menu removeItem:item];
-            removedWindowCommand = YES;
-        }
-        else if ([item submenu] && WFHDockFilterMenu([item submenu])) {
-            removedWindowCommand = YES;
-            // Submenu headings can have no action of their own. Remove one
-            // only when filtering its window commands has emptied the group;
-            // preserve lazy file/Services submenus that started out empty.
-            if ([[item submenu] numberOfItems] == 0) [menu removeItem:item];
-        }
-    }
+    if (action == NSSelectorFromString(@"cmdOpenWithOther:") ||
+        action == NSSelectorFromString(@"cmdShowStaticInfo:") ||
+        action == NSSelectorFromString(@"cmdShare:")) return YES;
+    BOOL opens = action == NSSelectorFromString(@"cmdOpen:");
+    if (![path length] || (!opens && action != NSSelectorFromString(@"cmdMoveToTrash:"))) return NO;
+    NSURL *url = [NSURL fileURLWithPath:path];
+    NSDictionary *values = [url resourceValuesForKeys:@[NSURLIsDirectoryKey, NSURLIsPackageKey, NSURLIsAliasFileKey,
+        NSURLVolumeIsLocalKey, NSURLIsUserImmutableKey] error:NULL];
+    if (opens) // A folder, what may lead to one, or a file that no application opens.
+        return [[values objectForKey:NSURLIsAliasFileKey] boolValue] ||
+            ([[values objectForKey:NSURLIsDirectoryKey] boolValue] && ![[values objectForKey:NSURLIsPackageKey] boolValue]) ||
+            ![[NSWorkspace sharedWorkspace] URLForApplicationToOpenURL:url];
+    // Finder asks about a locked file, and before deleting at once from a
+    // volume that has no Trash.
+    return ![[values objectForKey:NSURLVolumeIsLocalKey] boolValue] ||
+        [[values objectForKey:NSURLIsUserImmutableKey] boolValue];
+}
 
-    // Include hidden entries when removing commands, but do not let them
-    // separate two visible separators. Preserve alternate command entries.
-    BOOL hasCommand = NO, previousSeparator = NO;
-    for (NSMenuItem *item in [[[menu itemArray] copy] autorelease]) {
-        if ([item isHidden]) continue;
-        if ([item isSeparatorItem]) {
-            if (!hasCommand || previousSeparator) [menu removeItem:item];
-            else previousSeparator = YES;
+// Finder has already titled each item for the file and left out commands that
+// do not apply to it. Keep its items, so it still performs the commands.
+static void WFHDockArrangeMenu(NSMenu *menu)
+{
+    NSArray *items = [[[menu itemArray] copy] autorelease];
+    for (NSMenuItem *item in items) [menu removeItem:item];
+    BOOL startsGroup = NO;
+    for (NSUInteger i = 0; i < sizeof kMenuCommands / sizeof *kMenuCommands; ++i) {
+        NSString *command = kMenuCommands[i];
+        if (![command length]) { startsGroup = YES; continue; }
+        for (NSMenuItem *item in items) {
+            if (![WFHDockCommandForItem(item) isEqualToString:command]) continue;
+            if (startsGroup && [menu numberOfItems]) [menu addItem:[NSMenuItem separatorItem]];
+            startsGroup = NO;
+            [menu addItem:item];
+            if ([command isEqualToString:@"cmdQuickLook:"]) {
+                // Finder's command previews a Finder window's selection. The
+                // stack's own Quick Look shows the clicked file in place.
+                [item setTarget:objc_getClass("WFHDockMenuHooks")];
+                [item setAction:@selector(quickLookStackItem:)];
+            }
+            break;
         }
-        else { hasCommand = YES; previousSeparator = NO; }
     }
-    for (NSInteger i = [menu numberOfItems] - 1; i >= 0; --i) {
-        NSMenuItem *item = [menu itemAtIndex:i];
-        if ([item isHidden]) continue;
-        if (![item isSeparatorItem]) break;
-        [menu removeItemAtIndex:i];
-    }
-    return removedWindowCommand;
+    // Finder's menus hide a separator that ends up last, as this one does when
+    // no service applies to the file.
+    if (startsGroup && [menu numberOfItems]) [menu addItem:[NSMenuItem separatorItem]];
 }
 
 static void WFHDockSetDarkMenu(WFHDockMenuRef menu, NSMutableArray *saved)
@@ -224,6 +244,14 @@ static Boolean WFHDockMenuIsDark(WFHDockMenuRef menu)
     // scoped popup, including AppKit's text/background-style queries.
     if (gStyledRequest && gStyledMenu) return true;
     return gOriginalMenuIsDark(menu);
+}
+
+// AppKit lists a small number of services directly in a contextual menu. Give
+// this scoped popup a Services submenu however many apply to the file.
+static NSInteger WFHDockServicesSubmenuMinimum(void)
+{
+    if (gStyledRequest && gStyledMenu) return 1;
+    return gOriginalServicesSubmenuMinimum();
 }
 
 // HIToolbox positions submenus using a parent row's screen bounds. Obtain
@@ -417,11 +445,27 @@ static OSStatus WFHDockTrackMenu(WFHDockMenuRef menu, void *item, UInt32 options
         ((void (*)(id, SEL, id, id, id))gOriginalPopup)(self, _cmd, menu, event, view);
         return;
     }
-    WFHDockFilterMenu(menu);
+    WFHDockArrangeMenu(menu);
     gStyledMenu = menu;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    id observer = objc_getClass("WFHDockMenuHooks");
+    [center addObserver:observer selector:@selector(menuWillSendAction:) name:NSMenuWillSendActionNotification object:nil];
     @try { ((void (*)(id, SEL, id, id, id))gOriginalPopup)(self, _cmd, menu, event, view); }
-    @finally { gStyledMenu = nil; }
+    @finally {
+        [center removeObserver:observer name:NSMenuWillSendActionNotification object:nil];
+        gStyledMenu = nil;
+    }
 }
+// Finder comes forward only for a command that needs it. The others leave the
+// front application, and Finder's windows, as they are.
++ (void)menuWillSendAction:(NSNotification *)notification
+{
+    if (WFHDockCommandNeedsFinder([[[notification userInfo] objectForKey:@"MenuItem"] action],
+                                  [gStyledRequest objectForKey:@"path"]))
+        [NSApp activateIgnoringOtherApps:YES];
+}
+// Dock shows the preview once the menu has closed and the stack has its input.
++ (void)quickLookStackItem:(id)sender { gQuickLookChosen = YES; }
 @end
 
 static BOOL WFHDockResolveMenuAPIs(void)
@@ -486,6 +530,9 @@ BOOL WFHDockInstallMenuStyling(void)
     if (!popupFrame || !menuIsDark || !layoutItems || !menuFrame || !gMenuData ||
         !gPrimaryView || !gViewWindow || !gViewBounds || !gConvertRect || !gGenericFrameMetrics ||
         !gFindHIView || !gEncodedViewRef || !gLayoutChildren || !gViewSuperview) return NO;
+    const void *appKit = dladdr((void *)NSApplicationLoad, &imageInfo) ? getImage(imageInfo.dli_fname) : NULL;
+    void *servicesMinimum = appKit ? findSymbol(appKit, "__NSServicesMinimumItemCountForContextSubmenu") : NULL;
+    if (!servicesMinimum) return NO;
     Method original = class_getClassMethod([NSMenu class], @selector(popUpContextMenu:withEvent:forView:));
     Method replacement = class_getClassMethod([WFHDockMenuHooks class], @selector(popUpContextMenu:withEvent:forView:));
     if (!original || !replacement || strcmp(method_getTypeEncoding(original), method_getTypeEncoding(replacement))) return NO;
@@ -497,7 +544,9 @@ BOOL WFHDockInstallMenuStyling(void)
     // from the rows without altering native window/submenu frame calculations.
     hook(layoutItems, (void *)WFHDockLayoutItems, (void **)&gOriginalLayoutItems);
     hook(menuFrame, (void *)WFHDockMenuFrame, (void **)&gOriginalMenuFrame);
-    if (!gOriginalMenuIsDark || !gOriginalPopupFrame || !gOriginalLayoutItems || !gOriginalMenuFrame) return NO;
+    hook(servicesMinimum, (void *)WFHDockServicesSubmenuMinimum, (void **)&gOriginalServicesSubmenuMinimum);
+    if (!gOriginalMenuIsDark || !gOriginalPopupFrame || !gOriginalLayoutItems || !gOriginalMenuFrame ||
+        !gOriginalServicesSubmenuMinimum) return NO;
     gOriginalPopup = method_setImplementation(original, method_getImplementation(replacement));
     return YES;
 }
@@ -506,6 +555,7 @@ void WFHDockBeginMenuStyling(NSDictionary *request)
 {
     gStyledRequest = [request retain];
     [gReplacementClick release]; gReplacementClick = nil;
+    gQuickLookChosen = NO;
 }
 void WFHDockEndMenuStyling(void) { [gStyledRequest release]; gStyledRequest = nil; }
 void WFHDockCancelStyledMenu(void) { [gStyledMenu cancelTracking]; }
@@ -514,4 +564,10 @@ NSDictionary *WFHDockTakeReplacementClick(void)
     NSDictionary *click = [gReplacementClick autorelease];
     gReplacementClick = nil;
     return click;
+}
+BOOL WFHDockTakeQuickLookChoice(void)
+{
+    BOOL chosen = gQuickLookChosen;
+    gQuickLookChosen = NO;
+    return chosen;
 }

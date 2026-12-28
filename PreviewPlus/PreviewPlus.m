@@ -51,6 +51,17 @@
 //  gives another mode (a new page or image) is put back in mode 0, and the
 //  tool it would have had is kept for when the Move tool is left.
 //
+//  Image cursor: PVIKImageView2 (the image view) keeps the current tool's
+//  cursor (the crosshair of Rectangular Selection, the Move tool's hand, an
+//  annotation's handles) in _cursor, set by -setCursorForContentView:, and
+//  its -resetCursorRects gives that cursor to the whole view, scroll bars
+//  included. Here the cursor goes to the image's scroll view as its document
+//  cursor instead, as Preview's PDF view does with its own, and the image
+//  view adds no cursor rect. NSClipView keeps a document cursor to the part
+//  of the clip view that is showing, without the overlay scroll bars that
+//  are shown over it, so legacy and overlay scroll bars alike, and the
+//  corner between legacy ones, get the arrow.
+//
 //  Find: the search field's magnifier offers Any Word (Preview's search)
 //  and Exact Match (one literal phrase, trimmed at either end). Exact Match
 //  scans page text on Preview's search worker and supplies its normal results
@@ -651,6 +662,17 @@ static NSInteger PreviewPlusModeForView(id view, NSInteger mode)
 
 @end
 
+@interface NSObject (PreviewPlusImageCursor)
+- (NSScrollView *)scrollView;
+@end
+
+// The image view's scroll view (IKImageView2's), which shows the image.
+static NSScrollView *PreviewPlusImageScrollView(NSView *view)
+{
+    NSScrollView *scrollView = [view respondsToSelector:@selector(scrollView)] ? [(id)view scrollView] : nil;
+    return [scrollView isKindOfClass:[NSScrollView class]] && [scrollView isDescendantOf:view] ? scrollView : nil;
+}
+
 @interface PreviewPlus_PVIKImageView2 : NSView
 @end
 
@@ -659,6 +681,19 @@ static NSInteger PreviewPlusModeForView(id view, NSInteger mode)
 - (void)setToolMode:(NSInteger)mode
 {
     ZKOrig(void, PreviewPlusModeForView(self, mode));
+}
+
+// The tool's cursor covers the image, not the scroll bars (see the top of
+// this file).
+- (void)setCursorForContentView:(NSCursor *)cursor
+{
+    ZKOrig(void, cursor);
+    [PreviewPlusImageScrollView(self) setDocumentCursor:cursor];
+}
+
+- (void)resetCursorRects
+{
+    if (!PreviewPlusImageScrollView(self)) ZKOrig(void);
 }
 
 @end

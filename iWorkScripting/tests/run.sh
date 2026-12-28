@@ -14,17 +14,17 @@ cd "$(dirname "$0")/.."
 ./build.sh || exit 1
 python tests/terminology.py || exit 1
 
-sudo mkdir -p /usr/share/mip/Bundles "/Library/Script Libraries"
+sudo mkdir -p /usr/share/mip/Bundles
 sudo rm -rf /usr/share/mip/Bundles/iWorkScripting.bundle
 sudo cp -R build/iWorkScripting.bundle /usr/share/mip/Bundles/
 for APP in Pages Keynote Numbers; do
-    sudo rm -rf "/Library/Script Libraries/$APP Scripting.scptd"
-    sudo cp -R "build/$APP Scripting.scptd" "/Library/Script Libraries/"
     osascript -e "tell application \"$APP\" to quit saving no" 2> /dev/null
 done
 sleep 2
+# The Goodbye plugin quits an app whose last window closes, as the tests' do.
+# The argument exempts the app from that, until it quits.
 for APP in Pages Keynote Numbers; do
-    open -g -a $APP
+    open -g -a $APP --args -GoodbyeBlacklist YES
 done
 sleep 8
 
@@ -38,7 +38,9 @@ for TEST in tests/*.applescript; do
         done
         [ $WANTED = yes ] || continue
     fi
-    RESULT=$(osascript "$TEST" 2>&1)
+    # MIP loads the plugin into osascript after osascript has compiled the
+    # script it is given, so that script has this one compiled and run.
+    RESULT=$(osascript -e "run script POSIX file \"$PWD/$TEST\"" 2>&1)
     if [ "$RESULT" = "OK" ]; then
         echo "$NAME: OK"
     else

@@ -17,7 +17,14 @@
 //  The + is part of that art - whichever art it is: Mavericks', or Snow
 //  Leopard's from SnowLeopardWindows - so for a zoom button that toggles full
 //  screen, the button is drawn as usual but off screen, along with its
-//  glyph-less "normal" state (and "rollover", to find the +):
+//  glyph-less "normal" state (and "rollover", to find the +), both as a key
+//  window has them (kCUIPresentationStateActiveKey): a window that is not key,
+//  or whose app is not active, shows the same coloured rollover and pressed
+//  art when the mouse is over its buttons, but grey or paler normal art.
+//  SnowLeopardWindows draws a key utility panel's normal buttons grey too;
+//  the normal art is asked for with its "SLWindows.state" option set to
+//  "key", for 10.6's coloured utility panel button (other windows have no
+//  "key" art, and CoreUI ignores the option);
 //    - the + is where the rollover art differs from the normal art (they
 //      differ only there);
 //    - rollover without the + is the normal art; pressed without it is the
@@ -34,12 +41,23 @@
 //  draws the buttons itself (SnowLeopardWindows), whose art it then gets.
 //  Only zoom buttons GreenFullscreen set up are changed: AppKit's cell marks
 //  them while it draws (Carbon windows, which keep zooming, keep their +).
-//  QuickTime's cinematic windows supply images instead of using CoreUI. Their
-//  custom-image provider gets the same glyph replacement, at 1x and 2x.
+//  Some windows supply images instead of using CoreUI (QuickTime's and
+//  FaceTime's dark windows): a window class that has its own custom-image
+//  provider (-_customImageForStandardWindowButton:state:dirty:controlTint:)
+//  gets it hooked when one of its windows first updates, for the same glyph
+//  replacement, at 1x and 2x.
+//
+//  AppKit finds a window's zoom and full-screen buttons by their actions
+//  (-_setNeedsZoom:, -toggleFullScreen:) before asking the frame view, so
+//  -standardWindowButton: is corrected: the zoom button GreenFullscreen set up
+//  is the zoom button, never the full-screen button. (Kaleidoscope gives the
+//  full-screen button a cell of its own; FaceTime's frame view has no zoom
+//  button accessor.)
 //
 
 #import <AppKit/AppKit.h>
 #import <dlfcn.h>
+#import <objc/runtime.h>
 #import "ZKSwizzle.h"
 
 typedef OSStatus (*GreenFullscreenCUIDrawFn)(CFTypeRef renderer, CGRect rect, CGContextRef ctx, CFDictionaryRef options, CFDictionaryRef *result);
@@ -49,7 +67,14 @@ static __thread BOOL gDrawingZoom;              // set while a full-screen zoom 
 
 static CGImageRef gArrows[2];                   // [0 = 1x, 1 = 2x]: coverage masks (Gray)
 static NSMutableDictionary *gArtCache;          // options + scale -> CGImage
-static NSMutableDictionary *gCustomArtCache;    // QuickTime's source images -> NSImage
+static NSMutableDictionary *gCustomArtCache;    // custom source images -> NSImage
+static char gOurZoomButtonKey;                  // associated with zoom buttons that toggle full screen
+
+// A zoom button that -[GreenFullscreen_NSWindow update] set up.
+static BOOL GreenFullscreenIsMarkedZoomButton(NSButton *button)
+{
+    return button && objc_getAssociatedObject(button, &gOurZoomButtonKey) && [button action] == @selector(toggleFullScreen:);
+}
 
 #pragma mark - Zoom menu items
 
@@ -196,10 +221,14 @@ static CGImageRef GreenFullscreenCopyArt(CFTypeRef renderer, NSDictionary *optio
     BOOL pressed = [options[@"state"] isEqualToString:@"pressed"];
     NSMutableDictionary *o = [[options mutableCopy] autorelease];
     NSMutableData *shown = GreenFullscreenRender(renderer, options, w, h, scale);
+    // The key window's art (see the top).
+    if (o[@"kCUIPresentationStateKey"]) o[@"kCUIPresentationStateKey"] = @"kCUIPresentationStateActiveKey";
     o[@"state"] = @"normal";
+    o[@"SLWindows.state"] = @"key";
     NSMutableData *normal = GreenFullscreenRender(renderer, o, w, h, scale);
+    [o removeObjectForKey:@"SLWindows.state"];
     o[@"state"] = @"rollover";
-    NSMutableData *rollover = pressed ? GreenFullscreenRender(renderer, o, w, h, scale) : shown;
+    NSMutableData *rollover = GreenFullscreenRender(renderer, o, w, h, scale);
     return GreenFullscreenCopyReplacingGlyph(shown, normal, rollover, w, h, pressed);
 }
 
@@ -241,6 +270,8 @@ static OSStatus GreenFullscreen_CUIDraw(CFTypeRef renderer, CGRect rect, CGConte
 
 #pragma mark - Hooks
 
+static void GreenFullscreenHookCustomImages(Class cls);
+
 @interface GreenFullscreen_NSWindow : NSWindow
 @end
 
@@ -251,12 +282,14 @@ static OSStatus GreenFullscreen_CUIDraw(CFTypeRef renderer, CGRect rect, CGConte
     ZKOrig(void);
 
     NSButton *zoomButton = [self standardWindowButton:NSWindowZoomButton];
+    if (zoomButton) objc_setAssociatedObject(zoomButton, &gOurZoomButtonKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [zoomButton setAction:@selector(toggleFullScreen:)];
 
     ZKIMP origShowsFullScreenButton = ZKOriginalImplementation(self, @selector(showsFullScreenButton), __PRETTY_FUNCTION__);
     [zoomButton setEnabled:((BOOL (*)(id, SEL))origShowsFullScreenButton)(self, @selector(showsFullScreenButton))];
 
     GreenFullscreenRemoveAllZoomItems();
+    GreenFullscreenHookCustomImages(object_getClass(self));
 }
 
 - (BOOL)showsFullScreenButton
@@ -264,9 +297,22 @@ static OSStatus GreenFullscreen_CUIDraw(CFTypeRef renderer, CGRect rect, CGConte
     return NO;
 }
 
+- (NSButton *)standardWindowButton:(NSWindowButton)button
+{
+    NSButton *found = ZKOrig(NSButton *, button);
+    if (button == NSWindowZoomButton && !found) {
+        NSButton *byAction = ZKOrig(NSButton *, NSWindowFullScreenButton);
+        if (GreenFullscreenIsMarkedZoomButton(byAction)) return byAction;
+    } else if (button == NSWindowFullScreenButton && GreenFullscreenIsMarkedZoomButton(found)) {
+        NSView *frameView = [found superview];
+        return [frameView respondsToSelector:@selector(fullScreenButton)] ? [frameView performSelector:@selector(fullScreenButton)] : nil;
+    }
+    return found;
+}
+
 @end
 
-// QuickTime's state bits: active = 1, disabled = 2, active without key = 4,
+// The custom-image provider's state bits: active = 1, disabled = 2, active without key = 4,
 // pressed = 8, rollover = 16. Rollover takes precedence over pressed.
 static NSMutableData *GreenFullscreenRenderImage(NSImage *image, size_t w, size_t h, CGFloat scale)
 {
@@ -285,24 +331,27 @@ static NSMutableData *GreenFullscreenRenderImage(NSImage *image, size_t w, size_
     return pixels;
 }
 
-@interface GreenFullscreen_MGCinematicWindow : NSWindow
-@end
+typedef NSImage *(*GreenFullscreenCustomImageFn)(id, SEL, NSWindowButton, NSUInteger, BOOL, NSControlTint);
 
-@implementation GreenFullscreen_MGCinematicWindow
-
-- (NSImage *)_customImageForStandardWindowButton:(NSWindowButton)button state:(NSUInteger)state dirty:(BOOL)dirty controlTint:(NSControlTint)tint
+// `window`'s image for a window button, from `original` (its class's own
+// -_customImageForStandardWindowButton:state:dirty:controlTint:), with the
+// arrows in place of the + on a zoom button that toggles full screen.
+static NSImage *GreenFullscreenCustomImage(NSWindow *window, GreenFullscreenCustomImageFn original, SEL sel,
+                                           NSWindowButton button, NSUInteger state, BOOL dirty, NSControlTint tint)
 {
-    NSImage *shown = ZKOrig(NSImage *, button, state, dirty, tint);
-    if (!shown || button != NSWindowZoomButton || !(state & (8 | 16)) || (state & 2)
-        || [[self standardWindowButton:NSWindowZoomButton] action] != @selector(toggleFullScreen:)) return shown;
-
+    // A provider that calls its superclass's, hooked too: the outermost one replaces the glyph.
+    static __thread int depth;
+    depth++;
+    NSImage *shown = original(window, sel, button, state, dirty, tint);
     // Hover and pressed art is coloured even when the window is not key.
     // Compare it with the coloured active art, rather than the grey no-key art.
-    NSUInteger normalState = 1;
-    NSUInteger rolloverState = 1 | 16;
-    NSImage *normal = ZKOrig(NSImage *, button, normalState, dirty, tint);
-    NSImage *rollover = ZKOrig(NSImage *, button, rolloverState, dirty, tint);
+    BOOL replaces = depth == 1 && shown && button == NSWindowZoomButton && (state & (8 | 16)) && !(state & 2)
+        && [[window standardWindowButton:NSWindowZoomButton] action] == @selector(toggleFullScreen:);
+    NSImage *normal = replaces ? original(window, sel, button, 1, dirty, tint) : nil;
+    NSImage *rollover = replaces ? original(window, sel, button, 1 | 16, dirty, tint) : nil;
+    depth--;
     if (!normal || !rollover) return shown;
+
     NSArray *key = @[shown, normal, rollover, @(state), @(tint)];
     @synchronized (gCustomArtCache) {
         NSImage *image = gCustomArtCache[key];
@@ -328,7 +377,35 @@ static NSMutableData *GreenFullscreenRenderImage(NSImage *image, size_t w, size_
     }
 }
 
-@end
+// Hooks the custom-image provider of each class from `cls` up to (not
+// including) NSWindow that implements one itself. Each class is looked at once.
+static void GreenFullscreenHookCustomImages(Class cls)
+{
+    static NSMutableSet *seen;          // classes looked at
+    static NSMutableArray *hooks;       // the blocks behind the hooks, kept alive
+    if (!gCustomArtCache) return;
+    SEL sel = @selector(_customImageForStandardWindowButton:state:dirty:controlTint:);
+    @synchronized (gCustomArtCache) {
+        if (!seen) { seen = [[NSMutableSet alloc] init]; hooks = [[NSMutableArray alloc] init]; }
+        for (; cls && cls != [NSWindow class]; cls = class_getSuperclass(cls)) {
+            NSValue *entry = [NSValue valueWithPointer:cls];
+            if ([seen containsObject:entry]) return;    // and so its superclasses
+            [seen addObject:entry];
+            unsigned int count = 0;
+            Method *methods = class_copyMethodList(cls, &count);
+            for (unsigned int i = 0; i < count; i++) {
+                if (method_getName(methods[i]) != sel) continue;
+                GreenFullscreenCustomImageFn original = (GreenFullscreenCustomImageFn)method_getImplementation(methods[i]);
+                id hook = [[^NSImage *(NSWindow *window, NSWindowButton button, NSUInteger state, BOOL dirty, NSControlTint tint) {
+                    return GreenFullscreenCustomImage(window, original, sel, button, state, dirty, tint);
+                } copy] autorelease];
+                [hooks addObject:hook];
+                method_setImplementation(methods[i], imp_implementationWithBlock(hook));
+            }
+            free(methods);
+        }
+    }
+}
 
 // AppKit's title bar button cell (_NSThemeWidgetCell): marks the drawing of a
 // zoom button that toggles full screen - drawn, or (a layer-backed button)
@@ -388,7 +465,6 @@ static BOOL GreenFullscreenIsOurZoomButton(NSView *view)
         return;
     }
     gCustomArtCache = [[NSMutableDictionary alloc] init];
-    ZKSwizzle(GreenFullscreen_MGCinematicWindow, MGCinematicWindow);
     if (!hookFunction || !cuiDraw) {
         NSLog(@"GreenFullscreen: CoreUI zoom buttons keep their + (no MSHookFunction or CUIDraw).");
         return;

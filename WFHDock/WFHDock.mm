@@ -1,14 +1,16 @@
 // Mavericks 10.9.5. Dock uses ECEvent/CALayer, not NSView/NSEvent, for
 // stacks. Resolve the item through the current expanded handler (including
-// drilled-into folders), then ask Finder to run its own context-menu code.
-// Finder owns the menu, validation, Services, Open With and command execution.
-// No Finder selection or folder window needs to be changed to build the menu.
+// drilled-into folders), then ask Finder to run its own context-menu code,
+// limited to the commands in WFHDockMenu.mm. Finder owns the menu, validation,
+// Services, Open With and command execution, except for Quick Look, which the
+// stack performs itself. No Finder selection or folder window is changed.
 //
 // A per-user CFMessagePort bridges the two MIP hosts. Requests contain a file
 // path and Cocoa screen coordinates; Finder acknowledges before tracking the
 // menu. Only a secondary click is intercepted. Dock temporarily releases its
 // modal input handler while Finder tracks the menu, keeping the stack visible.
-// A completion message closes the stack; Finder failure restores stack input.
+// A completion message closes the stack. Quick Look and Finder failure restore
+// stack input.
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
@@ -28,17 +30,22 @@ static id gHeldHandler;
 static id gSuspendedEvents;
 static id gPreviousHandler;
 static NSString *gDockRequestID;
+static NSString *gDockRequestPath;
 static CFMessagePortRef gFinderRemote;
 static pid_t gFinderPID;
-static const SInt32 kShowMenu = 2; // Version 2 includes the completion handshake.
 static const SInt32 kCancelMenu = 3;
 static const SInt32 kReplaceMenu = 4;
+static const SInt32 kQuickLookItem = 5;
+// Identifies the protocol as a whole: a host with a different set of messages
+// refuses the request, which leaves the stack open and working.
+static const SInt32 kShowMenu = 6;
 static NSTimer *gReplacementTimer;
 static NSDictionary *gReplacementRequest;
 static NSUInteger WFHDockPressedButtons(void) { return [NSEvent pressedMouseButtons]; }
 static NSUInteger (*gReadPressedButtons)(void) = WFHDockPressedButtons;
 static BOOL WFHDockTryReplaceMenu(NSDictionary *click);
 static void WFHDockSendPendingMenu(NSTimer *timer);
+static void WFHDockQuickLookItem(NSString *requestID);
 
 static void WFHDockStopPendingMenu(void)
 {
@@ -73,6 +80,10 @@ static void (*gDisposeNode)(void *);
 - (BOOL)expanded;
 - (void)collapse;
 - (void)expandUsingHandler:(id)handler fromKeyboard:(BOOL)keyboard ignoringMouseDraggedEvents:(BOOL)ignore;
+- (BOOL)keyDown:(id)event;
+- (BOOL)previewIsShown;
+- (NSUInteger)selectedIndex;
+- (NSUInteger)numberOfItemsForLayer:(id)layer;
 + (id)currentExpandedStack;
 + (id)sharedController;
 - (id)currentHandler;
@@ -111,6 +122,7 @@ static void WFHDockFinishDockMenu(NSString *requestID, BOOL closeStack)
 {
     if (!gDockRequestID || ![gDockRequestID isEqual:requestID]) return;
     NSString *finishedID = [gDockRequestID retain];
+    [gDockRequestPath release]; gDockRequestPath = nil;
     id<WFHDockPrivate> stack = gHeldStack;
     id handler = gHeldHandler;
     id<WFHDockPrivate> events = gSuspendedEvents;
@@ -174,15 +186,18 @@ static CFDataRef WFHDockMenuFinished(CFMessagePortRef port, SInt32 message, CFDa
             });
         return NULL;
     }
-    if (message == kShowMenu && data) {
+    if ((message == kShowMenu || message == kQuickLookItem) && data) {
         NSString *requestID = [[[NSString alloc] initWithData:(NSData *)data encoding:NSUTF8StringEncoding] autorelease];
         if (requestID)
-            dispatch_async(dispatch_get_main_queue(), ^{ WFHDockFinishDockMenu(requestID, YES); });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (message == kQuickLookItem) WFHDockQuickLookItem(requestID);
+                else WFHDockFinishDockMenu(requestID, YES);
+            });
     }
     return NULL;
 }
 
-static void WFHDockNotifyMenuFinished(NSDictionary *request, NSDictionary *replacement = nil)
+static void WFHDockNotifyMenuFinished(NSDictionary *request, NSDictionary *replacement = nil, BOOL quickLook = NO)
 {
     NSString *requestID = [request objectForKey:@"requestID"];
     if (![requestID isKindOfClass:[NSString class]]) return;
@@ -195,7 +210,8 @@ static void WFHDockNotifyMenuFinished(NSDictionary *request, NSDictionary *repla
         data = [NSPropertyListSerialization dataWithPropertyList:click format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
     }
     else data = [requestID dataUsingEncoding:NSUTF8StringEncoding];
-    CFMessagePortSendRequest(dock, replacement ? kReplaceMenu : kShowMenu, (CFDataRef)data, 0.25, 0, NULL, NULL);
+    SInt32 message = replacement ? kReplaceMenu : quickLook ? kQuickLookItem : kShowMenu;
+    CFMessagePortSendRequest(dock, message, (CFDataRef)data, 0.25, 0, NULL, NULL);
     CFRelease(dock);
 }
 
@@ -245,6 +261,18 @@ static BOOL WFHDockInstall(Class target, Class donor, SEL selector,
     return YES;
 }
 
+static NSString *WFHDockPathAtIndex(id<WFHDockPrivate> handler, NSUInteger index)
+{
+    id<WFHDockPrivate> source = [handler stackHandler];
+    NSURL *url = [source expandedStackValueForKey:@"previewURL" atIndex:index
+                    withItemInfo:[handler itemInfo]
+                    maximumViewableItems:[(id<WFHDockPrivate>)[handler expandedLayer] maximumViewableItems]];
+    // Finder/More in Finder/Back and non-file recents return no file URL.
+    if (![url isKindOfClass:[NSURL class]] || ![url isFileURL]) return nil;
+    NSString *path = [url path];
+    return [path isAbsolutePath] ? path : nil;
+}
+
 static NSDictionary *WFHDockRequestForItem(id<WFHDockPrivate> handler, id layer)
 {
     // The event delegate receives the expanded item layer even when the hit
@@ -253,21 +281,30 @@ static NSDictionary *WFHDockRequestForItem(id<WFHDockPrivate> handler, id layer)
     id<WFHDockPrivate> expanded = [handler expandedLayer];
     NSUInteger index = [expanded itemIndexForExpandedItemLayer:layer];
     if (index == NSNotFound) return nil;
-    id<WFHDockPrivate> source = [handler stackHandler];
-    NSURL *url = [source expandedStackValueForKey:@"previewURL" atIndex:index
-                    withItemInfo:[handler itemInfo]
-                    maximumViewableItems:[expanded maximumViewableItems]];
-    // Finder/More in Finder/Back and non-file recents return no file URL.
-    if (![url isKindOfClass:[NSURL class]] || ![url isFileURL]) return nil;
-    NSString *path = [url path];
-    if (![path isAbsolutePath]) return nil;
+    NSString *path = WFHDockPathAtIndex(handler, index);
+    if (!path) return nil;
     NSPoint point = [NSEvent mouseLocation];
     CGRect iconBounds = CGRectZero;
     [expanded imageForItemAtIndex:index globalBounds:&iconBounds];
     CGFloat primaryTop = NSMaxY([[[NSScreen screens] firstObject] frame]);
     NSRect itemRect = NSMakeRect(iconBounds.origin.x, primaryTop - CGRectGetMaxY(iconBounds),
                                  iconBounds.size.width, iconBounds.size.height);
-    return @{@"path": path, @"x": @(point.x), @"y": @(point.y), @"itemRect": NSStringFromRect(itemRect)};
+    return @{@"path": path, @"index": @(index), @"x": @(point.x), @"y": @(point.y),
+             @"itemRect": NSStringFromRect(itemRect)};
+}
+
+// Select a file, looking first at the index it is expected to have. The path
+// decides, because the folder's contents can change at any time.
+static BOOL WFHDockSelectFile(id<WFHDockPrivate> handler, NSString *path, NSUInteger index)
+{
+    id<WFHDockPrivate> expanded = [handler expandedLayer];
+    NSUInteger count = [handler numberOfItemsForLayer:expanded];
+    if (index >= count || ![path isEqual:WFHDockPathAtIndex(handler, index)])
+        for (index = 0; index < count; ++index)
+            if ([path isEqual:WFHDockPathAtIndex(handler, index)]) break;
+    if (index == count) return NO;
+    [expanded setSelectedIndex:index];
+    return YES;
 }
 
 static BOOL WFHDockBeginClick(id self, id event, id layer)
@@ -292,6 +329,8 @@ static void WFHDockSendCurrentMenu(NSDictionary *request, NSString *requestID)
 {
     if (![gDockRequestID isEqual:requestID] || !gFinderRemote) return;
     CFMessagePortRef remote = (CFMessagePortRef)CFRetain(gFinderRemote);
+    [gDockRequestPath release];
+    gDockRequestPath = [[request objectForKey:@"path"] copy];
     @try {
         NSData *data = [NSPropertyListSerialization dataWithPropertyList:request format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
         CFDataRef reply = NULL;
@@ -351,6 +390,9 @@ static BOOL WFHDockEndClick(id self)
         [events removeHandler:stack]; // Release modal input without changing the visible stack.
         if (![gDockRequestID isEqual:requestID]) return YES; // Native callbacks may have ended the handoff.
         gPreviousHandler = [[events currentHandler] retain];
+        // Losing the input tells the stack that the pointer has left it, which
+        // clears the selection. Keep the clicked file highlighted.
+        WFHDockSelectFile(self, [request objectForKey:@"path"], [[request objectForKey:@"index"] unsignedIntegerValue]);
         [CATransaction flush];
         WFHDockSendCurrentMenu(message, requestID);
     }
@@ -374,6 +416,56 @@ static BOOL WFHDockStillOwnsMenuStack(void)
         [(id<WFHDockPrivate>)gSuspendedEvents currentHandler] == gPreviousHandler;
 }
 
+// The space bar, as far as a stack's keyDown: is concerned.
+@interface WFHDockSpaceKey : NSObject
+@end
+@implementation WFHDockSpaceKey
+- (unsigned short)keyData { return ' '; }
+- (NSString *)characters { return @" "; }
+- (BOOL)keyRepeat { return NO; }
+- (BOOL)commandKeyDown { return NO; }
+- (BOOL)controlKeyDown { return NO; }
+- (BOOL)alternateKeyDown { return NO; }
+- (BOOL)shiftKeyDown { return NO; }
+- (unsigned long long)time // Dock compares this with the time of the next key-up.
+{
+    return (unsigned long long)([[NSProcessInfo processInfo] systemUptime] * NSEC_PER_SEC);
+}
+@end
+
+// Return the keyboard to the stack, select the file the menu was opened for
+// and press space: the stack then shows, updates and closes its own preview.
+static void WFHDockQuickLookItem(NSString *requestID)
+{
+    if (!gDockRequestID || ![gDockRequestID isEqual:requestID]) return;
+    if (!WFHDockStillOwnsMenuStack()) {
+        WFHDockFinishDockMenu(requestID, YES);
+        return;
+    }
+    id<WFHDockPrivate> stack = [gHeldStack retain];
+    id<WFHDockPrivate> handler = [gHeldHandler retain];
+    id<WFHDockPrivate> events = [gSuspendedEvents retain];
+    NSString *path = [gDockRequestPath retain];
+    WFHDockFinishDockMenu(requestID, NO);
+    @try {
+        if ([stack expanded] && [events currentHandler] == stack) {
+            if (!WFHDockSelectFile(handler, path, [(id<WFHDockPrivate>)[handler expandedLayer] selectedIndex])) NSBeep();
+            // A preview that is already open follows the selection.
+            else if (![stack previewIsShown])
+                [stack keyDown:[[[WFHDockSpaceKey alloc] init] autorelease]];
+        }
+    }
+    @catch (NSException *exception) {
+        NSLog(@"[WFHDock] Cannot preview stack item: %@", exception);
+    }
+    @finally {
+        [path release];
+        [events release];
+        [handler release];
+        [stack release];
+    }
+}
+
 static BOOL WFHDockTryReplaceMenu(NSDictionary *click)
 {
     NSString *oldID = [click objectForKey:@"requestID"];
@@ -389,7 +481,12 @@ static BOOL WFHDockTryReplaceMenu(NSDictionary *click)
         id<WFHDockPrivate> expanded = [handler expandedLayer];
         CGFloat primaryTop = NSMaxY([[[NSScreen screens] firstObject] frame]);
         CGPoint global = CGPointMake([x doubleValue], primaryTop - [y doubleValue]);
-        CALayer *hit = [(CALayer *)expanded hitTest:[handler convertPointFromGlobal:global]];
+        // As Dock does: from the window's coordinates to those of the stack's
+        // superlayer, which is what hitTest: expects.
+        CALayer *superlayer = [(CALayer *)expanded superlayer];
+        if (!superlayer) return NO;
+        CGPoint point = [superlayer convertPoint:[handler convertPointFromGlobal:global] fromLayer:nil];
+        CALayer *hit = [(CALayer *)expanded hitTest:point];
         Class itemClass = objc_getClass("DOCKStackExpandedItemLayer");
         while (hit && hit != (CALayer *)expanded && ![hit isKindOfClass:itemClass]) hit = [hit superlayer];
         if (!hit || hit == (CALayer *)expanded || ![hit isKindOfClass:itemClass]) return NO;
@@ -551,15 +648,17 @@ static IMP gVisibleSlow, gVisible, gGestureEnabled;
 static void WFHDockCompleteFinderRequest(NSDictionary *request)
 {
     NSDictionary *replacement = nil;
+    BOOL quickLook = NO;
     if ([gFinderRequestID isEqual:[request objectForKey:@"requestID"]]) {
         NSDictionary *click = WFHDockTakeReplacementClick();
-        if (!gFinderRequestCancelled) replacement = click;
+        BOOL chosen = WFHDockTakeQuickLookChoice();
+        if (!gFinderRequestCancelled) { replacement = click; quickLook = chosen; }
         [gFinderRequestID release];
         gFinderRequestID = nil;
         gFinderRequestCancelled = NO;
         gMenuPending = NO;
     }
-    WFHDockNotifyMenuFinished(request, replacement);
+    WFHDockNotifyMenuFinished(request, replacement, quickLook);
 }
 
 static BOOL WFHDockCancelFinderRequest(NSString *requestID)
@@ -581,14 +680,17 @@ static void WFHDockShowFinderMenu(NSDictionary *request)
             NSBeep();
             return;
         }
-        id<WFHDockPrivate> windowController =
-            [(Class<WFHDockPrivate>)objc_getClass("TGlobalWindowController")
-                frontmostBrowserWindowControllerIncludingDesktop];
-        id<WFHDockPrivate> controller = [windowController activeBaseBrowserViewController];
-        if (!controller) {
-            id<WFHDockPrivate> desktop = [(Class<WFHDockPrivate>)objc_getClass("TDesktopMultiWindowController")
-                                         firstDesktopWindowController];
-            controller = [desktop desktopViewController];
+        // Host the menu in the desktop, as if the file had been clicked there.
+        // Commands then do not depend on the open windows: Open, for example,
+        // gives a folder its own window instead of navigating the front one.
+        id<WFHDockPrivate> desktop = [(Class<WFHDockPrivate>)objc_getClass("TDesktopMultiWindowController")
+                                     firstDesktopWindowController];
+        id<WFHDockPrivate> controller = [desktop desktopViewController];
+        if (![[controller view] window]) {
+            id<WFHDockPrivate> windowController =
+                [(Class<WFHDockPrivate>)objc_getClass("TGlobalWindowController")
+                    frontmostBrowserWindowControllerIncludingDesktop];
+            controller = [windowController activeBaseBrowserViewController];
         }
         NSView *view = [controller view];
         NSWindow *window = [view window];
@@ -606,7 +708,6 @@ static void WFHDockShowFinderMenu(NSDictionary *request)
                         eventNumber:0 clickCount:1 pressure:1.0];
         WFHDockNode node = { ref };
         WFHDockNodeVector nodes = { &node, &node + 1, &node + 1 };
-        [NSApp activateIgnoringOtherApps:YES];
         WFHDockBeginMenuStyling(request);
         [(Class<WFHDockPrivate>)objc_getClass("TContextMenu")
             contextMenuClickedOnNodes:&nodes event:event clickedView:view browserViewController:controller];
@@ -678,6 +779,8 @@ static BOOL WFHDockFinderCompatible(void)
     for (NSUInteger i = 3; i < 6; ++i)
         if (strcmp([sig getArgumentTypeAtIndex:i], @encode(id))) return NO;
     return [menu respondsToSelector:@selector(clearContextMenuState)] &&
+        [objc_getClass("TDesktopMultiWindowController") respondsToSelector:@selector(firstDesktopWindowController)] &&
+        [objc_getClass("TDesktopWindowController") instancesRespondToSelector:@selector(desktopViewController)] &&
         [objc_getClass("TGlobalWindowController") respondsToSelector:@selector(frontmostBrowserWindowControllerIncludingDesktop)];
 }
 
@@ -721,7 +824,11 @@ static BOOL WFHDockFinderCompatible(void)
             WFHDockHasSignature(modal, @selector(addHandler:externalEventSource:usingMouseHysteresis:), "v@:@cc") &&
             WFHDockHasSignature(modal, @selector(currentHandler), "@@:") &&
             WFHDockHasSignature(stack, @selector(convertPointFromGlobal:), "{CGPoint=dd}@:{CGPoint=dd}") &&
+            WFHDockHasSignature(stack, @selector(numberOfItemsForLayer:), "Q@:@") &&
+            WFHDockHasSignature(objc_getClass("DOCKStackExpandedLayer"), @selector(selectedIndex), "Q@:") &&
             WFHDockHasSignature(objc_getClass("DOCKStackExpandedLayer"), @selector(setSelectedIndex:), "v@:Q") &&
+            WFHDockHasSignature(stackClass, @selector(keyDown:), "c@:@") &&
+            WFHDockHasSignature(stackClass, @selector(previewIsShown), "c@:") &&
             WFHDockHasSignature(stackClass, @selector(expanded), "c@:");
         for (NSUInteger i = 0; i < 6; ++i) {
             Method old = class_getInstanceMethod(stack, events[i]);

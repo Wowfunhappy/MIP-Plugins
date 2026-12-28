@@ -29,16 +29,18 @@ SIZE_LIMIT=$((24 * 1024 * 1024))
 
 # Built here, from REPO/<plugin>/.
 PLUGINS=(
+    AggregateVolume
     ArchiveUtilityPlus
-    AutomatorLauncherDeadlockFix
     ColorfulSidebar
     Goodbye
     GreenFullscreen
+    iWorkScripting
     KeynoteScrollPresentation
     NoBluetoothLowBatteryWarnings
     PreviewPlus
     SnowLeopardScrollBars
     SnowLeopardWindows
+    WFHAutomator
     WFHCalendar
     WFHDock
     WFHFinder
@@ -53,20 +55,20 @@ PREBUILT=(
 # wraps a label at about 154 points, so columns are wider than that. The margin
 # under the plugins is wide enough to leave a gap above the path bar, which
 # covers the bottom 22 points in Finder windows that show it.
-WIN_W=978
+WIN_W=1142
 WIN_H=530
-WIN_LEFT=160          # on screen
+WIN_LEFT=80           # on screen
 WIN_TOP=110
 ICON_SIZE=64
 TEXT_SIZE=12
-GRID_COLS=4           # all plugins, alphabetically, in rows; a short last row is centred
+GRID_COLS=5           # all plugins, alphabetically, in rows; a short last row is centred
 GRID_X=116            # centre of the first icon
 GRID_Y=80
 PITCH_X=164
 PITCH_Y=112
-TARGET_X=876          # the Bundles link
+TARGET_X=1040         # the Bundles link
 TARGET_Y=254
-README_X=876
+README_X=1040
 README_Y=416
 
 if [ -e "$MOUNT" ]; then

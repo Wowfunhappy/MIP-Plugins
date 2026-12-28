@@ -14,6 +14,13 @@ The adapter accepts empty NEMO results and normalizes lowercase utterance starts
 to Apple's sentence-cased input convention. Apple's existing recognizer routine
 then applies casing and spacing for the insertion context.
 
+Streaming keeps the SDK's 160 ms updates and waits for 1.6 seconds of silence
+before splitting a phrase. The helper leaves the most recent phrase visible
+as provisional text. When the next words arrive, it attaches any punctuation
+the model supplied for the previous phrase, commits it, and displays the new
+words. Stopping dictation flushes the pending text immediately. Cancelling
+discards it. The helper never adds a period just because the user paused.
+
 Both recognition models ship inside the plugin:
 
 - **Nemotron Speech Streaming English 0.6B Q8_0** for English locales.
@@ -66,7 +73,8 @@ French, German, Italian, and Spanish settings are mapped to supported prompts.
 Cantonese is not mapped to Mandarin, and locales that NVIDIA lists as requiring
 fine-tuning are not advertised.
 
-Run `./tests/run.sh` for model selection, language mapping, GC compatibility, and
+Run `./tests/run.sh` for streaming revisions, late punctuation, model selection,
+language mapping, GC compatibility, and
 adapter tests against an isolated copy of the installed Mavericks DictationIM
 classes. For real offline and streaming checks against both packaged models,
 pass the NEMO checkout's JFK test recording:

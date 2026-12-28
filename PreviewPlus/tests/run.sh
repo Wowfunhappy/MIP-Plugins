@@ -29,6 +29,13 @@ clang -arch x86_64 -mmacosx-version-min=10.9 -Wall -Wextra \
     -Wno-unused-parameter -Wno-deprecated-declarations -fno-objc-arc \
     -framework Cocoa -framework Quartz -framework CoreText \
     -o "$TEST_APP/Contents/MacOS/FindTests" tests/FindTests.m
+CURSOR_APP="$PWD/build/CursorTests.app"
+mkdir -p "$CURSOR_APP/Contents/MacOS"
+sed -e 's/FindTests/CursorTests/g' "$TEST_APP/Contents/Info.plist" > "$CURSOR_APP/Contents/Info.plist"
+clang -arch x86_64 -mmacosx-version-min=10.9 -Wall -Wextra \
+    -Wno-unused-parameter -Wno-deprecated-declarations -fno-objc-arc \
+    -framework Cocoa \
+    -o "$CURSOR_APP/Contents/MacOS/CursorTests" tests/CursorTests.m
 find Resources -name '*.strings' -exec plutil -lint '{}' + > /dev/null
 PREVIEWPLUS_WORD_TITLE='Any Word' PREVIEWPLUS_EXACT_TITLE='Exact Match' \
     "$TEST_APP/Contents/MacOS/FindTests" "$PWD/build/Preview-test.bundle" "$PWD/build/PreviewPlus.bundle" -AppleLanguages '(en)'
@@ -36,3 +43,4 @@ PREVIEWPLUS_WORD_TITLE='N’importe quel mot' PREVIEWPLUS_EXACT_TITLE='Correspon
     "$TEST_APP/Contents/MacOS/FindTests" "$PWD/build/Preview-test.bundle" "$PWD/build/PreviewPlus.bundle" -AppleLanguages '(fr)'
 PREVIEWPLUS_WORD_TITLE='いずれかの単語' PREVIEWPLUS_EXACT_TITLE='完全一致' \
     "$TEST_APP/Contents/MacOS/FindTests" "$PWD/build/Preview-test.bundle" "$PWD/build/PreviewPlus.bundle" -AppleLanguages '(ja)'
+"$CURSOR_APP/Contents/MacOS/CursorTests" "$PWD/build/Preview-test.bundle" "$PWD/build/PreviewPlus.bundle"

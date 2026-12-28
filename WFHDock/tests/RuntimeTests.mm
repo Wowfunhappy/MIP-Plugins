@@ -70,7 +70,11 @@ static NSUInteger TestPressedButtons(void) { return gTestButtons; }
 }
 - (void)removeHandler:(id)handler
 {
-    if (currentHandler == handler) self.currentHandler = nil;
+    if (currentHandler == handler) {
+        self.currentHandler = nil;
+        // Detaching sends the stack a mouse-exited event, which clears its selection.
+        if ([handler respondsToSelector:@selector(setSelectedIndex:)]) [handler setSelectedIndex:NSNotFound];
+    }
     if (gDuringRemove) {
         void (^callback)(void) = gDuringRemove;
         gDuringRemove = nil;
@@ -92,9 +96,27 @@ static NSUInteger TestPressedButtons(void) { return gTestButtons; }
 @property(retain) id alternateFileLayer;
 @property NSUInteger index;
 @property NSUInteger selectedIndex;
+@property BOOL previewIsShown;
+@property(retain) NSArray *paths; // Contents after the folder has changed.
+@property(retain) NSString *previewedPath;
 @end
 @implementation TestStack
-@synthesize fileLayer, alternateFileLayer, index, selectedIndex;
+@synthesize fileLayer, alternateFileLayer, index, selectedIndex, previewIsShown, paths, previewedPath;
+- (NSUInteger)numberOfItemsForLayer:(id)layer { assert(layer == self); return paths ? [paths count] : 25; }
+// Dock's own sequence: space toggles a preview of the selected item, and only
+// the stack that owns the input receives it.
+- (BOOL)keyDown:(id)event
+{
+    id<WFHDockPrivate> modal = [(Class<WFHDockPrivate>)objc_getClass("ECModalEventController") sharedController];
+    assert([modal currentHandler] == self && self.expanded && !gDockRequestID);
+    assert([event keyData] == ' ' && ![event keyRepeat] && ![event commandKeyDown]);
+    NSTimeInterval pressed = [(WFHDockSpaceKey *)event time] / (NSTimeInterval)NSEC_PER_SEC;
+    assert(fabs([[NSProcessInfo processInfo] systemUptime] - pressed) < 1);
+    previewIsShown = !previewIsShown;
+    self.previewedPath = previewIsShown ? [[self expandedStackValueForKey:@"previewURL" atIndex:selectedIndex
+        withItemInfo:[self itemInfo] maximumViewableItems:25] path] : nil;
+    return YES;
+}
 - (id)expandedLayer { return self; }
 - (id)stackHandler { return self; }
 - (id)itemInfo { return @{@"nested": @YES}; }
@@ -110,7 +132,19 @@ static NSUInteger TestPressedButtons(void) { return gTestButtons; }
 {
     return layer == fileLayer ? index : layer && layer == alternateFileLayer ? index + 1 : NSNotFound;
 }
-- (CGPoint)convertPointFromGlobal:(CGPoint)point { return point; }
+// The stack's superlayer sits away from the window's origin, so a point in the
+// window's coordinates is not one that hitTest: understands.
+- (CGPoint)convertPointFromGlobal:(CGPoint)point { return CGPointMake(point.x + 1000, point.y + 700); }
+- (id)superlayer
+{
+    static CALayer *root, *container;
+    if (!container) {
+        root = [[CALayer alloc] init]; container = [[CALayer alloc] init];
+        container.anchorPoint = CGPointZero; container.position = CGPointMake(1000, 700);
+        [root addSublayer:container];
+    }
+    return container;
+}
 - (id)hitTest:(CGPoint)point
 {
     if (CGRectContainsPoint(CGRectMake(400, 200, 64, 64), point)) return fileLayer;
@@ -121,7 +155,9 @@ static NSUInteger TestPressedButtons(void) { return gTestButtons; }
 - (id)expandedStackValueForKey:(id)key atIndex:(NSUInteger)i
                   withItemInfo:(id)info maximumViewableItems:(NSUInteger)maximum
 {
-    assert([key isEqual:@"previewURL"] && (i == index || i == index + 1) && maximum == 25 && [info[@"nested"] boolValue]);
+    assert([key isEqual:@"previewURL"] && maximum == 25 && [info[@"nested"] boolValue]);
+    if (paths) return [NSURL fileURLWithPath:paths[i]];
+    assert(i == index || i == index + 1);
     return i == 24 ? nil : [NSURL fileURLWithPath:i == index ? kTestPath : kAlternatePath];
 }
 - (bool)hideImmediately { gHidden = YES; return true; }
@@ -129,7 +165,11 @@ static NSUInteger TestPressedButtons(void) { return gTestButtons; }
 - (BOOL)leftMouseDown:(id)event inLayer:(id)layer { return YES; }
 - (BOOL)leftMouseUp:(id)event inLayer:(id)layer { ++gOpened; return YES; }
 - (BOOL)leftMouseDragged:(id)event inLayer:(id)layer { ++gDragged; return YES; }
-- (void)dealloc { [fileLayer release]; [alternateFileLayer release]; [super dealloc]; }
+- (void)dealloc
+{
+    [fileLayer release]; [alternateFileLayer release]; [paths release]; [previewedPath release];
+    [super dealloc];
+}
 @end
 
 @interface TestSpringboard : NSObject
@@ -186,6 +226,7 @@ static NSString *BeginOwnershipTestMenu(TestStack *stack)
     assert(WFHDockBeginClick(stack, nil, stack.fileLayer));
     assert(WFHDockEndClick(stack));
     assert(gHeldStack == stack && [gDockRequestID length] && stack.expanded);
+    assert(stack.selectedIndex == stack.index); // Still highlighted without the input.
     return [[gDockRequestID copy] autorelease];
 }
 
@@ -345,6 +386,57 @@ static void TestSameStackReplacement(TestStack *stack)
     puts("WFHDock: same-stack replacement, button-release gating and takeover checks passed.");
 }
 
+static void TestQuickLook(TestStack *stack)
+{
+    ECModalEventController *modal = [ECModalEventController sharedController];
+    NSUInteger closed = stack.collapseCount;
+
+    // Through the real completion port, as Finder sends it.
+    NSString *request = BeginOwnershipTestMenu(stack);
+    assert([gDockRequestPath isEqual:kTestPath] && !modal.currentHandler);
+    WFHDockNotifyMenuFinished(@{@"requestID": request}, nil, YES);
+    DrainMenuCompletion();
+    assert(stack.previewIsShown && [stack.previewedPath isEqual:kTestPath] && stack.selectedIndex == stack.index);
+    assert(stack.expanded && modal.currentHandler == stack && stack.collapseCount == closed);
+    assert(!gHeldStack && !gDockRequestPath);
+
+    // With a preview already open, choosing Quick Look must not close it.
+    request = BeginOwnershipTestMenu(stack);
+    WFHDockQuickLookItem(request);
+    assert(stack.previewIsShown && stack.expanded && modal.currentHandler == stack);
+
+    // Files added, removed and reordered while the menu was open.
+    stack.previewIsShown = NO;
+    request = BeginOwnershipTestMenu(stack);
+    stack.paths = @[@"/tmp/new 1", @"/tmp/new 2", @"/tmp/new 3", kTestPath, kAlternatePath];
+    stack.selectedIndex = 1;
+    WFHDockQuickLookItem(request);
+    assert(stack.selectedIndex == 3 && [stack.previewedPath isEqual:kTestPath]);
+
+    // A file that has gone must not be replaced by its neighbour.
+    stack.previewIsShown = NO; stack.previewedPath = nil; stack.paths = nil;
+    request = BeginOwnershipTestMenu(stack);
+    stack.paths = @[@"/tmp/new 1", @"/tmp/new 2"];
+    stack.selectedIndex = 1;
+    WFHDockQuickLookItem(request);
+    assert(!stack.previewIsShown && !stack.previewedPath && stack.expanded && modal.currentHandler == stack);
+    stack.paths = nil;
+
+    // A stale choice, or one whose stack has lost the input, previews nothing.
+    request = BeginOwnershipTestMenu(stack);
+    WFHDockQuickLookItem(@"stale choice");
+    assert([gDockRequestID isEqual:request] && !stack.previewIsShown);
+    TestStack *other = [[[TestStack alloc] init] autorelease];
+    other.index = 7;
+    [other expandUsingHandler:nil fromKeyboard:NO ignoringMouseDraggedEvents:NO];
+    WFHDockQuickLookItem(request);
+    assert(!stack.previewIsShown && !other.previewIsShown && other.expanded && modal.currentHandler == other);
+
+    [stack expandUsingHandler:nil fromKeyboard:NO ignoringMouseDraggedEvents:NO];
+    gCollapsed = NO;
+    puts("WFHDock: in-stack Quick Look, changed folder and stale choice checks passed.");
+}
+
 @interface TestCancelableMenu : NSMenu
 @property NSUInteger cancellationCount;
 @end
@@ -464,6 +556,7 @@ int main(void)
         assert(gOpened == 2 && gReceived == 2);
         TestSessionOwnership(stack);
         TestSameStackReplacement(stack);
+        TestQuickLook(stack);
         TestFinderCancellation();
         gRejectRequest = YES;
         assert(WFHDockBeginClick(stack, event, stack.fileLayer));

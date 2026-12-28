@@ -17,29 +17,35 @@ Colors go in and come out as the same numbers (`{65535, 0, 0}` read back was `{6
 
 ## Using it
 
-A script gets at the new terms through a script library, one per app, which holds the app's whole dictionary, old terms and new:
+In AppleScript Editor, Automator and other apps, the new terms are part of each app's dictionary, along with the old:
 
 ```applescript
 tell application "Pages"
-	using terms from script "Pages Scripting"
-		tell body text of document 1
-			set paragraph style of paragraph 1 to "Title"
-			set bold of word 2 of paragraph 3 to true
-			make new paragraph at end with data "The end." with properties {alignment:center}
-		end tell
-	end using terms from
+	tell body text of document 1
+		set paragraph style of paragraph 1 to "Title"
+		set bold of word 2 of paragraph 3 to true
+		make new paragraph at end with data "The end." with properties {alignment:center}
+	end tell
 end tell
 ```
 
-`tell` goes outside and `using terms from` inside. The libraries are `Pages Scripting`, `Keynote Scripting` and `Numbers Scripting`. To read the dictionary, open a library in AppleScript Editor with File ▸ Open Dictionary… (or drag it onto the Editor's icon).
+To read the dictionary, choose File ▸ Open Dictionary… in AppleScript Editor and pick the app.
 
-Why a library: AppleScript reads an app's dictionary from the app on disk, not from the app as it runs, so what a plugin adds to the running app is invisible to it. The library is the same dictionary with the additions, and `using terms from` tells AppleScript to compile the block with that dictionary instead. Scripts written without it work as they always did.
+The command line tools are different. `osascript` compiles the script it is given before MIP loads the plugin into it, so the new terms are syntax errors there. Have it run the script with `run script`, which compiles later:
+
+```sh
+osascript -e 'run script POSIX file "/full/path/to/script.applescript"'
+```
+
+`osacompile` and `osadecompile` don't get the plugin at all. A script saved as compiled, from AppleScript Editor for instance, runs anywhere, `osascript` included.
+
+How it works: AppleScript reads an app's dictionary from the app on disk, not from the app as it runs, and it does so in the app that compiles the script. So the plugin loads into every app, and adds its terms to the dictionaries of Pages 5, Keynote 6 and Numbers 3 as they are read (`Dictionary.c`). On a Mac without the plugin, a compiled script shows the new terms as codes, such as `«class pBld»` for `bold`.
 
 ## Build and install
 
     ./build.sh
 
-Copy `build/iWorkScripting.bundle` into `/usr/share/mip/Bundles/`, and the three `build/… Scripting.scptd` into `/Library/Script Libraries/` (make the folder if it isn't there), then relaunch the apps. The libraries are put together from the copies of the apps in `/Applications`, so build on a Mac that has them.
+Copy `build/iWorkScripting.bundle` into `/usr/share/mip/Bundles/`, then relaunch the iWork apps and AppleScript Editor.
 
 `tests/` has a script per area; each makes a document, tries every term and returns "OK". `tests/run.sh` builds, installs and runs them all. `tests/terminology.py` checks the dictionaries for terms that AppleScript couldn't tell apart.
 

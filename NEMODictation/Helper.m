@@ -5,6 +5,7 @@
 #import <libkern/OSAtomic.h>
 #import "nemo_speech/asr.h"
 #import "Meter.h"
+#import "StreamingText.h"
 #include <math.h>
 #include <signal.h>
 
@@ -28,13 +29,13 @@ static void Emit(NSDictionary *message)
     BOOL streaming;
     NSMutableData *recording;
     NSString *language;
-    NSString *lastHypothesis;
+    NDStreamingText *streamText;
 }
 - (void)command:(NSDictionary *)command;
 - (void)audioData:(NSData *)data session:(int64_t)session;
 - (void)stopAudio;
 - (void)fail:(NSString *)message session:(int64_t)session;
-- (BOOL)drain:(int64_t)session;
+- (BOOL)drain:(int64_t)session finishing:(BOOL)finishing;
 @end
 
 static void InputCallback(void *context, AudioQueueRef queue, AudioQueueBufferRef buffer,
@@ -85,7 +86,7 @@ static void InputCallback(void *context, AudioQueueRef queue, AudioQueueBufferRe
     NSString *message = [NSString stringWithUTF8String:nemo_speech_asr_last_error()]?:@"Recognition failed.";
     dispatch_async(dispatch_get_main_queue(), ^{ [self fail:message session:session]; });
 }
-- (BOOL)drain:(int64_t)session
+- (BOOL)drain:(int64_t)session finishing:(BOOL)finishing
 {
     for (;;) {
         nemo_speech_asr_result *result = NULL;
@@ -93,9 +94,12 @@ static void InputCallback(void *context, AudioQueueRef queue, AudioQueueBufferRe
         if (!result) return YES;
         NSString *text = [NSString stringWithUTF8String:nemo_speech_asr_result_transcript(result, 0)?:""]?:@"";
         BOOL final = nemo_speech_asr_result_is_final(result);
-        if (OSAtomicAdd64Barrier(0, &activeID) == session && (final || ![text isEqual:lastHypothesis])) {
-            Emit(@{@"event":final?@"final":@"hypothesis", @"id":@(session), @"text":text});
-            lastHypothesis = final ? nil : text;
+        if (OSAtomicAdd64Barrier(0, &activeID) == session) {
+            NSString *late = [NSString stringWithUTF8String:nemo_speech_asr_result_late_punctuation(result)] ?: @"";
+            [streamText acceptText:text final:final latePunctuation:late finishing:finishing
+                              emit:^(NSString *value, BOOL commit) {
+                Emit(@{@"event":commit?@"final":@"hypothesis", @"id":@(session), @"text":value});
+            }];
         }
         nemo_speech_asr_result_destroy(result);
     }
@@ -106,7 +110,7 @@ static void InputCallback(void *context, AudioQueueRef queue, AudioQueueBufferRe
     if (streaming) {
         if (nemo_speech_asr_stream_push_f32(stream, [data bytes], [data length]/sizeof(float), 16000) != NEMO_SPEECH_ASR_OK)
             [self workerFailed:session];
-        else [self drain:session];
+        else [self drain:session finishing:NO];
     } else {
         // Apple's original non-enhanced mode limits recordings to 30 seconds.
         if ([recording length]+[data length] > 16000*4*31) return;
@@ -147,7 +151,8 @@ static void InputCallback(void *context, AudioQueueRef queue, AudioQueueBufferRe
         dispatch_async(worker, ^{ @autoreleasepool {
             if (stream) { nemo_speech_asr_stream_close(stream); stream=NULL; }
             workerID=session; streaming=[command[@"streaming"] boolValue];
-            language=command[@"language"]?:@"en-US"; lastHypothesis=nil;
+            language=command[@"language"]?:@"en-US";
+            streamText = streaming ? [NDStreamingText new] : nil;
             recording = streaming ? nil : [NSMutableData data];
             nemo_speech_asr_recognition_options options = nemo_speech_asr_recognition_options_default();
             // Unlike the CLI, the C SDK defaults punctuation/casing off.
@@ -167,7 +172,8 @@ static void InputCallback(void *context, AudioQueueRef queue, AudioQueueBufferRe
             BOOL ok = YES;
             if (streaming) {
                 ok = nemo_speech_asr_stream_finish(stream) == NEMO_SPEECH_ASR_OK;
-                if (ok) ok = [self drain:session];
+                if (ok) ok = [self drain:session finishing:YES];
+                streamText = nil;
                 nemo_speech_asr_stream_close(stream); stream=NULL;
             } else if ([recording length]) {
                 nemo_speech_asr_recognition_options options = nemo_speech_asr_recognition_options_default();
@@ -190,6 +196,7 @@ static void InputCallback(void *context, AudioQueueRef queue, AudioQueueBufferRe
         dispatch_async(worker, ^{
             if (workerID == session) {
                 if (stream) { nemo_speech_asr_stream_close(stream); stream=NULL; }
+                streamText=nil;
                 recording=nil;
             }
         });
@@ -214,6 +221,7 @@ static int TranscribeFile(nemo_speech_asr_recognizer *recognizer, NSString *path
     options.language_code=[language UTF8String]; options.interim_results=true;
     NDHelper *helper=[NDHelper new]; helper->recognizer=recognizer; helper->streaming=streaming;
     helper->activeID=helper->workerID=1; helper->recording=[NSMutableData data];
+    if (streaming) helper->streamText=[NDStreamingText new];
     if (streaming && nemo_speech_asr_streaming_recognize(recognizer,&options,&helper->stream)) return 1;
     float samples[2560];
     while (!status) {
@@ -224,7 +232,7 @@ static int TranscribeFile(nemo_speech_asr_recognizer *recognizer, NSString *path
     }
     ExtAudioFileDispose(file);
     if (streaming) {
-        if(nemo_speech_asr_stream_finish(helper->stream) || ![helper drain:1]) return 1;
+        if(nemo_speech_asr_stream_finish(helper->stream) || ![helper drain:1 finishing:YES]) return 1;
         nemo_speech_asr_stream_close(helper->stream); helper->stream=NULL;
     } else {
         nemo_speech_asr_result *result=NULL;
@@ -251,7 +259,8 @@ int main(int argc, char **argv)
         NDHelper *helper=[NDHelper new];
         nemo_speech_asr_model_config model={0}; model.size=sizeof(model); model.path=argv[1];
         nemo_speech_asr_endpointing_config endpoints={0}; endpoints.size=sizeof(endpoints);
-        endpoints.enable=true; endpoints.stop_history_eou_ms=800;
+        // Allow pauses within a sentence without slowing interim updates.
+        endpoints.enable=true; endpoints.stop_history_eou_ms=1600;
         nemo_speech_asr_backend_config backend={0}; backend.size=sizeof(backend); backend.gpu=-1;
         nemo_speech_asr_recognizer_config config={0}; config.size=sizeof(config);
         // Without --cpu the backend is unset: the SDK selects the device and

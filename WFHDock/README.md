@@ -3,9 +3,24 @@
 A MIP plugin for the OS X 10.9.5 Dock and Finder, with no settings.
 
 - Right-click or Control-click a file or folder in an expanded Fan or Grid stack to show
-  Finder's actual context menu. Finder builds, validates and executes the menu,
-  including Open With, Get Info, Move to Trash, tags and Services as applicable
-  to the item. Nested folders use the item in the current stack level.
+  a context menu for it, with these commands where they apply to the item:
+
+  > Open<br>
+  > Open With ▸
+  >
+  > Move to Trash
+  >
+  > Get Info<br>
+  > Quick Look “Foo”<br>
+  > Share ▸
+  >
+  > Copy “Foo”
+  >
+  > Services ▸
+
+  Quick Look uses the stack's own preview, the one the space bar shows. Finder
+  builds, validates and performs the other commands. Nested folders use the
+  item in the current stack level.
 - Launchpad activation is blocked, including its Dock icon/application,
   keyboard shortcut, hot corner and trackpad gesture. Dashboard and Mission
   Control retain their own behavior.
@@ -16,10 +31,8 @@ left unchanged.
 
 The file context menu uses the same native dark material as an original List
 stack, with a triangular callout pointing to the clicked file's icon. Its
-position adapts to the file's display and available screen space. Show View
-Options, Clean Up (including Clean Up Selection), View As, Arrange By, Sort By
-and Keep Arranged By commands are omitted. Empty layout-command submenus and
-redundant separators are removed.
+position adapts to the file's display and available screen space. Holding
+Option does not change the commands.
 
 When the final menu frame lies diagonally from the file, no triangle is shown.
 Other layouts retain the native edge callout. Submenus use the same native
@@ -30,6 +43,11 @@ when a corner layout suppresses the triangle.
 The stack stays open while Finder handles the context menu. The clicked item
 uses Dock's keyboard-selection highlight. The stack closes when the menu
 finishes, whether you choose a command, click outside the menu, or press Escape.
+Quick Look is the exception: the stack stays open behind the preview and takes
+the keyboard again, so the arrow keys preview other files, and the space bar or
+Escape closes the preview.
+The front application stays in front unless a command shows something in Finder.
+Dock does not respond to right-clicks in a stack while a preview is open.
 Right-clicking or Control-clicking another file in the same open stack replaces
 the menu and moves the highlight to that file, keeping the stack open. A click
 on the background or a synthetic Finder item still dismisses normally.
@@ -74,6 +92,18 @@ and gesture preferences in place.
   menu and sends a completion message when it closes.
 - Dock closes the stack when Finder reports that the menu has finished.
   If the request fails or Finder exits, Dock restores the stack's modal handler.
+- For Quick Look, the menu item only records the choice, and Finder reports it
+  in place of the usual completion. Dock restores the stack's modal handler,
+  selects the file by path and sends the stack's `keyDown:` a space, so Dock
+  creates, updates and closes the preview itself. If the folder does not
+  contain the file, Dock beeps and previews nothing. Finder's own
+  `cmdQuickLook:` previews the selection of a Finder window, which need not
+  include the clicked file.
+- Removing the modal input handler sends the stack a mouse-exited event, which
+  clears a Grid's selection, so Dock selects the clicked file again afterward.
+- The request message's number identifies the protocol. If only one of Dock and
+  Finder has been restarted after an update, the request is refused and the
+  stack keeps working.
   Focus loss is ignored only for the stack currently handed off to Finder.
   Each session owns cleanup of its original stack, even after Dock changes its
   current-stack pointer. Input can be restored only while that stack still owns
@@ -87,19 +117,32 @@ and gesture preferences in place.
   A missing or busy Finder service never converts the click into Open.
 - Finder captures the secondary mouse event that ends menu tracking and sends
   its position back with the original request ID. Dock hit-tests the held
-  expanded layer, walking text/image sublayers to their owning file item.
+  expanded layer in its superlayer's coordinates, as Dock's own event controller
+  does, walking text/image sublayers to their owning file item.
   A valid same-stack target transfers the handoff to a new request ID, updates
   native selection and replaces the menu after mouse-button release. A short
   pending timer is owned and canceled by the same lifecycle cleanup as the menu;
   switching stacks or other input takeover cannot leave it behind.
 - In Finder, `NodeCopyFromURL` creates a node and
   `+[TContextMenu contextMenuClickedOnNodes:event:clickedView:browserViewController:]`
-  presents the native menu using an existing browser or desktop controller.
+  presents the native menu using the desktop's controller, or the front browser
+  window's if there is no desktop window. The desktop gives commands the same
+  surroundings whichever windows are open. Open in particular takes its window
+  options from the controller, so a browser window's can navigate that window.
   Finder's context-menu state supplies the clicked node to its commands;
   no folder window is opened and the existing selection is not changed to
   construct the menu. The menu state and node references are released afterward.
-- `WFHDockMenu.mm` filters the completed Finder menu by command selector and
-  condenses adjacent, leading and trailing visible separators. During this
+- `WFHDockMenu.mm` reduces the completed Finder menu to the commands above,
+  recognizing them by selector, and Open With and Share by the controllers that
+  fill their submenus. The items remain Finder's own, with their localized
+  titles and actions. AppKit adds Services when it presents the menu; a hook on
+  its item threshold gives this menu a submenu however few services apply.
+- Finder tracks the menu without being activated. `NSMenuWillSendActionNotification`
+  activates it just before a command that needs it: Get Info, Share, Open With ▸
+  Other, opening a folder, an alias or a file that no application opens, and
+  moving a locked file, or one on a network volume, to the Trash. Finder asks
+  about the last two, and an alert from a background Finder stays hidden.
+- During this
   menu's tracking call only, it applies Dock's native `dock`/`dark` menu
   property and `_SetMenuCallout`, positioning the menu beside the actual file
   icon bounds supplied by Dock. Existing submenu properties are restored
@@ -150,9 +193,14 @@ Dock objects and a temporary message port; it does not install the plugin or
 modify the running Dock or Finder. A sandbox must allow local Mach port
 registration to run the transport checks.
 
-Menu checks also cover localized window-layout commands, actionless submenu
-headings, preserved file actions and lazy Services submenus, separators around
-hidden items, ordinary-menu isolation, native dark properties and their
+Quick Look checks cover the complete route from menu item to the stack's key
+handler, a preview that is already open, folders whose contents change while
+the menu is open, missing files, stale choices and stacks that lose the input.
+
+Menu checks also cover the commands offered and their order with localized
+titles and Option alternates, the identity, targets and submenus of Finder's
+items, groups that do not apply, the Services threshold, which commands bring
+Finder forward, ordinary-menu isolation, native dark properties and their
 restoration, and callout placement along all four edges and on another display.
 These checks do not display a menu or drive the UI.
 They include the supplied corner-layout regression, all four diagonal
@@ -192,16 +240,22 @@ installation:
    and folders, including a folder drilled into from Grid. Verify the stack
    stays visible and the clicked item has its keyboard-selection highlight.
    Check that the dark menu's triangle points to that file, including near
-   screen edges, and that Show View Options and doubled separators are absent.
+   screen edges, and that only the commands listed above appear, with and
+   without Option held.
    In the corner case, verify that no triangle appears. Open Open With, Share and
    Services and verify that the child menu touches its parent and remains dark.
    Hover commands and compare the full-width highlight with the original List
    stack, including after the triangle has been suppressed near a corner.
    Confirm List stacks retain their original appearance and behavior.
-2. Compare with Finder's menu for the same item. Try Get Info and Copy, verify
-   Open With and Services, then cancel with Escape and click outside the menu.
-   Verify the stack closes too after choosing a command, pressing Escape, or
-   clicking outside the menu. Reopen it and check arrow keys and ordinary clicks.
+2. With a different file selected in a Finder window, try every command and
+   check that it acts on the clicked file and leaves that window alone, and that
+   Finder comes forward only for its own windows. Open a folder, and check that
+   it gets its own window. After Quick Look, check the arrow keys, the space bar
+   and Escape. Repeat Copy with a Get Info window in front. Cancel with Escape
+   and click outside the menu.
+   Verify the stack closes too after choosing any command but Quick Look,
+   pressing Escape, or clicking outside the menu. Reopen it and check arrow keys
+   and ordinary clicks.
    Test Move to Trash only on a disposable file.
 3. Confirm normal click-to-open, folder navigation, drags and synthetic Finder
    items still work. Repeat on another display and with no Finder windows open.

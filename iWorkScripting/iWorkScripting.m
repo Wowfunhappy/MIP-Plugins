@@ -15,19 +15,15 @@
 //    own classes (<class-extension>), and their Cocoa keys are implemented
 //    by the methods the other files add to iWork's scripting classes.
 //  - The script. AppleScript reads an app's dictionary from the app's
-//    bundle, not from the running app, so it never sees those additions.
-//    The build therefore also makes a script library for each app, holding
-//    the app's own dictionary and the additions as one. A script compiles
-//    against it with
-//        tell application "Pages"
-//            using terms from script "Pages Scripting"
-//    and every term, old or new, is then the application's as far as
-//    AppleScript can tell. (Terms that a script merely imports with `use
-//    script` are not: a command or a `make` of a class that comes from a
-//    library is sent to the library, not to the app.)
+//    bundle, not from the running app, in whichever process compiles the
+//    script. There, Dictionary.c gives it the app's dictionary and the same
+//    additions as one, so every term, old or new, is the application's as far
+//    as AppleScript can tell.
 //
-//  iWork's classes are in each app's executable, so they exist when MIP
-//  loads this, early in the app's launch.
+//  This and the other Objective-C files make up the binary iWorkCommands,
+//  which Dictionary.c loads into the three apps. iWork's classes are in each
+//  app's executable, so they exist when that happens, early in the app's
+//  launch.
 //
 
 #import "iWorkScripting.h"

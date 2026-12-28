@@ -79,11 +79,12 @@ int main(int argc, const char *argv[])
         }
         gCustomArtCache = [NSMutableDictionary new];
         sourceImages = [NSMutableDictionary new];
-        assert(ZKSwizzle(GreenFullscreen_MGCinematicWindow, MGCinematicWindow));
         MGCinematicWindow *window = [MGCinematicWindow new];
         SEL selector = @selector(_customImageForStandardWindowButton:state:dirty:controlTint:);
         typedef NSImage *(*Provider)(id, SEL, NSWindowButton, NSUInteger, BOOL, NSControlTint);
-        Provider original = (Provider)class_getMethodImplementation([MGCinematicWindow class], NSSelectorFromString(@"_ZK_old_GreenFullscreen_MGCinematicWindow__customImageForStandardWindowButton:state:dirty:controlTint:"));
+        Provider original = (Provider)class_getMethodImplementation([MGCinematicWindow class], selector);
+        GreenFullscreenHookCustomImages([MGCinematicWindow class]);
+        assert(original != (Provider)class_getMethodImplementation([MGCinematicWindow class], selector));
         for (int directory = 2; directory < argc; directory++) {
             artDirectory = @(argv[directory]);
             for (NSControlTint tint = NSBlueControlTint; tint <= NSGraphiteControlTint; tint += NSGraphiteControlTint - NSBlueControlTint) {

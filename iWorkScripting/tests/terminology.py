@@ -1,9 +1,10 @@
 #!/usr/bin/python
-# Checks the built dictionaries (build/* Scripting.scptd) for terms that
-# AppleScript can't tell apart: one name with two codes, or one code with two
-# names. Only clashes that involve the suites of Terminology/ are reported;
-# the apps' own dictionaries have a few among themselves. Run after build.sh.
-import glob, os, sys
+# Checks each app's dictionary, with the additions of the built plugin, for
+# terms that AppleScript can't tell apart: one name with two codes, or one code
+# with two names. Only clashes that involve the suites of Terminology/ are
+# reported; the apps' own dictionaries have a few among themselves. Run after
+# build.sh, on a Mac with the apps in /Applications.
+import glob, os, subprocess, sys
 import xml.etree.ElementTree as ET
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -16,9 +17,14 @@ for path in glob.glob(os.path.join(here, '..', 'Terminology', '*.sdef')):
 def involves_ours(found):
     return any(w.split(':')[0] in ours for places in found.values() for w in places)
 
-def check(path):
+def suites(path):
+    return list(ET.fromstring(subprocess.check_output(['xmllint', '--xinclude', '--nonet', path])).iter('suite'))
+
+def check(app):
     names, codes, problems = {}, {}, []
-    root = ET.parse(path).getroot()
+    whole = (suites('/Applications/%s.app/Contents/Resources/%s.sdef' % (app, app)) +
+             suites(os.path.join(here, '..', 'build', 'iWorkScripting.bundle', 'Contents', 'Resources',
+                                 app + '.bundle', 'Contents', 'Resources', app + '.sdef')))
     def add(kind, name, code, where):
         if not name or not code:
             return
@@ -30,7 +36,7 @@ def check(path):
         names.setdefault((table, name), {}).setdefault(code, []).append(where)
         group = kind if kind in ('command', 'enumerator') else 'term'
         codes.setdefault((group, code), {}).setdefault(name, []).append(where)
-    for suite in root.iter('suite'):
+    for suite in whole:
         for element in suite:
             where = suite.get('name')
             if element.tag in ('class', 'record-type', 'value-type', 'enumeration'):
@@ -57,10 +63,9 @@ def check(path):
     return problems
 
 failed = False
-paths = sys.argv[1:] or sorted(glob.glob(os.path.join(here, '..', 'build', '* Scripting.scptd', 'Contents', 'Resources', '*.sdef')))
-for path in paths:
-    problems = check(path)
-    print '%s: %s' % (os.path.basename(path), 'OK' if not problems else '%d problems' % len(problems))
+for app in sys.argv[1:] or ['Keynote', 'Numbers', 'Pages']:
+    problems = check(app)
+    print '%s: %s' % (app, 'OK' if not problems else '%d problems' % len(problems))
     for problem in problems:
         print '    ' + problem
     failed = failed or bool(problems)

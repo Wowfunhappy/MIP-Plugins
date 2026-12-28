@@ -5,19 +5,23 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>AutomatorLauncherDeadlockFix</string>
+	<string>WFHAutomator</string>
 	<key>CFBundleIdentifier</key>
-	<string>Wowfunhappy.AutomatorLauncherDeadlockFix</string>
+	<string>Wowfunhappy.WFHAutomator</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>AutomatorLauncherDeadlockFix</string>
+	<string>WFH Automator</string>
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleVersion</key>
 	<string>2026.08.18</string>
 	<key>SIMBLTargetApplications</key>
 	<array>
+		<dict>
+			<key>BundleIdentifier</key>
+			<string>com.apple.Automator</string>
+		</dict>
 		<dict>
 			<key>BundleIdentifier</key>
 			<string>com.apple.Automator-Launcher</string>

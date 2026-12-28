@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>AggregateVolume</string>
+	<key>CFBundleIdentifier</key>
+	<string>Wowfunhappy.AggregateVolume</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>AggregateVolume</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>MIPBundleNames</key>
+	<array>
+		<string>com.apple.AppKit</string>
+		<string>com.apple.HIToolbox</string>
+		<string>com.apple.loginwindow</string>
+		<string>com.apple.systempreferences</string>
+		<string>com.apple.systemuiserver</string>
+	</array>
+	<key>MIPSupportsGC</key>
+	<true/>
+</dict>
+</plist>

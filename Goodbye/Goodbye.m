@@ -21,6 +21,12 @@
 //    windows as it was hidden. Without that, an armed app with a window
 //    reopened since would quit when hidden (Cmd-H deactivates it).
 //  - Finding windows again disarms it.
+//  - An app can run as several processes of one bundle (a wrapped Windows
+//    program whose windows belong to different processes). While another
+//    process of the app's own bundle is in front, you haven't moved on: the
+//    check is made again when the next app comes to the front.
+//  - A process that has become an agent (it gave its Dock icon to another) is
+//    left alone.
 //
 //  Not in apps listed in Info.plist's MIPExcludedBundleNames (MIP doesn't load
 //  it there), in agent apps (LSUIElement), or in an app with the
@@ -36,6 +42,7 @@
 static BOOL gArmed;
 static BOOL gDelegateAnswers;           // the delegate implements the method itself
 static BOOL gHadWindowsWhenHidden;
+static BOOL gWatchesActivation;         // observing which app comes to the front
 
 static BOOL GoodbyeHasWindows(void)
 {
@@ -43,6 +50,15 @@ static BOOL GoodbyeHasWindows(void)
         if ([window isVisible] || [window isMiniaturized]) return YES;
     }
     return [NSApp isHidden] && gHadWindowsWhenHidden;
+}
+
+// Whether the app in front is another process of this app's bundle.
+static BOOL GoodbyeOwnBundleIsInFront(void)
+{
+    NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+    NSString *bundle = [[[[NSRunningApplication currentApplication] bundleURL] path] stringByStandardizingPath];
+    if (!front || !bundle || [front processIdentifier] == getpid()) return NO;
+    return [[[[front bundleURL] path] stringByStandardizingPath] isEqualToString:bundle];
 }
 
 @interface Goodbye : NSObject
@@ -55,6 +71,16 @@ static BOOL GoodbyeHasWindows(void)
     if (!gArmed || [NSApp isActive]) return;
     if (GoodbyeHasWindows()) {
         gArmed = NO;
+        return;
+    }
+    if ([NSApp activationPolicy] != NSApplicationActivationPolicyRegular) return;
+    if (GoodbyeOwnBundleIsInFront()) {
+        // This process is inactive already: only the workspace tells when you move on.
+        if (!gWatchesActivation) {
+            gWatchesActivation = YES;
+            [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self selector:@selector(appDidResignActive:)
+                                                                       name:NSWorkspaceDidActivateApplicationNotification object:nil];
+        }
         return;
     }
     [NSApp terminate:nil];
