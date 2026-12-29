@@ -61,6 +61,14 @@ typedef struct {
     uint8_t encryption_key[32]; // 0xa0..0xbf
 } CGPDFSecurityHandler10_9;
 
+// Extended handler allocated for V=5, R=6. CoreGraphics's
+// _CGPDFSecurityHandlerRelease only calls free(handler), so trailing fields
+// past 0xc0 are safe and keep the 0x00..0xbf prefix layout identical.
+typedef struct {
+    CGPDFSecurityHandler10_9 base; // 0x00..0xbf
+    CGPDFStringRef perms;          // 0xc0
+} CGPDFSecurityHandlerR6;
+
 // Layout of CoreGraphics's CGPDFCryptFilter on OS X 10.9.5 (x86_64).
 // Verified against _CGPDFCryptFilterCreate (calloc(1, 0x18)).
 typedef struct {
@@ -72,6 +80,8 @@ typedef struct {
 } CGPDFCryptFilter10_9;
 
 _Static_assert(sizeof(CGPDFSecurityHandler10_9) == 0xc0, "unexpected handler size");
+_Static_assert(offsetof(CGPDFSecurityHandlerR6, base) == 0x00, "base offset");
+_Static_assert(offsetof(CGPDFSecurityHandlerR6, perms) == 0xc0, "perms offset");
 _Static_assert(offsetof(CGPDFSecurityHandler10_9, file_id) == 0x18, "file_id offset");
 _Static_assert(offsetof(CGPDFSecurityHandler10_9, encrypt_metadata) == 0x20, "encrypt_metadata offset");
 _Static_assert(offsetof(CGPDFSecurityHandler10_9, U) == 0x21, "U offset");
@@ -230,14 +240,17 @@ static bool pdf_r6_unwrap_key(const uint8_t key[32], CGPDFStringRef wrapped, uin
     return true;
 }
 
-// Mirrors CoreGraphics's permission bit mapping at 0x1a839c..0x1a8412 for R >= 3.
+// Mirrors CoreGraphics's permission bit mapping at 0x1a839c..0x1a8412 for R >= 3,
+// except accessibility extraction (0x200) does not set the shared extract bit
+// (0x08) that CGPDFDocumentAllowsCopying checks, keeping copy (0x010) and
+// accessibility (0x200) distinct per ISO 32000-2 Table 22.
 static uint32_t pdf_permissions_from_P(uint32_t p, uint32_t base_permissions)
 {
     uint32_t out = base_permissions & 0xffff0000u;
     uint32_t low = base_permissions & 0xffffu;
     if (p & 0x004u) low |= (p & 0x800u) ? 0x007u : 0x003u;
     if (p & 0x010u) low |= 0x028u;
-    if (p & 0x200u) low |= 0x018u;
+    if (p & 0x200u) low |= 0x010u;
     if (p & 0x008u) low |= 0x840u;
     if (p & 0x020u) low |= (p & 0x008u) ? 0x3c0u : 0x340u;
     if (p & 0x100u) low |= 0x240u;
@@ -245,31 +258,67 @@ static uint32_t pdf_permissions_from_P(uint32_t p, uint32_t base_permissions)
     return out | (low & 0xffffu);
 }
 
+// ISO 32000-2, Section 7.6.4.4.12 (Algorithm 13): validate /Perms using the
+// unwrapped 32-byte file encryption key.
+static bool pdf_r6_verify_perms(const CGPDFSecurityHandlerR6 *r6)
+{
+    if (!r6->perms || CGPDFStringGetLength(r6->perms) != 16) return false;
+    const uint8_t *bytes = CGPDFStringGetBytePtr(r6->perms);
+    if (!bytes) return false;
+
+    uint8_t dec[16];
+    size_t out_len = 0;
+    CCCryptorStatus status = CCCrypt(kCCDecrypt, kCCAlgorithmAES128, kCCOptionECBMode,
+                                     r6->base.encryption_key, kCCKeySizeAES256, NULL,
+                                     bytes, 16, dec, 16, &out_len);
+    bool ok = false;
+    if (status == kCCSuccess && out_len == 16) {
+        uint32_t perms_p = (uint32_t)dec[0] |
+                           ((uint32_t)dec[1] << 8) |
+                           ((uint32_t)dec[2] << 16) |
+                           ((uint32_t)dec[3] << 24);
+        uint8_t expected_meta = r6->base.encrypt_metadata ? 'T' : 'F';
+        ok = (dec[9] == 'a' && dec[10] == 'd' && dec[11] == 'b' &&
+              dec[8] == expected_meta &&
+              perms_p == r6->base.P);
+    }
+    wipe_bytes(dec, sizeof(dec));
+    return ok;
+}
+
 static CGPDFSecurityHandler10_9 *PreviewPlusHandlerCreate(void *manager)
 {
     CGPDFDictionaryRef dict = gGetEncryptionDictionary ? gGetEncryptionDictionary(manager) : NULL;
     if (!is_v5_r6(dict)) return gOrigCreate(manager);
 
-    CGPDFStringRef o_str = NULL, oe_str = NULL, u_str = NULL, ue_str = NULL;
+    CGPDFStringRef o_str = NULL, oe_str = NULL, u_str = NULL, ue_str = NULL, perms_str = NULL;
     CGPDFInteger p_val = 0;
     if (!CGPDFDictionaryGetString(dict, "O", &o_str) || CGPDFStringGetLength(o_str) < 48) return NULL;
     if (!CGPDFDictionaryGetString(dict, "OE", &oe_str) || CGPDFStringGetLength(oe_str) != 32) return NULL;
     if (!CGPDFDictionaryGetString(dict, "U", &u_str) || CGPDFStringGetLength(u_str) < 48) return NULL;
     if (!CGPDFDictionaryGetString(dict, "UE", &ue_str) || CGPDFStringGetLength(ue_str) != 32) return NULL;
     if (!CGPDFDictionaryGetInteger(dict, "P", &p_val)) return NULL;
+    // If /Perms is absent or malformed, keep the handler locked instead of
+    // returning NULL (which CoreGraphics treats as an unencrypted document);
+    // pdf_r6_verify_perms will then reject every unlock attempt.
+    if (!CGPDFDictionaryGetString(dict, "Perms", &perms_str) || CGPDFStringGetLength(perms_str) != 16) {
+        perms_str = NULL;
+    }
 
     const uint8_t *o_bytes = CGPDFStringGetBytePtr(o_str);
     const uint8_t *u_bytes = CGPDFStringGetBytePtr(u_str);
     if (!o_bytes || !u_bytes) return NULL;
 
-    CGPDFSecurityHandler10_9 *handler = calloc(1, sizeof(*handler));
-    if (!handler) return NULL;
+    CGPDFSecurityHandlerR6 *r6 = calloc(1, sizeof(*r6));
+    if (!r6) return NULL;
+    CGPDFSecurityHandler10_9 *handler = &r6->base;
 
     handler->R = 6;
     handler->key_length = 32;
     handler->P = (uint32_t)p_val;
     handler->unlocked = 0;
     handler->permissions = gPermissionsNone;
+    r6->perms = perms_str;
 
     CGPDFArrayRef file_ids = gGetFileIDs ? gGetFileIDs(manager) : NULL;
     if (file_ids) {
@@ -336,6 +385,10 @@ static bool pdf_r6_auth_bytes(CGPDFSecurityHandler10_9 *handler,
     }
     bool ok = pdf_r6_unwrap_key(file_key_key, wrapped, handler->encryption_key);
     wipe_bytes(file_key_key, sizeof(file_key_key));
+    if (ok && !pdf_r6_verify_perms((const CGPDFSecurityHandlerR6 *)handler)) {
+        wipe_bytes(handler->encryption_key, sizeof(handler->encryption_key));
+        ok = false;
+    }
     return ok;
 }
 
@@ -403,13 +456,15 @@ static bool PreviewPlusUnlock(CGPDFSecurityHandler10_9 *handler, const uint8_t *
     if (!handler || handler->R != 6) return gOrigUnlock(handler, password, length);
     if (!password && length != 0) return false;
 
+    // Check owner before user to match PDFKit's -[PDFDocument unlockWithPassword:]
+    // so identical user/owner passwords grant owner permissions consistently.
     pthread_mutex_lock(gHandlerLock);
-    if (pdf_r6_auth(handler, password, length, false)) {
-        handler->unlocked = 1;
-        handler->permissions = pdf_permissions_from_P(handler->P, gPermissionsNone);
-    } else if (pdf_r6_auth(handler, password, length, true)) {
+    if (pdf_r6_auth(handler, password, length, true)) {
         handler->unlocked = 1;
         handler->permissions = gPermissionsAll;
+    } else if (pdf_r6_auth(handler, password, length, false)) {
+        handler->unlocked = 1;
+        handler->permissions = pdf_permissions_from_P(handler->P, gPermissionsNone);
     } else {
         handler->unlocked = 0;
         handler->permissions = gPermissionsNone;

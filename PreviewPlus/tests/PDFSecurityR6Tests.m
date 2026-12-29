@@ -139,6 +139,9 @@ typedef struct {
     int32_t P;
     bool omit_cf_length;
     bool encrypt_metadata;
+    bool omit_perms;
+    bool tamper_perms_p;
+    bool tamper_perms_meta;
     uint8_t seed;
     const char *text;
     const char *title;
@@ -196,13 +199,15 @@ static NSData *build_encrypted_pdf(PDFSpec spec)
     NSData *OE = aes256_cbc_encrypt(tmp_key, zero_iv, file_key, 32, false);
 
     uint8_t perms_plain[16];
-    uint32_t pu = (uint32_t)spec.P;
+    int32_t perms_p_val = spec.tamper_perms_p ? (spec.P ^ 0x010) : spec.P;
+    uint32_t pu = (uint32_t)perms_p_val;
     perms_plain[0] = (uint8_t)(pu & 0xff);
     perms_plain[1] = (uint8_t)((pu >> 8) & 0xff);
     perms_plain[2] = (uint8_t)((pu >> 16) & 0xff);
     perms_plain[3] = (uint8_t)((pu >> 24) & 0xff);
     perms_plain[4] = perms_plain[5] = perms_plain[6] = perms_plain[7] = 0xff;
-    perms_plain[8] = spec.encrypt_metadata ? 'T' : 'F';
+    bool perms_meta = spec.tamper_perms_meta ? !spec.encrypt_metadata : spec.encrypt_metadata;
+    perms_plain[8] = perms_meta ? 'T' : 'F';
     perms_plain[9] = 'a';
     perms_plain[10] = 'd';
     perms_plain[11] = 'b';
@@ -269,6 +274,9 @@ static NSData *build_encrypted_pdf(PDFSpec spec)
     {
         NSString *cf_len = spec.omit_cf_length ? @"" : @"/Length 32 ";
         NSString *enc_meta = spec.encrypt_metadata ? @"" : @"/EncryptMetadata false ";
+        NSString *perms_entry = spec.omit_perms
+            ? @""
+            : [NSString stringWithFormat:@"/Perms <%@> ", hex_string(perms_enc, 16)];
         NSString *s = [NSString stringWithFormat:
                        @"<< /Filter /Standard /V 5 /R %d /Length 256 "
                         "/CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 %@>> >> "
@@ -276,11 +284,11 @@ static NSData *build_encrypted_pdf(PDFSpec spec)
                         "/P %d "
                         "/O <%@> /OE <%@> "
                         "/U <%@> /UE <%@> "
-                        "/Perms <%@> >>",
+                        "%@>>",
                        spec.revision, cf_len, enc_meta, spec.P,
                        hex_string(O, 48), hex_string(OE.bytes, OE.length),
                        hex_string(U, 48), hex_string(UE.bytes, UE.length),
-                       hex_string(perms_enc, 16)];
+                       perms_entry];
         addObj([s dataUsingEncoding:NSASCIIStringEncoding]);
     }
 
@@ -422,19 +430,44 @@ static void check_pdf(PDFSpec spec, const char *label, bool expect_r6_support)
     printf("PASS [%s]\n", label);
 }
 
+static void check_pdf_rejected(PDFSpec spec, const char *label)
+{
+    NSData *data = build_encrypted_pdf(spec);
+    PDFDocument *doc = [[[PDFDocument alloc] initWithData:data] autorelease];
+    assert_true(doc != nil, "initWithData for rejected pdf");
+    assert_true([doc isEncrypted], "rejected pdf must still be reported encrypted");
+    assert_true([doc isLocked], "rejected pdf must remain locked");
+    if (strlen(spec.user_pw) > 0) {
+        if ([doc unlockWithPassword:[NSString stringWithUTF8String:spec.user_pw]]) {
+            fprintf(stderr, "FAIL [%s]: invalid /Perms PDF unlocked with user password\n", label);
+            exit(1);
+        }
+    } else {
+        if (![doc isLocked]) {
+            fprintf(stderr, "FAIL [%s]: invalid /Perms PDF auto-unlocked\n", label);
+            exit(1);
+        }
+    }
+    if ([doc unlockWithPassword:[NSString stringWithUTF8String:spec.owner_pw]]) {
+        fprintf(stderr, "FAIL [%s]: invalid /Perms PDF unlocked with owner password\n", label);
+        exit(1);
+    }
+    printf("PASS [%s]\n", label);
+}
+
 int main(int argc, char **argv)
 {
     @autoreleasepool {
         // Optional mode: write R=6 sample PDFs for independent verification (e.g. Ghostscript).
         if (argc == 3 && strcmp(argv[1], "--generate") == 0) {
             NSString *dir = [NSString stringWithUTF8String:argv[2]];
-            PDFSpec s1 = { 6, "secret-user", "secret-owner", (int32_t)0xfffff0c4u, false, true, 10,
+            PDFSpec s1 = { 6, "secret-user", "secret-owner", (int32_t)0xfffff0c4u, false, true, false, false, false, 10,
                            "Hello R6 World", "R6 Sample Title" };
-            PDFSpec s2 = { 6, "", "empty-owner", (int32_t)0xfffff0d0u, true, false, 20,
+            PDFSpec s2 = { 6, "", "empty-owner", (int32_t)0xfffff0d0u, true, false, false, false, false, 20,
                            "Omitted Length R6", "No Meta Title" };
             [build_encrypted_pdf(s1) writeToFile:[dir stringByAppendingPathComponent:@"r6_basic.pdf"] atomically:YES];
             [build_encrypted_pdf(s2) writeToFile:[dir stringByAppendingPathComponent:@"r6_empty_omitlen.pdf"] atomically:YES];
-            PDFSpec s3 = { 6, "caf\xc3\xa9-42", "owner-\xc3\xbc", (int32_t)0xfffff0d4u, false, true, 40,
+            PDFSpec s3 = { 6, "caf\xc3\xa9-42", "owner-\xc3\xbc", (int32_t)0xfffff0d4u, false, true, false, false, false, 40,
                            "UTF8 Password R6", "UTF8 Title" };
             [build_encrypted_pdf(s3) writeToFile:[dir stringByAppendingPathComponent:@"r6_utf8.pdf"] atomically:YES];
             return 0;
@@ -456,22 +489,22 @@ int main(int argc, char **argv)
         }
 
         // Standard R=6: print allowed (0x004), copy disallowed (no 0x010), high-res print (0x800)
-        PDFSpec basic = { 6, "secret-user", "secret-owner", (int32_t)0xfffff8c4u, false, true, 10,
+        PDFSpec basic = { 6, "secret-user", "secret-owner", (int32_t)0xfffff8c4u, false, true, false, false, false, 10,
                           "Hello R6 World", "R6 Sample Title" };
         check_pdf(basic, "r6-basic-print-only", expect_r6);
 
         // R=6: copy allowed (0x010), print disallowed (no 0x004), EncryptMetadata=false
-        PDFSpec copyOnly = { 6, "copy-pass", "copy-owner", (int32_t)0xfffff0d0u, false, false, 20,
+        PDFSpec copyOnly = { 6, "copy-pass", "copy-owner", (int32_t)0xfffff0d0u, false, false, false, false, false, 20,
                              "Copy Only R6", "Copy Title" };
         check_pdf(copyOnly, "r6-copy-only-nometa", expect_r6);
 
         // R=6: omitted /Length in /CF /StdCF
-        PDFSpec omitLen = { 6, "omit-user", "omit-owner", (int32_t)0xfffff0d4u, true, true, 30,
+        PDFSpec omitLen = { 6, "omit-user", "omit-owner", (int32_t)0xfffff0d4u, true, true, false, false, false, 30,
                             "Omitted Length R6", "Omit Title" };
         check_pdf(omitLen, "r6-omit-cf-length", expect_r6);
 
         // R=6: non-ASCII UTF-8 password (already NFKC-normal)
-        PDFSpec utf8 = { 6, "caf\xc3\xa9-42", "owner-\xc3\xbc", (int32_t)0xfffff0d4u, false, true, 40,
+        PDFSpec utf8 = { 6, "caf\xc3\xa9-42", "owner-\xc3\xbc", (int32_t)0xfffff0d4u, false, true, false, false, false, 40,
                          "UTF8 Password R6", "UTF8 Title" };
         check_pdf(utf8, "r6-utf8-password", expect_r6);
 
@@ -479,25 +512,61 @@ int main(int argc, char **argv)
         char longpw[140];
         memset(longpw, 'A', 135);
         longpw[135] = '\0';
-        PDFSpec longSpec = { 6, longpw, "long-owner", (int32_t)0xfffff0d4u, false, true, 50,
+        PDFSpec longSpec = { 6, longpw, "long-owner", (int32_t)0xfffff0d4u, false, true, false, false, false, 50,
                              "Long Password R6", "Long Title" };
         check_pdf(longSpec, "r6-long-127-truncate", expect_r6);
 
         // R=6: empty user password
-        PDFSpec emptyUser = { 6, "", "empty-owner", (int32_t)0xfffff0d4u, false, true, 60,
+        PDFSpec emptyUser = { 6, "", "empty-owner", (int32_t)0xfffff0d4u, false, true, false, false, false, 60,
                               "Empty User R6", "Empty User Title" };
         check_pdf(emptyUser, "r6-empty-user-pw", expect_r6);
 
         // R=6: low-res print only (0x004 without 0x800) and all-denied (0xfffff0c0)
-        PDFSpec lowResPrint = { 6, "low-user", "low-owner", (int32_t)0xfffff0c4u, false, true, 61,
+        PDFSpec lowResPrint = { 6, "low-user", "low-owner", (int32_t)0xfffff0c4u, false, true, false, false, false, 61,
                                 "Low Res Print R6", "Low Res Title" };
         check_pdf(lowResPrint, "r6-low-res-print-only", expect_r6);
-        PDFSpec denied = { 6, "deny-user", "deny-owner", (int32_t)0xfffff0c0u, false, true, 62,
+        PDFSpec denied = { 6, "deny-user", "deny-owner", (int32_t)0xfffff0c0u, false, true, false, false, false, 62,
                            "All Denied R6", "Denied Title" };
         check_pdf(denied, "r6-all-denied", expect_r6);
 
+        // R=6: accessibility-only (0x200 set, copy 0x010 and print 0x004 clear)
+        PDFSpec a11yOnly = { 6, "a11y-user", "a11y-owner", (int32_t)0xfffff2c0u, false, true, false, false, false, 63,
+                             "Accessibility Only R6", "A11y Title" };
+        check_pdf(a11yOnly, "r6-accessibility-only", expect_r6);
+
+        // R=6: identical user and owner passwords must grant owner permissions
+        PDFSpec samePw = { 6, "same-secret", "same-secret", (int32_t)0xfffff0c0u, false, true, false, false, false, 64,
+                           "Same Password R6", "Same PW Title" };
+        if (expect_r6) {
+            NSData *data = build_encrypted_pdf(samePw);
+            PDFDocument *doc = [[[PDFDocument alloc] initWithData:data] autorelease];
+            assert_true([doc unlockWithPassword:@"same-secret"], "same user/owner password unlock");
+            assert_true([doc permissionsStatus] == kPDFDocumentPermissionsOwner,
+                        "same user/owner password must report owner status");
+            assert_true([doc allowsPrinting] && [doc allowsCopying],
+                        "same user/owner password must grant full owner permissions");
+            printf("PASS [r6-same-user-owner-pw]\n");
+        } else {
+            check_pdf(samePw, "r6-same-user-owner-pw", false);
+        }
+
+        // R=6: /Perms integrity checks (missing, tampered /P, tampered EncryptMetadata)
+        if (expect_r6) {
+            PDFSpec missingPerms = { 6, "mp-user", "mp-owner", (int32_t)0xfffff0d4u, false, true, true, false, false, 65,
+                                     "Missing Perms", "MP Title" };
+            check_pdf_rejected(missingPerms, "r6-missing-perms");
+
+            PDFSpec badP = { 6, "bp-user", "bp-owner", (int32_t)0xfffff0d4u, false, true, false, true, false, 66,
+                             "Tampered P", "BP Title" };
+            check_pdf_rejected(badP, "r6-tampered-perms-p");
+
+            PDFSpec badMeta = { 6, "bm-user", "bm-owner", (int32_t)0xfffff0d4u, false, true, false, false, true, 67,
+                                "Tampered Meta", "BM Title" };
+            check_pdf_rejected(badMeta, "r6-tampered-perms-meta");
+        }
+
         // R=5 regression check
-        PDFSpec r5 = { 5, "r5-user", "r5-owner", (int32_t)0xfffff0d4u, false, true, 70,
+        PDFSpec r5 = { 5, "r5-user", "r5-owner", (int32_t)0xfffff0d4u, false, true, false, false, false, 70,
                        "Hello R5 World", "R5 Title" };
         check_pdf(r5, "r5-regression", expect_r6);
 
