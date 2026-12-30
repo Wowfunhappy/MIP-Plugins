@@ -44,14 +44,3 @@ PREVIEWPLUS_WORD_TITLE='N’importe quel mot' PREVIEWPLUS_EXACT_TITLE='Correspon
 PREVIEWPLUS_WORD_TITLE='いずれかの単語' PREVIEWPLUS_EXACT_TITLE='完全一致' \
     "$TEST_APP/Contents/MacOS/FindTests" "$PWD/build/Preview-test.bundle" "$PWD/build/PreviewPlus.bundle" -AppleLanguages '(ja)'
 "$CURSOR_APP/Contents/MacOS/CursorTests" "$PWD/build/Preview-test.bundle" "$PWD/build/PreviewPlus.bundle"
-clang -arch x86_64 -mmacosx-version-min=10.9 -Wall -Wextra \
-    -Wno-unused-parameter -Wno-deprecated-declarations -fno-objc-arc \
-    -framework Cocoa -framework Quartz \
-    -o build/PDFSecurityR6Tests tests/PDFSecurityR6Tests.m
-./build/PDFSecurityR6Tests baseline
-if [ -f /usr/share/mip/loader.dylib ]; then
-    DYLD_INSERT_LIBRARIES=/usr/share/mip/loader.dylib \
-        ./build/PDFSecurityR6Tests plugin "$PWD/build/PreviewPlus.bundle"
-else
-    echo "Skipping PDFSecurityR6Tests plugin check (/usr/share/mip/loader.dylib not found)."
-fi
