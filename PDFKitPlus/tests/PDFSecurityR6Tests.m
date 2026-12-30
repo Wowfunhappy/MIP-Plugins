@@ -1,8 +1,9 @@
 //
 //  PDFSecurityR6Tests.m
 //  Generates real ISO 32000-2 (V=5, R=6, AESV3) and R=5 encrypted PDFs and
-//  checks unlocking, permissions, and decrypted content/metadata through
-//  CoreGraphics and PDFKit against the installed PreviewPlus.bundle.
+//  checks unlocking, permissions, and decrypted content/metadata through both
+//  PDFKit (Preview) and CoreGraphics directly (Quick Look's PDF.qldisplay)
+//  against PDFKitPlus.bundle.
 //
 
 #import <Cocoa/Cocoa.h>
@@ -309,8 +310,55 @@ static NSData *build_encrypted_pdf(PDFSpec spec)
     return pdf;
 }
 
+static CGPDFDocumentRef create_cgpdf_from_data(NSData *data)
+{
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((CFDataRef)data);
+    assert_true(provider != NULL, "CGDataProviderCreateWithCFData");
+    CGPDFDocumentRef cgDoc = CGPDFDocumentCreateWithProvider(provider);
+    CGDataProviderRelease(provider);
+    assert_true(cgDoc != NULL, "CGPDFDocumentCreateWithProvider");
+    return cgDoc;
+}
+
+static void check_cgpdf_direct(PDFSpec spec, const char *label, bool expect_r6_support)
+{
+    // Mirrors Quick Look's PDF.qldisplay, which calls
+    // CGPDFDocumentUnlockWithPassword with NSUTF8StringEncoding directly
+    // (bypassing PDFKit).
+    NSData *data = build_encrypted_pdf(spec);
+    bool should_open = (spec.revision == 5) || expect_r6_support;
+
+    CGPDFDocumentRef cgDoc = create_cgpdf_from_data(data);
+    assert_true(CGPDFDocumentIsEncrypted(cgDoc), "cgpdf isEncrypted");
+    if (strlen(spec.user_pw) > 0) {
+        assert_true(!CGPDFDocumentUnlockWithPassword(cgDoc, "definitely-wrong-password"),
+                    "cgpdf wrong password must fail");
+    }
+    bool ok = CGPDFDocumentUnlockWithPassword(cgDoc, spec.user_pw);
+    if (should_open) {
+        if (!ok) {
+            fprintf(stderr, "FAIL [%s] (CGPDF direct): user password failed to unlock\n", label);
+            exit(1);
+        }
+        assert_true(CGPDFDocumentIsUnlocked(cgDoc), "cgpdf isUnlocked after unlock");
+        assert_true(CGPDFDocumentGetNumberOfPages(cgDoc) == 1, "cgpdf page count");
+        if (spec.revision == 6 && strcmp(spec.user_pw, spec.owner_pw) != 0) {
+            bool expectPrint = (spec.P & 0x004) != 0;
+            bool expectCopy = (spec.P & 0x010) != 0;
+            assert_true(CGPDFDocumentAllowsPrinting(cgDoc) == expectPrint,
+                        "cgpdf direct allowsPrinting mismatch");
+            assert_true(CGPDFDocumentAllowsCopying(cgDoc) == expectCopy,
+                        "cgpdf direct allowsCopying mismatch");
+        }
+    } else {
+        assert_true(!ok, "cgpdf baseline should reject R=6");
+    }
+    CGPDFDocumentRelease(cgDoc);
+}
+
 static void check_pdf(PDFSpec spec, const char *label, bool expect_r6_support)
 {
+    check_cgpdf_direct(spec, label, expect_r6_support);
     NSData *data = build_encrypted_pdf(spec);
     NSString *userPW = [NSString stringWithUTF8String:spec.user_pw];
     NSString *ownerPW = [NSString stringWithUTF8String:spec.owner_pw];
@@ -385,7 +433,7 @@ static void check_pdf(PDFSpec spec, const char *label, bool expect_r6_support)
                 }
             }
         } else {
-            assert_true(!ok, "baseline without PreviewPlus should reject R=6 user password");
+            assert_true(!ok, "baseline without PDFKitPlus should reject R=6 user password");
         }
     }
 
@@ -423,7 +471,7 @@ static void check_pdf(PDFSpec spec, const char *label, bool expect_r6_support)
                 }
             }
         } else {
-            assert_true(!ok, "baseline without PreviewPlus should reject R=6 owner password");
+            assert_true(!ok, "baseline without PDFKitPlus should reject R=6 owner password");
         }
     }
 
@@ -433,6 +481,16 @@ static void check_pdf(PDFSpec spec, const char *label, bool expect_r6_support)
 static void check_pdf_rejected(PDFSpec spec, const char *label)
 {
     NSData *data = build_encrypted_pdf(spec);
+    {
+        CGPDFDocumentRef cgDoc = create_cgpdf_from_data(data);
+        assert_true(CGPDFDocumentIsEncrypted(cgDoc), "cgpdf rejected pdf must be encrypted");
+        assert_true(!CGPDFDocumentIsUnlocked(cgDoc), "cgpdf rejected pdf must remain locked");
+        assert_true(!CGPDFDocumentUnlockWithPassword(cgDoc, spec.user_pw),
+                    "cgpdf rejected pdf must refuse user password");
+        assert_true(!CGPDFDocumentUnlockWithPassword(cgDoc, spec.owner_pw),
+                    "cgpdf rejected pdf must refuse owner password");
+        CGPDFDocumentRelease(cgDoc);
+    }
     PDFDocument *doc = [[[PDFDocument alloc] initWithData:data] autorelease];
     assert_true(doc != nil, "initWithData for rejected pdf");
     assert_true([doc isEncrypted], "rejected pdf must still be reported encrypted");
@@ -474,18 +532,18 @@ int main(int argc, char **argv)
         }
 
         if (argc != 2 && argc != 3) {
-            fprintf(stderr, "usage: %s <baseline|plugin> [PreviewPlus.bundle]\n", argv[0]);
+            fprintf(stderr, "usage: %s <baseline|plugin> [PDFKitPlus.bundle]\n", argv[0]);
             return 2;
         }
 
         bool expect_r6 = strcmp(argv[1], "plugin") == 0;
         if (expect_r6) {
-            if (argc != 3) fail("missing PreviewPlus.bundle path");
+            if (argc != 3) fail("missing PDFKitPlus.bundle path");
             if (!dlsym(RTLD_DEFAULT, "MSHookFunction")) {
                 fail("MSHookFunction not present (run with DYLD_INSERT_LIBRARIES=/usr/share/mip/loader.dylib)");
             }
             NSBundle *bundle = [NSBundle bundleWithPath:[NSString stringWithUTF8String:argv[2]]];
-            if (!bundle || ![bundle load]) fail("failed to load PreviewPlus.bundle");
+            if (!bundle || ![bundle load]) fail("failed to load PDFKitPlus.bundle");
         }
 
         // Standard R=6: print allowed (0x004), copy disallowed (no 0x010), high-res print (0x800)

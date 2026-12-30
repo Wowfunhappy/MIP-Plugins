@@ -72,7 +72,6 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <CoreServices/CoreServices.h>
-#import "PDFSecurityR6.h"
 #import "ZKSwizzle.h"
 
 extern CFDictionaryRef _QLCopyPluginMapping(void);    // QuickLook (private): type -> generator
@@ -732,7 +731,6 @@ static void PreviewPlusAddMoveToolMenuItem(void)
 
 + (void)load
 {
-    PreviewPlusInstallPDFSecurityR6Hook();
     ZKSwizzle(PreviewPlus_PVDocumentController, PVDocumentController);
     ZKSwizzle(PreviewPlus_PVAnnotation, PVAnnotation);
     ZKSwizzle(PreviewPlus_PVPDFAnnotationImageStamp, PVPDFAnnotationImageStamp);

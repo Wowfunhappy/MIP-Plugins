@@ -20,6 +20,6 @@ clang -bundle -arch x86_64 -mmacosx-version-min=10.9 \
     -Os -Wall -Wno-deprecated-declarations -fno-objc-arc -I../ZKSwizzle \
     -framework Cocoa -framework CoreServices -framework QuickLook \
     -o "$BUNDLE/Contents/MacOS/$NAME" \
-    PreviewPlus.m PDFSecurityR6.c ../ZKSwizzle/ZKSwizzle.m
+    PreviewPlus.m ../ZKSwizzle/ZKSwizzle.m
 
 echo "Built $BUNDLE"
